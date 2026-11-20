@@ -1,0 +1,825 @@
+"""
+2. Yol Haritası — Faz 1 (Adım 1.1, 1.2 ve 1.4):
+Oturum Hafızası, Versiyon Yığını (Version Stack), Anlık Geri Alma (Undo) ve
+Domino Uyumlaştırma Kuyruğu Yöneticisi (src/agents/session_state.py).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
+
+from src.ingestion.document_context_loader import DocumentContextLoader
+from src.utils.diff_engine import generate_split_diff_html, get_diff_statistics
+from src.utils.docx_exporter import (
+    export_consolidated_package_docx,
+    export_full_modified_document_docx,
+)
+from src.utils.pdf_exporter import export_updated_original_pdf
+
+
+class DraftVersion(BaseModel):
+    """Bir madde üzerinde yapılan her bir düzenleme adımının versiyon kaydı (v0, v1, v2...)."""
+
+    version_no: int = Field(..., description="0: Orijinal metin, 1..N: Düzenleme adımları.")
+    version_label: str = Field(..., description="Örn: 'v0 (Orijinal)', 'v1', 'v2'")
+    madde_id: str = Field(..., description="Düzenlenen maddenin SurrealDB kimliği.")
+    user_instruction: str = Field(..., description="Bu versiyonu oluşturan kullanıcı komutu.")
+    draft_text: str = Field(..., description="Bu versiyondaki tam madde metni.")
+    rationale: str = Field(default="", description="Değişikliğin hukuki/idari gerekçesi.")
+    conflict_level: str = Field(default="YOK", description="Hiyerarşi denetim durumu.")
+    timestamp: str = Field(default_factory=lambda: datetime.now().strftime("%H:%M:%S"))
+    diff_stats_from_original: Dict[str, int] = Field(default_factory=dict)
+
+
+class CascadeQueueItem(BaseModel):
+    """Ana madde onaylandıktan sonra sırayla düzenlenecek etkilenen alt madde kaydı."""
+
+    order: int
+    madde_id: str
+    mevzuat_adi: str
+    madde_no: str
+    iliski_tipi: str
+    parent_madde_id: str
+    status: str = Field(default="BEKLIYOR")  # BEKLIYOR | DUZENLENIYOR | ONAYLANDI
+
+
+class DraftSessionManager:
+    """
+    Çok turlu (multi-turn) mevzuat düzenleme oturumunun tüm hafızasını yönetir:
+      1. Aktif madde ve komşu maddeleri (`DocumentContextLoader`)
+      2. Madde bazlı versiyon yığını (`v0 -> v1 -> v2...`) ve anlık Geri Al (`undo()`)
+      3. SurrealDB + Reranker bağlam önbelleği (`cached_contexts`)
+      4. Etkilenen maddeler için Domino Düzenleme Kuyruğu (`cascade_queue`)
+    """
+
+    def __init__(self, doc_loader: Optional[DocumentContextLoader] = None) -> None:
+        self.doc_loader = doc_loader or DocumentContextLoader()
+        self.active_madde_id: Optional[str] = None
+        self.primary_madde_id: Optional[str] = None
+        self.selected_mevzuat_id: Optional[str] = None
+        self.preselected_madde_id: Optional[str] = None
+        self.full_check_report: Optional[Dict[str, Any]] = None
+
+        # Her madde_id için versiyon listesi [v0, v1, v2, ...] ve aktif indeks
+        self.version_stacks: Dict[str, List[DraftVersion]] = {}
+        self.active_version_index: Dict[str, int] = {}
+
+        # Madde bazlı SurrealDB/Reranker/Impact önbelleği (ara adımlarda tekrar arama yapmamak için)
+        self.cached_contexts: Dict[str, Dict[str, Any]] = {}
+
+        # Onaylanan nihai madde taslakları (madde_id -> DraftVersion)
+        self.approved_articles: Dict[str, DraftVersion] = {}
+
+        # Birleşik Word (.docx) paket kararları (madde_id -> karar sözlüğü)
+        self.package_decisions: Dict[str, Dict[str, Any]] = {}
+        self.consolidated_docx_path: Optional[str] = None
+        self.modified_document_exports: List[Dict[str, Any]] = []
+        self.primary_approved: bool = False
+
+        # Domino uyumlaştırma kuyruğu (etkilenen alt maddeler)
+        self.cascade_queue: List[CascadeQueueItem] = []
+        self.cascade_active_pos: int = -1
+
+    def reset_session(self) -> None:
+        """Oturum hafızasını sıfırlar."""
+        self.active_madde_id = None
+        self.primary_madde_id = None
+        self.selected_mevzuat_id = None
+        self.preselected_madde_id = None
+        self.full_check_report = None
+        self.version_stacks.clear()
+        self.active_version_index.clear()
+        self.cached_contexts.clear()
+        self.approved_articles.clear()
+        self.package_decisions.clear()
+        self.consolidated_docx_path = None
+        self.modified_document_exports.clear()
+        self.primary_approved = False
+        self.cascade_queue.clear()
+        self.cascade_active_pos = -1
+
+    def select_document(self, mevzuat_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        """
+        Sol menüden bir mevzuat belgesi seçildiğinde çağrılır:
+        - `selected_mevzuat_id` güncellenir,
+        - Henüz bir madde karşılaştırması başlatılmadığı için `active_madde_id` temizlenir
+          ve tam ortalı tekli PDF belge önizlemesi döndürülür.
+        """
+        if not mevzuat_id or not mevzuat_id.strip():
+            self.selected_mevzuat_id = None
+            self.preselected_madde_id = None
+            self.active_madde_id = None
+            return None
+        clean_id = mevzuat_id.strip()
+        full_doc = self.doc_loader.get_full_document(clean_id)
+        if not full_doc:
+            raise ValueError(f"Mevzuat belgesi bulunamadı: {clean_id}")
+        self.selected_mevzuat_id = clean_id
+        self.preselected_madde_id = None
+        self.active_madde_id = None
+        return full_doc
+
+    def preselect_article(self, madde_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Tam ortalı tekli belge görünümünde kullanıcı bir maddeye tıkladığında
+        karşılaştırma ekranına geçmeden sadece ilgili maddeyi seçili (`preselected_madde_id`)
+        olarak işaretler. Zaten seçili olan maddeye tekrar tıklanırsa madde seçimini
+        kaldırır (`preselected_madde_id = None`) ve belge genelinde seçim moduna döner.
+        """
+        clean_id = madde_id.strip()
+        if self.preselected_madde_id == clean_id:
+            self.preselected_madde_id = None
+            return None
+        art = self.doc_loader.get_article(clean_id)
+        if not art:
+            raise ValueError(f"Madde bulunamadı: {clean_id}")
+        self.preselected_madde_id = clean_id
+        self.selected_mevzuat_id = str(art.get("mevzuat_id") or self.selected_mevzuat_id or "") or None
+        self.active_madde_id = None
+        return art
+
+    def open_article(self, madde_id: str, neighbor_count: int = 2) -> Dict[str, Any]:
+        """
+        Hedef maddeyi aktif çalışma alanına yükler; eğer daha önce açılmamışsa
+        orijinal metni `v0 (Orijinal)` olarak versiyon yığınına kaydeder.
+        """
+        doc_bundle = self.doc_loader.get_article_with_neighbors(
+            madde_id=madde_id, neighbor_count=neighbor_count
+        )
+        if not doc_bundle:
+            raise ValueError(f"Madde bulunamadı: {madde_id}")
+
+        self.active_madde_id = madde_id
+        self.preselected_madde_id = None
+        self.selected_mevzuat_id = str(doc_bundle.get("mevzuat_id") or self.selected_mevzuat_id or "") or None
+        if self.primary_madde_id is None:
+            self.primary_madde_id = madde_id
+
+        target_article = doc_bundle["target_article"]
+        original_text = str(target_article.get("tam_metin") or "")
+
+        if madde_id not in self.version_stacks:
+            v0 = DraftVersion(
+                version_no=0,
+                version_label="v0 (Orijinal)",
+                madde_id=madde_id,
+                user_instruction="Yürürlükteki orijinal mevzuat metni yüklendi.",
+                draft_text=original_text,
+                rationale="Orijinal yürürlükteki metin.",
+                conflict_level="YOK",
+                diff_stats_from_original=get_diff_statistics(original_text, original_text),
+            )
+            self.version_stacks[madde_id] = [v0]
+            self.active_version_index[madde_id] = 0
+
+        return self.get_active_comparison_view(neighbor_count=neighbor_count)
+
+    def ensure_article_stack_initialized(self, madde_id: str) -> None:
+        """Aktif maddeyi değiştirmeden bir maddenin v0 (orijinal) versiyon yığınını hazırlar."""
+        if madde_id in self.version_stacks:
+            return
+        doc_info = self.doc_loader.get_article(madde_id)
+        if not doc_info:
+            return
+        original_text = str(doc_info.get("tam_metin") or "")
+        v0 = DraftVersion(
+            version_no=0,
+            version_label="v0 (Orijinal)",
+            madde_id=madde_id,
+            user_instruction="Yürürlükteki orijinal mevzuat metni yüklendi.",
+            draft_text=original_text,
+            rationale="Orijinal yürürlükteki metin.",
+            conflict_level="YOK",
+            diff_stats_from_original=get_diff_statistics(original_text, original_text),
+        )
+        self.version_stacks[madde_id] = [v0]
+        self.active_version_index[madde_id] = 0
+
+    def apply_edit_for_article(
+        self,
+        madde_id: str,
+        user_instruction: str,
+        new_draft_text: str,
+        rationale: str = "",
+        conflict_level: str = "YOK",
+    ) -> DraftVersion:
+        """
+        Belirtilen `madde_id` için (aktif ekrandaki maddeyi değiştirmeden arka planda da)
+        yeni düzenlemeyi versiyon yığınına (`v1, v2, ...`) ekler.
+        """
+        self.ensure_article_stack_initialized(madde_id)
+        stack = self.version_stacks[madde_id]
+        curr_idx = self.active_version_index.get(madde_id, len(stack) - 1)
+
+        if curr_idx < len(stack) - 1:
+            stack = stack[: curr_idx + 1]
+            self.version_stacks[madde_id] = stack
+
+        original_text = stack[0].draft_text
+        next_ver_no = len(stack)
+        new_version = DraftVersion(
+            version_no=next_ver_no,
+            version_label=f"v{next_ver_no}",
+            madde_id=madde_id,
+            user_instruction=user_instruction,
+            draft_text=new_draft_text,
+            rationale=rationale,
+            conflict_level=conflict_level,
+            diff_stats_from_original=get_diff_statistics(original_text, new_draft_text),
+        )
+        stack.append(new_version)
+        self.active_version_index[madde_id] = len(stack) - 1
+        if madde_id in self.package_decisions:
+            self.package_decisions.pop(madde_id, None)
+            for q_item in self.cascade_queue:
+                if q_item.madde_id == madde_id:
+                    q_item.status = "DUZENLENIYOR"
+                    break
+        return new_version
+
+    def apply_edit(
+        self,
+        user_instruction: str,
+        new_draft_text: str,
+        rationale: str = "",
+        conflict_level: str = "YOK",
+    ) -> DraftVersion:
+        """
+        Aktif madde üzerinde yapılan yeni düzenlemeyi versiyon yığınına (`v1, v2, ...`) ekler.
+        """
+        if not self.active_madde_id:
+            raise RuntimeError("Aktif bir madde seçilmeden düzenleme uygulanamaz.")
+        return self.apply_edit_for_article(
+            madde_id=self.active_madde_id,
+            user_instruction=user_instruction,
+            new_draft_text=new_draft_text,
+            rationale=rationale,
+            conflict_level=conflict_level,
+        )
+
+    def undo(self, steps: int = 1) -> Dict[str, Any]:
+        """
+        Kullanıcı 'Beğenmedim, bir önceki haline getir' veya '2 düzenleme öncesine git'
+        dediğinde aktif versiyonu `steps` adım (`v_{n-steps}`) geri alır.
+        """
+        if not self.active_madde_id:
+            return {"success": False, "message": "Henüz üzerinde çalışılan aktif bir madde yok."}
+
+        m_id = self.active_madde_id
+        curr_idx = self.active_version_index.get(m_id, 0)
+        if curr_idx <= 0:
+            return {
+                "success": False,
+                "message": "Zaten orijinal metindesiniz (v0), daha geriye gidilemez.",
+                "active_version": self.get_current_version(),
+            }
+
+        step_count = max(1, int(steps))
+        target_idx = max(0, curr_idx - step_count)
+        actual_jumped = curr_idx - target_idx
+        self.active_version_index[m_id] = target_idx
+        restored = self.get_current_version()
+
+        if actual_jumped > 1:
+            msg = f"{actual_jumped} düzenleme adımı geriye gidilerek '{restored.version_label}' versiyonuna dönüldü."
+        else:
+            msg = f"Bir önceki versiyona ({restored.version_label}) geri dönüldü."
+
+        return {
+            "success": True,
+            "message": msg,
+            "active_version": restored,
+            "steps_reverted": actual_jumped,
+        }
+
+    def redo(self) -> Dict[str, Any]:
+        """Geri alınan versiyonu tekrar ileri (`v_{n+1}`) alır."""
+        if not self.active_madde_id:
+            return {"success": False, "message": "Henüz üzerinde çalışılan aktif bir madde yok."}
+
+        m_id = self.active_madde_id
+        stack = self.version_stacks.get(m_id, [])
+        curr_idx = self.active_version_index.get(m_id, 0)
+        if curr_idx >= len(stack) - 1:
+            return {
+                "success": False,
+                "message": "Zaten en son düzenlenen versiyondasınız.",
+                "active_version": self.get_current_version(),
+            }
+
+        self.active_version_index[m_id] = curr_idx + 1
+        restored = self.get_current_version()
+        return {
+            "success": True,
+            "message": f"İleri versiyona ({restored.version_label}) geçildi.",
+            "active_version": restored,
+        }
+
+    def get_current_version(self, madde_id: Optional[str] = None) -> DraftVersion:
+        m_id = madde_id or self.active_madde_id
+        if not m_id or m_id not in self.version_stacks:
+            raise ValueError("İstenen madde için versiyon geçmişi bulunamadı.")
+        idx = self.active_version_index[m_id]
+        return self.version_stacks[m_id][idx]
+
+    def get_original_version(self, madde_id: Optional[str] = None) -> DraftVersion:
+        m_id = madde_id or self.active_madde_id
+        if not m_id or m_id not in self.version_stacks:
+            raise ValueError("İstenen madde için orijinal versiyon bulunamadı.")
+        return self.version_stacks[m_id][0]
+
+    def get_active_comparison_view(self, neighbor_count: int = 2) -> Dict[str, Any]:
+        """
+        Yan yana (VS Code Split-Diff) PDF önizleme ekranının ihtiyaç duyduğu tüm paketi döndürür:
+          - Belge üst bilgisi + Üst/Alt yarı şeffaf komşu maddeler
+          - Sol pencere: Orijinal metin (`v0`) + şeffaf kırmızı farklar
+          - Sağ pencere: Aktif versiyon (`v_n`) + şeffaf yeşil farklar
+          - Versiyon geçmişi özeti
+        """
+        if not self.active_madde_id:
+            raise RuntimeError("Aktif bir madde seçilmedi.")
+
+        m_id = self.active_madde_id
+        doc_bundle = self.doc_loader.get_article_with_neighbors(
+            madde_id=m_id, neighbor_count=neighbor_count
+        )
+        orig_ver = self.get_original_version(m_id)
+        curr_ver = self.get_current_version(m_id)
+
+        split_diff = generate_split_diff_html(
+            old_text=orig_ver.draft_text,
+            new_text=curr_ver.draft_text,
+        )
+
+        return {
+            "document_bundle": doc_bundle,
+            "madde_id": m_id,
+            "original_version": orig_ver,
+            "current_version": curr_ver,
+            "total_versions": len(self.version_stacks[m_id]),
+            "version_history": [
+                {
+                    "version_no": v.version_no,
+                    "version_label": v.version_label,
+                    "instruction": v.user_instruction,
+                    "timestamp": v.timestamp,
+                    "is_active": (v.version_no == curr_ver.version_no),
+                }
+                for v in self.version_stacks[m_id]
+            ],
+            "split_diff": split_diff,
+        }
+
+    def cache_retrieval_context(
+        self,
+        madde_id: str,
+        context_articles: List[Dict[str, Any]],
+        impact_analysis: Dict[str, Any],
+    ) -> None:
+        """İlk sorguda çekilen SurrealDB + Reranker + Domino Etki verisini önbelleğe alır."""
+        self.cached_contexts[madde_id] = {
+            "context_articles": context_articles,
+            "impact_analysis": impact_analysis,
+        }
+
+    def get_cached_context(self, madde_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        m_id = madde_id or self.active_madde_id
+        if not m_id:
+            return None
+        return self.cached_contexts.get(m_id)
+
+    def approve_current_and_start_cascade(
+        self,
+        affected_dependents: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[CascadeQueueItem]:
+        """
+        Kullanıcı 'Bu düzenlemeleri beğendim, etkilenen maddeleri de buna göre düzelt' dediğinde:
+          1. Aktif maddenin son versiyonunu `approved_articles` içine kaydeder.
+          2. Etkilenen alt maddeler için Domino Kuyruğunu (`cascade_queue`) başlatır.
+          3. İlk etkilenen maddeyi aktif çalışma alanına (`open_article`) yükleyip döndürür.
+        """
+        if not self.active_madde_id:
+            return None
+
+        parent_id = self.active_madde_id
+        self.approved_articles[parent_id] = self.get_current_version(parent_id)
+
+        if affected_dependents is None:
+            cached = self.get_cached_context(parent_id) or {}
+            impact = cached.get("impact_analysis") or {}
+            affected_dependents = impact.get("direct_dependents") or []
+
+        self.cascade_queue = []
+        for idx, dep in enumerate(affected_dependents, start=1):
+            dep_id = str(dep.get("madde_id") or "")
+            if not dep_id:
+                continue
+            self.cascade_queue.append(
+                CascadeQueueItem(
+                    order=idx,
+                    madde_id=dep_id,
+                    mevzuat_adi=str(dep.get("mevzuat_adi") or ""),
+                    madde_no=str(dep.get("madde_no") or ""),
+                    iliski_tipi=str(dep.get("iliski_tipi") or "DAYANAK_ALIR"),
+                    parent_madde_id=parent_id,
+                    status="DUZENLENIYOR" if idx == 1 else "BEKLIYOR",
+                )
+            )
+
+        if not self.cascade_queue:
+            self.cascade_active_pos = -1
+            return None
+
+        self.cascade_active_pos = 0
+        first_item = self.cascade_queue[0]
+        self.open_article(first_item.madde_id)
+        return first_item
+
+    def advance_cascade_queue(self) -> Optional[CascadeQueueItem]:
+        """
+        Üzerinde çalışılan etkilenen alt maddeyi onaylayıp kuyruktaki bir sonraki
+        etkilenen alt maddeye geçiş yapar.
+        """
+        if not self.cascade_queue or self.cascade_active_pos < 0:
+            return None
+
+        current_item = self.cascade_queue[self.cascade_active_pos]
+        current_item.status = "ONAYLANDI"
+        self.approved_articles[current_item.madde_id] = self.get_current_version(
+            current_item.madde_id
+        )
+
+        next_pos = self.cascade_active_pos + 1
+        if next_pos >= len(self.cascade_queue):
+            return None
+
+        self.cascade_active_pos = next_pos
+        next_item = self.cascade_queue[next_pos]
+        next_item.status = "DUZENLENIYOR"
+        self.open_article(next_item.madde_id)
+        return next_item
+
+    def init_cascade_queue_for_primary(self) -> List[CascadeQueueItem]:
+        """
+        Ana madde onaylandığında, bu maddeden etkilenen 1. derece alt maddeleri
+        sol panelde seçilebilir liste (`cascade_queue`) olarak hazırlar.
+        """
+        parent_id = self.primary_madde_id or self.active_madde_id
+        if not parent_id:
+            return []
+
+        cached = self.get_cached_context(parent_id) or {}
+        impact = cached.get("impact_analysis") or {}
+        affected_dependents = impact.get("direct_dependents") or []
+
+        existing_map = {item.madde_id: item.status for item in self.cascade_queue}
+        self.cascade_queue = []
+        for idx, dep in enumerate(affected_dependents, start=1):
+            dep_id = str(dep.get("madde_id") or "")
+            if not dep_id:
+                continue
+            self.cascade_queue.append(
+                CascadeQueueItem(
+                    order=idx,
+                    madde_id=dep_id,
+                    mevzuat_adi=str(dep.get("mevzuat_adi") or ""),
+                    madde_no=str(dep.get("madde_no") or ""),
+                    iliski_tipi=str(dep.get("iliski_tipi") or "DAYANAK_ALIR"),
+                    parent_madde_id=parent_id,
+                    status=existing_map.get(dep_id, "BEKLIYOR"),
+                )
+            )
+        return self.cascade_queue
+
+    def record_article_decision(
+        self,
+        decision: str,  # "ONAYLANDI" | "ONAYLANMADI"
+    ) -> Dict[str, Any]:
+        """
+        Aktif madde (Ana Madde veya Etkilenen Alt Madde) için kullanıcının
+        'Düzenlemeyi Onayla' veya 'Orijinal Halini Koru (Onaylama)' kararını işler
+        ve birleşik Word (.docx) paketini günceller.
+        """
+        if not self.active_madde_id:
+            raise RuntimeError("Karar verilecek aktif bir madde bulunmuyor.")
+
+        m_id = self.active_madde_id
+        is_primary = (m_id == self.primary_madde_id) or (self.primary_madde_id is None)
+
+        # SENARYO 1: Ana Maddede 'Orijinal Halini Koru (Onaylama)' seçildiyse
+        if is_primary and decision == "ONAYLANMADI":
+            self.reset_session()
+            return {
+                "action": "PRIMARY_REJECTED_PANEL_CLOSED",
+                "is_primary": True,
+                "decision": "ONAYLANMADI",
+                "all_completed": False,
+                "consolidated_docx_path": None,
+                "message": (
+                    "Düzenleme onaylanmadı ve yürürlükteki orijinal metin korundu. "
+                    "Karşılaştırma paneli kapatıldı; başka bir değişiklik yapmak isterseniz aşağıdaki alandan yazabilirsiniz."
+                ),
+            }
+
+        doc_info = self.doc_loader.get_article(m_id) or {}
+        orig_ver = self.get_original_version(m_id)
+        curr_ver = self.get_current_version(m_id)
+
+        # Eğer alt maddede v1 üretilmiş ama kullanıcı 'ONAYLANMADI' dediyse önerilen metni bilgi için sakla,
+        # aktif görünümü ise v0 (Orijinal) haline geri çek
+        stack = self.version_stacks.get(m_id, [orig_ver])
+        latest_proposed_ver = stack[-1] if len(stack) > 1 else curr_ver
+
+        iliski_tipi = "ANA_MADDE"
+        for q_item in self.cascade_queue:
+            if q_item.madde_id == m_id:
+                q_item.status = decision
+                iliski_tipi = q_item.iliski_tipi
+                break
+
+        if decision == "ONAYLANDI":
+            self.approved_articles[m_id] = curr_ver
+            if is_primary:
+                self.primary_approved = True
+                self.init_cascade_queue_for_primary()
+        else:
+            # Alt madde onaylanmadıysa aktif versiyonu v0 (Orijinal) yap
+            self.active_version_index[m_id] = 0
+
+        self.package_decisions[m_id] = {
+            "madde_id": m_id,
+            "mevzuat_adi": doc_info.get("mevzuat_adi", ""),
+            "madde_no": doc_info.get("madde_no", ""),
+            "madde_basligi": doc_info.get("madde_basligi", ""),
+            "is_primary": is_primary,
+            "iliski_tipi": iliski_tipi,
+            "decision": decision,
+            "original_text": orig_ver.draft_text,
+            "proposed_text": latest_proposed_ver.draft_text,
+            "rationale": latest_proposed_ver.rationale,
+        }
+
+        # Birleşik .docx belgesini oluştur / güncelle
+        self._rebuild_consolidated_docx()
+
+        all_done = self.is_all_cascade_completed()
+        remaining_count = sum(
+            1 for q in self.cascade_queue if q.status not in ("ONAYLANDI", "ONAYLANMADI")
+        )
+
+        # Sıradaki bekleyen etkilenen alt madde varsa anında (0 ms) karşılaştırma ekranında aç
+        needs_llm_adaptation_for: Optional[str] = None
+        next_opened_item: Optional[CascadeQueueItem] = None
+        if not all_done and self.cascade_queue:
+            for idx, q_item in enumerate(self.cascade_queue):
+                if q_item.status not in ("ONAYLANDI", "ONAYLANMADI"):
+                    q_item.status = "DUZENLENIYOR"
+                    self.cascade_active_pos = idx
+                    next_opened_item = q_item
+                    self.open_article(q_item.madde_id, neighbor_count=2)
+                    if len(self.version_stacks.get(q_item.madde_id, [])) <= 1:
+                        needs_llm_adaptation_for = q_item.madde_id
+                    break
+
+        if is_primary:
+            if next_opened_item is not None:
+                msg = (
+                    f"Ana madde ({m_id}) düzenlemesi onaylandı ve birleşik değişiklik belgesine (.docx) kaydedildi. "
+                    f"Etkilenen ilk alt madde ({next_opened_item.madde_id} — {next_opened_item.mevzuat_adi} {next_opened_item.madde_no}) "
+                    f"ekrana getirildi."
+                )
+            else:
+                msg = (
+                    f"Ana madde ({m_id}) düzenlemesi onaylandı ve değişiklik belgesine (.docx) kaydedildi."
+                )
+        else:
+            if decision == "ONAYLANDI":
+                msg = (
+                    f"Etkilenen alt madde ({m_id}) düzenlemesi ONAYLANDI ve birleşik Word (.docx) belgesine eklendi."
+                )
+            else:
+                msg = (
+                    f"Etkilenen alt madde ({m_id}) için değişiklik önerisi ONAYLANMADI (orijinal hali korundu) "
+                    f"ve bu durum birleşik Word (.docx) belgesine işlendi."
+                )
+            if next_opened_item is not None:
+                msg += (
+                    f" Sıradaki etkilenen madde ({next_opened_item.madde_id} — {next_opened_item.madde_no}) ekrana getirildi."
+                )
+
+        return {
+            "action": "ALL_COMPLETED" if all_done else ("PRIMARY_APPROVED" if is_primary else f"SUB_{decision}"),
+            "is_primary": is_primary,
+            "decision": decision,
+            "all_completed": all_done,
+            "remaining_count": remaining_count,
+            "needs_llm_adaptation_for": needs_llm_adaptation_for,
+            "consolidated_docx_path": self.consolidated_docx_path,
+            "message": msg,
+        }
+
+    def _rebuild_consolidated_docx(self) -> Optional[str]:
+        ordered_items: List[Dict[str, Any]] = []
+        seen_keys: set = set()
+        if self.primary_madde_id and self.primary_madde_id in self.package_decisions:
+            ordered_items.append(self.package_decisions[self.primary_madde_id])
+            seen_keys.add(self.primary_madde_id)
+        for q_item in self.cascade_queue:
+            if q_item.madde_id in self.package_decisions and q_item.madde_id not in seen_keys:
+                ordered_items.append(self.package_decisions[q_item.madde_id])
+                seen_keys.add(q_item.madde_id)
+        for k, v in self.package_decisions.items():
+            if k not in seen_keys:
+                ordered_items.append(v)
+                seen_keys.add(k)
+        if ordered_items:
+            self.consolidated_docx_path = export_consolidated_package_docx(ordered_items)
+
+        # Üzerinde değişiklik ONAYLANAN her mevzuat belgesi için hem Tam Belge Word (.docx)
+        # hem de Orijinal Tasarımı Korunmuş Güncellenmiş PDF (.pdf) üret
+        modified_mevzuat_ids: List[str] = []
+        for m_id, dec in self.package_decisions.items():
+            if m_id.endswith("_intibak_gm"):
+                continue
+            if dec.get("decision") != "ONAYLANDI":
+                continue
+            art_info = self.doc_loader.get_article(m_id)
+            mev_id = art_info.get("mevzuat_id") if art_info else None
+            if mev_id and mev_id not in modified_mevzuat_ids:
+                modified_mevzuat_ids.append(mev_id)
+
+        exports_list: List[Dict[str, Any]] = []
+        for mev_id in modified_mevzuat_ids:
+            full_doc = self.doc_loader.get_full_document(mev_id)
+            if not full_doc:
+                continue
+            merged_articles: List[Dict[str, Any]] = []
+            mod_count = 0
+            for orig_art in full_doc.get("maddeler", []):
+                art_id = orig_art["madde_id"]
+                dec = self.package_decisions.get(art_id)
+                if dec and dec.get("decision") == "ONAYLANDI":
+                    mod_count += 1
+                    merged_articles.append(
+                        {
+                            "madde_id": art_id,
+                            "bolum": orig_art.get("bolum", ""),
+                            "madde_no": orig_art.get("madde_no", ""),
+                            "madde_basligi": orig_art.get("madde_basligi", ""),
+                            "original_text": orig_art.get("tam_metin", ""),
+                            "tam_metin": dec["proposed_text"],
+                            "is_modified": True,
+                            "is_transitional": False,
+                        }
+                    )
+                else:
+                    merged_articles.append(
+                        {
+                            "madde_id": art_id,
+                            "bolum": orig_art.get("bolum", ""),
+                            "madde_no": orig_art.get("madde_no", ""),
+                            "madde_basligi": orig_art.get("madde_basligi", ""),
+                            "original_text": orig_art.get("tam_metin", ""),
+                            "tam_metin": orig_art.get("tam_metin", ""),
+                            "is_modified": False,
+                            "is_transitional": False,
+                        }
+                    )
+
+            doc_gm_key = f"madde:{mev_id.split(':')[-1]}_intibak_gm"
+            if doc_gm_key in self.package_decisions and self.package_decisions[doc_gm_key].get("decision") == "ONAYLANDI":
+                gm_dec = self.package_decisions[doc_gm_key]
+                mod_count += 1
+                merged_articles.append(
+                    {
+                        "madde_id": doc_gm_key,
+                        "bolum": "GEÇİŞ VE İNTİBAK HÜKÜMLERİ",
+                        "madde_no": gm_dec.get("madde_no", "Geçici Madde"),
+                        "madde_basligi": gm_dec.get("madde_basligi", "İntibak ve Geçiş Hükmü"),
+                        "original_text": "",
+                        "tam_metin": gm_dec.get("proposed_text", ""),
+                        "is_modified": True,
+                        "is_transitional": True,
+                    }
+                )
+
+            doc_preview_bundle = {
+                "mevzuat_id": mev_id,
+                "mevzuat_adi": full_doc["mevzuat_adi"],
+                "norm_turu": full_doc["norm_turu"],
+                "norm_seviyesi": full_doc["norm_seviyesi"],
+                "modified_count": mod_count,
+                "articles": merged_articles,
+            }
+            full_docx_path = export_full_modified_document_docx(doc_preview_bundle)
+            updated_pdf_path = export_updated_original_pdf(doc_preview_bundle)
+            exports_list.append(
+                {
+                    "mevzuat_id": mev_id,
+                    "mevzuat_adi": full_doc["mevzuat_adi"],
+                    "modified_count": mod_count,
+                    "full_docx_filename": Path(full_docx_path).name if full_docx_path else None,
+                    "updated_pdf_filename": Path(updated_pdf_path).name if updated_pdf_path else None,
+                }
+            )
+        self.modified_document_exports = exports_list
+        return self.consolidated_docx_path
+
+    def approve_transitional_article(
+        self,
+        mevzuat_id: str,
+        gecici_madde_no: str,
+        gecici_madde_text: str,
+        rationale: str = "",
+    ) -> Dict[str, Any]:
+        """
+        Bütün Mevzuat Kontrolü ekranında önerilen (veya düzenlenen) Geçici Madde
+        (İntibak Hükmü) taslağını onaylayarak birleşik Word (.docx) paketine ekler.
+        """
+        full_doc = self.doc_loader.get_full_document(mevzuat_id) or {}
+        mev_adi = full_doc.get("mevzuat_adi", "İlgili Mevzuat")
+        gm_id = f"madde:{mevzuat_id.split(':')[-1]}_intibak_gm"
+
+        self.package_decisions[gm_id] = {
+            "madde_id": gm_id,
+            "mevzuat_adi": mev_adi,
+            "madde_no": gecici_madde_no.strip() or "Geçici Madde",
+            "madde_basligi": "İntibak ve Geçiş Hükmü",
+            "is_primary": False,
+            "iliski_tipi": "GECICI_MADDE_INTIBAK",
+            "decision": "ONAYLANDI",
+            "original_text": "(Yeni Eklenen Geçici Madde — Yürürlükteki metinde karşılığı bulunmamaktadır)",
+            "proposed_text": gecici_madde_text.strip(),
+            "rationale": rationale.strip()
+            or "Yapılan mevzuat değişikliğinin mevcut kayıtlı öğrencilerin kazanılmış haklarını koruyarak uygulanması amacıyla eklenmiştir.",
+        }
+        docx_path = self._rebuild_consolidated_docx()
+        return {
+            "madde_id": gm_id,
+            "consolidated_docx_path": docx_path,
+            "message": f"{mev_adi} için '{gecici_madde_no}' (İntibak Hükmü) onaylandı ve birleşik Word (.docx) belgesine eklendi.",
+        }
+
+    def is_all_cascade_completed(self) -> bool:
+        if not self.primary_approved:
+            return False
+        if not self.cascade_queue:
+            return True
+        return all(
+            item.status in ("ONAYLANDI", "ONAYLANMADI") for item in self.cascade_queue
+        )
+
+    def export_session_snapshot(self) -> Dict[str, Any]:
+        """Oturumun tüm versiyon, karar, alt madde ve bağlam önbelleğini JSON uyumlu sözlüğe aktarır."""
+        return {
+            "active_madde_id": self.active_madde_id,
+            "primary_madde_id": self.primary_madde_id,
+            "selected_mevzuat_id": self.selected_mevzuat_id,
+            "preselected_madde_id": self.preselected_madde_id,
+            "primary_approved": self.primary_approved,
+            "cascade_active_pos": self.cascade_active_pos,
+            "active_version_index": dict(self.active_version_index),
+            "version_stacks": {
+                k: [v.model_dump(mode="json") for v in stack]
+                for k, stack in self.version_stacks.items()
+            },
+            "approved_articles": {
+                k: v.model_dump(mode="json") for k, v in self.approved_articles.items()
+            },
+            "cached_contexts": dict(self.cached_contexts),
+            "package_decisions": dict(self.package_decisions),
+            "cascade_queue": [item.model_dump(mode="json") for item in self.cascade_queue],
+            "full_check_report": self.full_check_report,
+        }
+
+    def load_session_snapshot(self, snapshot: Dict[str, Any]) -> None:
+        """Kaydedilmiş bir oturum anlık görüntüsünü (`snapshot`) eksiksiz geri yükler."""
+        self.reset_session()
+        self.active_madde_id = snapshot.get("active_madde_id")
+        self.primary_madde_id = snapshot.get("primary_madde_id")
+        self.selected_mevzuat_id = snapshot.get("selected_mevzuat_id")
+        self.preselected_madde_id = snapshot.get("preselected_madde_id")
+        self.primary_approved = bool(snapshot.get("primary_approved", False))
+        self.cascade_active_pos = int(snapshot.get("cascade_active_pos", -1))
+        self.active_version_index = {
+            str(k): int(v) for k, v in (snapshot.get("active_version_index") or {}).items()
+        }
+        self.version_stacks = {
+            str(k): [DraftVersion(**item) for item in stack]
+            for k, stack in (snapshot.get("version_stacks") or {}).items()
+        }
+        self.approved_articles = {
+            str(k): DraftVersion(**val)
+            for k, val in (snapshot.get("approved_articles") or {}).items()
+        }
+        self.cached_contexts = dict(snapshot.get("cached_contexts") or {})
+        self.package_decisions = dict(snapshot.get("package_decisions") or {})
+        self.cascade_queue = [
+            CascadeQueueItem(**item) for item in (snapshot.get("cascade_queue") or [])
+        ]
+        self.full_check_report = snapshot.get("full_check_report")
+        if self.package_decisions:
+            self._rebuild_consolidated_docx()

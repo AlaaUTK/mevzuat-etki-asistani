@@ -1,0 +1,1057 @@
+{
+  "model": "gemma-4-31b",
+  "toplam_taranan_madde": 390,
+  "regex_aday_madde_sayisi": 168,
+  "toplam_cozumlenen_atif_kenari": 104,
+  "iliski_tipi_dagilimi": {
+    "ISTISNA_GETIRIR": 7,
+    "SURE_VEYA_SAYI_BAGLAR": 31,
+    "DAYANAK_ALIR": 50,
+    "USUL_BELIRLER": 16
+  },
+  "ust_norm_2547_dugumleri": [
+    {
+      "madde_id": "madde:kanun_2547_m7",
+      "mevzuat_id": "mevzuat:kanun_2547",
+      "bolum": "İKİNCİ BÖLÜM - Yükseköğretim Kurulu",
+      "madde_no": "Madde 7",
+      "madde_basligi": "Yükseköğretim Kurulunun Görevleri (Yatay Geçiş ve Kredi Transferi Çerçevesi)",
+      "tam_metin": "(1) Yükseköğretim kurumları arasında yatay geçiş, çift anadal, yandal ve kredi transferi usul ve esaslarını belirlemek Yükseköğretim Kurulunun görevidir.",
+      "fikralar": [
+        {
+          "fikra_no": 1,
+          "metin": "Yükseköğretim kurumları arasında yatay geçiş, çift anadal, yandal ve kredi transferi usul ve esaslarını belirlemek Yükseköğretim Kurulunun görevidir.",
+          "bentler": []
+        }
+      ]
+    },
+    {
+      "madde_id": "madde:kanun_2547_m14",
+      "mevzuat_id": "mevzuat:kanun_2547",
+      "bolum": "ÜÇÜNCÜ BÖLÜM - Üniversite Organları",
+      "madde_no": "Madde 14",
+      "madde_basligi": "Senato ve Eğitim-Öğretim Düzenleme Yetkisi",
+      "tam_metin": "(1) Senato, üniversitenin eğitim-öğretim, bilimsel araştırma ve yayım faaliyetlerinin esasları hakkında karar alır ve yönetmelik/yönerge taslaklarını hazırlar.",
+      "fikralar": [
+        {
+          "fikra_no": 1,
+          "metin": "Senato, üniversitenin eğitim-öğretim, bilimsel araştırma ve yayım faaliyetlerinin esasları hakkında karar alır ve yönetmelik/yönerge taslaklarını hazırlar.",
+          "bentler": []
+        }
+      ]
+    },
+    {
+      "madde_id": "madde:kanun_2547_m43",
+      "mevzuat_id": "mevzuat:kanun_2547",
+      "bolum": "SEKİZİNCİ BÖLÜM - Öğretim ve Öğrenciler",
+      "madde_no": "Madde 43",
+      "madde_basligi": "Lisans Düzeyinde Öğretim ve Diploma Esasları",
+      "tam_metin": "(1) Yükseköğretim kurumlarında lisans düzeyinde öğretim esasları, kredi ve diploma koşulları ilgili mevzuat çerçevesinde yürütülür.",
+      "fikralar": [
+        {
+          "fikra_no": 1,
+          "metin": "Yükseköğretim kurumlarında lisans düzeyinde öğretim esasları, kredi ve diploma koşulları ilgili mevzuat çerçevesinde yürütülür.",
+          "bentler": []
+        }
+      ]
+    },
+    {
+      "madde_id": "madde:kanun_2547_m44",
+      "mevzuat_id": "mevzuat:kanun_2547",
+      "bolum": "SEKİZİNCİ BÖLÜM - Öğretim ve Öğrenciler",
+      "madde_no": "Madde 44",
+      "madde_basligi": "Eğitim-Öğretim Süreleri, Azami Süreler (44/c) ve Ek Sınav Hakları",
+      "tam_metin": "(1) (c bendi) Öğrenim süresi dört yıl olan lisans programlarını azami yedi yıl (14 yarıyıl) içinde başarı ile tamamlayamayan öğrencilere başarısız oldukları bütün dersler için iki ek sınav hakkı verilir; ders sayısını beş derse indirenlere üç yarıyıl, ek sınavları almadan beş derse kadar başarısız dersi olanlara dört yarıyıl ek süre tanınır; bir dersten başarısız olanlara ise öğrencilik hakkından yararlanmaksızın sınırsız sınav hakkı tanınır.",
+      "fikralar": [
+        {
+          "fikra_no": 1,
+          "metin": "(c bendi) Öğrenim süresi dört yıl olan lisans programlarını azami yedi yıl (14 yarıyıl) içinde başarı ile tamamlayamayan öğrencilere başarısız oldukları bütün dersler için iki ek sınav hakkı verilir; ders sayısını beş derse indirenlere üç yarıyıl, ek sınavları almadan beş derse kadar başarısız dersi olanlara dört yarıyıl ek süre tanınır; bir dersten başarısız olanlara ise öğrencilik hakkından yararlanmaksızın sınırsız sınav hakkı tanınır.",
+          "bentler": []
+        }
+      ]
+    },
+    {
+      "madde_id": "madde:kanun_2547_m46",
+      "mevzuat_id": "mevzuat:kanun_2547",
+      "bolum": "SEKİZİNCİ BÖLÜM - Öğretim ve Öğrenciler",
+      "madde_no": "Madde 46",
+      "madde_basligi": "Cari Hizmet Maliyetine Öğrenci Katkısı ve Öğrenim Ücretleri",
+      "tam_metin": "(1) Yükseköğretim kurumlarında öğrenci katkı payları ve öğrenim ücretlerine ilişkin esaslar Cumhurbaşkanı kararı ve ilgili hükümler uyarınca belirlenir.",
+      "fikralar": [
+        {
+          "fikra_no": 1,
+          "metin": "Yükseköğretim kurumlarında öğrenci katkı payları ve öğrenim ücretlerine ilişkin esaslar Cumhurbaşkanı kararı ve ilgili hükümler uyarınca belirlenir.",
+          "bentler": []
+        }
+      ]
+    },
+    {
+      "madde_id": "madde:kanun_2547_m47",
+      "mevzuat_id": "mevzuat:kanun_2547",
+      "bolum": "SEKİZİNCİ BÖLÜM - Öğretim ve Öğrenciler",
+      "madde_no": "Madde 47",
+      "madde_basligi": "Sosyal Hizmetler, Rehberlik ve Öğrenci Sağlık İşleri",
+      "tam_metin": "(1) Yükseköğretim kurumları, öğrencilerin beden ve ruh sağlığının korunması, psikolojik danışmanlık, rehberlik ve sağlık hizmetlerinin yürütülmesi için gerekli sağlık merkezlerini kurar ve uygulama esaslarını düzenler.",
+      "fikralar": [
+        {
+          "fikra_no": 1,
+          "metin": "Yükseköğretim kurumları, öğrencilerin beden ve ruh sağlığının korunması, psikolojik danışmanlık, rehberlik ve sağlık hizmetlerinin yürütülmesi için gerekli sağlık merkezlerini kurar ve uygulama esaslarını düzenler.",
+          "bentler": []
+        }
+      ]
+    },
+    {
+      "madde_id": "madde:kanun_2547_m54",
+      "mevzuat_id": "mevzuat:kanun_2547",
+      "bolum": "DOKUZUNCU BÖLÜM - Disiplin ve Ceza İşleri",
+      "madde_no": "Madde 54",
+      "madde_basligi": "Öğrencilerin Disiplin İşlemleri",
+      "tam_metin": "(1) Yükseköğretim kurumlarında öğrencilerin disiplin suçları, cezaları ve disiplin soruşturması usulleri bu madde hükümlerine göre yürütülür.",
+      "fikralar": [
+        {
+          "fikra_no": 1,
+          "metin": "Yükseköğretim kurumlarında öğrencilerin disiplin suçları, cezaları ve disiplin soruşturması usulleri bu madde hükümlerine göre yürütülür.",
+          "bentler": []
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "kaynak_madde_id": "madde:yok_gecis_m24",
+      "hedef_madde_id": "madde:yok_gecis_m11",
+      "kaynak_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "ISTISNA_GETIRIR",
+      "atif_metni": "(Değişik:RG-28/2/2026-33182) Yurt dışındaki yükseköğretim kurumlarından yatay geçişte öğrencinin anne-babasının veya eşinin, Devlet hizmetin sebebiyle Türkiye’ye dönmesi, işçi ise kesin dönüş yapması halinde, yabancı dil sınıfı hariç en az ",
+      "fikra_no": "2"
+    },
+    {
+      "kaynak_madde_id": "madde:yok_gecis_m24",
+      "hedef_madde_id": "madde:yok_gecis_m14",
+      "kaynak_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "ISTISNA_GETIRIR",
+      "atif_metni": "(Değişik:RG-28/2/2026-33182) Yurt dışındaki yükseköğretim kurumlarından yatay geçişte öğrencinin anne-babasının veya eşinin, Devlet hizmetin sebebiyle Türkiye’ye dönmesi, işçi ise kesin dönüş yapması halinde, yabancı dil sınıfı hariç en az ",
+      "fikra_no": "2"
+    },
+    {
+      "kaynak_madde_id": "madde:yok_gecis_gm2",
+      "hedef_madde_id": "madde:yok_gecis_m1",
+      "kaynak_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "ISTISNA_GETIRIR",
+      "atif_metni": "(Ek:RG-16/7/2023-32250) Bu maddeyi ihdas eden Yönetmeliğin 1 inci maddesiyle değiştirilen 14 üncü maddenin yedinci fıkrasının (a) bendi, bu maddenin yayımı tarihind kurumlarına kayıt yaptıran öğrencilere uygulanmaz.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:yok_gecis_gm2",
+      "hedef_madde_id": "madde:yok_gecis_m14",
+      "kaynak_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "ISTISNA_GETIRIR",
+      "atif_metni": "(Ek:RG-16/7/2023-32250) Bu maddeyi ihdas eden Yönetmeliğin 1 inci maddesiyle değiştirilen 14 üncü maddenin yedinci fıkrasının (a) bendi, bu maddenin yayımı tarihind kurumlarına kayıt yaptıran öğrencilere uygulanmaz.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_gm1",
+      "hedef_madde_id": "madde:odtu_lisans_m33",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "2014-2015 eğitim-öğretim yılının birinci yarıyılında veya öncesinde lisans programlarına kayıt hakkı kazanan öğrenciler için 6 ncı ve 33 üncü maddelerde yer alan azami sürenin belirlenmesinde 2014-2015 eğitim-öğretim yılının ikinci yarıyılı",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_gm2",
+      "hedef_madde_id": "madde:odtu_lisans_m28",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "28 inci maddenin üçüncü fıkrası 2026-2027 eğitim-öğretim yılının birinci yarıyılı veya sonrasında lisans programlarına başlayan öğrenciler için uygulanır. Bu tarihten önce lisans programlarına başlayan öğrenciler için daha önce yapılan ders",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m3",
+      "hedef_madde_id": "madde:kanun_2547_m14",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönetmelik, 4/11/1981 tarihli ve 2547 sayılı Yükseköğretim Kanununun 14, 43, 44 ve 46 ncı maddelerine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m3",
+      "hedef_madde_id": "madde:kanun_2547_m44",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönetmelik, 4/11/1981 tarihli ve 2547 sayılı Yükseköğretim Kanununun 14, 43, 44 ve 46 ncı maddelerine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m6",
+      "hedef_madde_id": "madde:kanun_2547_m44",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Azami eğitim-öğretim süresi, lisans programları için on dört yarıyıl olmak üzere yedi yıldır.",
+      "fikra_no": "2"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m10",
+      "hedef_madde_id": "madde:yok_gecis_m16",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Üniversitede bir lisans programına kayıtlı olan öğrenciler, çift ana dal programlarına katılabilir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m11",
+      "hedef_madde_id": "madde:yok_gecis_m18",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Üniversitede bir lisans programına kayıtlı olan öğrenciler, yan dal programlarına katılabilir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m15",
+      "hedef_madde_id": "madde:yok_gecis_m5",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Lisans programlarına öğrenci kabulü 2547 sayılı Kanun ile YÖK kararları ve ilgili mevzuat hükümleri çerçevesinde yapılır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m35",
+      "hedef_madde_id": "madde:kanun_2547_m44",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Azami süreler sonunda mezuniyet koşullarını sağlayamayan öğrenciler hakkında 2547 sayılı Kanunun 44 üncü maddesi uyarınca Senatonun belirlediği uygulama usul ve esaslarına göre işlem yapılır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m37",
+      "hedef_madde_id": "madde:kanun_2547_m54",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Öğrencilerin disiplin işlemleri 2547 sayılı Yükseköğretim Kanununun 54 üncü maddesi hükümlerine göre yapılır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m42",
+      "hedef_madde_id": "madde:kanun_2547_m47",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Öğrencilere verilecek sağlık hizmetlerine ilişkin esaslar (2547 sayılı Kanun Madde 47 çerçevesinde) Senato tarafından belirlenir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:yok_gecis_m3",
+      "hedef_madde_id": "madde:kanun_2547_m7",
+      "kaynak_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönetmelik, 2547 sayılı Yükseköğretim Kanununun 7 nci maddesinin birinci fıkrasının (e) bendine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:azami_sureler_m1",
+      "hedef_madde_id": "madde:odtu_lisans_m35",
+      "kaynak_mevzuat_id": "mevzuat:azami_sureler_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "ODTÜ Lisans Eğitim Öğretim Yönetmeliğine göre azami sürelerinin 14. dönemini tamamlayıp mezun olamayan öğrencilere toplam iki ek sınav hakkı verilir.",
+      "fikra_no": "2"
+    },
+    {
+      "kaynak_madde_id": "madde:azami_sureler_m1",
+      "hedef_madde_id": "madde:odtu_lisans_m6",
+      "kaynak_mevzuat_id": "mevzuat:azami_sureler_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "ODTÜ Lisans Eğitim Öğretim Yönetmeliğine göre azami sürelerinin 14. dönemini tamamlayıp mezun olamayan öğrencilere iki ek sınav hakkı verilir.",
+      "fikra_no": "2"
+    },
+    {
+      "kaynak_madde_id": "madde:azami_sureler_m1",
+      "hedef_madde_id": "madde:kanun_2547_m44",
+      "kaynak_mevzuat_id": "mevzuat:azami_sureler_esaslari",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "ODTÜ Senatosu’nun 2547 sayılı Kanun’un 44 (c) maddesine göre azami eğitim öğretim süresi sonunda mezuniyet koşullarını sağlayamayan lisans öğrencileri hakkında uygulama esasları.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:azami_sureler_m2",
+      "hedef_madde_id": "madde:odtu_lisans_m35",
+      "kaynak_mevzuat_id": "mevzuat:azami_sureler_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Uygulamalı, uygulaması olan ve daha önce alınmamış derslere bir defaya mahsus olmak üzere talepleri halinde devam edecek öğrenciler ODTÜ Lisans Eğitim Öğretim Yönetmeliği hükümlerine tabidir.",
+      "fikra_no": "4"
+    },
+    {
+      "kaynak_madde_id": "madde:azami_sureler_m3",
+      "hedef_madde_id": "madde:odtu_lisans_m35",
+      "kaynak_mevzuat_id": "mevzuat:azami_sureler_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Ek sınavlar sonunda mezuniyet için kalan başarısız ders sayısı iki ila beş olanlara üç dönem ek süre verilir; bir dersi kalanlara sınırsız sınav hakkı tanınır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:azami_sureler_m4",
+      "hedef_madde_id": "madde:odtu_lisans_m35",
+      "kaynak_mevzuat_id": "mevzuat:azami_sureler_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Azami öğrenim süreleri sonunda mezun olamayan sınırsız sınav hakkı ve ek süre ile kayıt hakkı tanınan öğrenciler ODTÜ Lisans Eğitim Öğretim Yönetmeliği hükümlerine tabidir.",
+      "fikra_no": "4"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m1",
+      "hedef_madde_id": "madde:odtu_lisans_m42",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönergenin amacı, öğrencilerin beden ve ruh sağlığının korunmasına, tedavisine ve sağlık raporlarına ilişkin esasları (Lisans Yönetmeliği Madde 42 kapsamında) düzenlemektir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m3",
+      "hedef_madde_id": "madde:kanun_2547_m47",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönerge, 4/11/1981 tarihli ve 2547 sayılı Yükseköğretim Kanununun 47 inci maddelerine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m3",
+      "hedef_madde_id": "madde:odtu_lisans_m42",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Öğrencilere verilecek sağlık hizmetlerine ilişkin Senato Yönergesi dayanağı.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m9",
+      "hedef_madde_id": "madde:odtu_lisans_m25",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Muayene belgesinin, devamsızlık için mazeret olarak değerlendirilmesi hususunda işlem yapılır.",
+      "fikra_no": "4"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m11",
+      "hedef_madde_id": "madde:odtu_lisans_m25",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Sağlık raporunun, devamsızlık ve girilemeyen sınavlar için mazeret olarak değerlendirilmesi hususunda işlem yapılır.",
+      "fikra_no": "3"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m11",
+      "hedef_madde_id": "madde:odtu_lisans_m42",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "SRM tarafından kayda alınan sağlık raporlarının devamsızlık ve mazeret sınavları için değerlendirilmesi usulü.",
+      "fikra_no": "3"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m12",
+      "hedef_madde_id": "madde:odtu_lisans_m38",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Sağlık nedeni ile istenen yarıyıl izninin değerlendirilebilmesi için sağlık raporunun, dönemin 1/3’ünü kapsaması gerekir. Takdir ilgili yönetmelik çerçevesinde ilgili Yönetim Kuruluna aittir.",
+      "fikra_no": "3"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m12",
+      "hedef_madde_id": "madde:odtu_lisans_m42",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Öğrencilerin sağlık nedeni ile yarıyıl izni başvurularında SRM görüşü alınır, takdir ilgili yönetmelik çerçevesinde ilgili Yönetim Kuruluna aittir.",
+      "fikra_no": "5"
+    },
+    {
+      "kaynak_madde_id": "madde:yok_gecis_m13",
+      "hedef_madde_id": "madde:kanun_2547_m54",
+      "kaynak_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "2547 sayılı Yükseköğretim Kanununun 54 üncü maddesinin birinci fıkrasının (d) bendinde sayılan fiiller nedeniyle ilişiği kesilenler",
+      "fikra_no": "2"
+    },
+    {
+      "kaynak_madde_id": "madde:yok_gecis_m17",
+      "hedef_madde_id": "madde:kanun_2547_m44",
+      "kaynak_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "2547 sayılı Kanunun 44 üncü maddesinin (c) fıkrasında belirtilen azami süredir.",
+      "fikra_no": "7"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m3",
+      "hedef_madde_id": "madde:kanun_2547_m43",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "2547 sayılı Yükseköğretim Kanununun 14, 43, 44 ve 46 ncı maddelerine dayanılarak hazırlanmıştır",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m3",
+      "hedef_madde_id": "madde:kanun_2547_m46",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "2547 sayılı Yükseköğretim Kanununun 14, 43, 44 ve 46 ncı maddelerine dayanılarak hazırlanmıştır",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_gm1",
+      "hedef_madde_id": "madde:odtu_lisans_m6",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "6 ncı ve 33 üncü maddelerde yer alan azami sürenin belirlenmesinde",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m5",
+      "hedef_madde_id": "madde:kanun_2547_m46",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "bunların sağlık giderleri, 4/11/1981 tarihli ve 2547 sayılı Yükseköğretim Kanununun 46ncı ve 47nci maddeleri çerçevesinde yükseköğretim kurumları bütçelerinden karşılanır.",
+      "fikra_no": "3"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m5",
+      "hedef_madde_id": "madde:kanun_2547_m47",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "bunların sağlık giderleri, 4/11/1981 tarihli ve 2547 sayılı Yükseköğretim Kanununun 46ncı ve 47nci maddeleri çerçevesinde yükseköğretim kurumları bütçelerinden karşılanır.",
+      "fikra_no": "3"
+    },
+    {
+      "kaynak_madde_id": "madde:kanun_2547_m53",
+      "hedef_madde_id": "madde:kanun_2547_m61",
+      "kaynak_mevzuat_id": "mevzuat:kanun_2547",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Son soruşturmanın açılıp açılmamasına karar verecek kurullar üye tamsayısı ile toplanır. Kurullara ilk soruşturmayı yapmış olan üyeler ile hakların Noksanlar yedek üyelerle tamamlanır. Diğer hususlarda bu Kanunun 61 inci maddesi hükümleri u",
+      "fikra_no": "3"
+    },
+    {
+      "kaynak_madde_id": "madde:kanun_2547_gm80",
+      "hedef_madde_id": "madde:kanun_2547_m41",
+      "kaynak_mevzuat_id": "mevzuat:kanun_2547",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "ISTISNA_GETIRIR",
+      "atif_metni": "(Ek: 17/10/2019-7188/6 md.) Ek 41 inci maddede düzenlenen ve ilgili kanunlarda öngörülen Hukuk Mesleklerine Giriş Sınavı veya İdari Yargı Ön Sınavında başarılı olma şartı, ilgili yü yürürlüğe girdiği tarihten sonra kayıt yaptıranlar hakkınd",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:kanun_2547_gm82",
+      "hedef_madde_id": "madde:kanun_2547_m3",
+      "kaynak_mevzuat_id": "mevzuat:kanun_2547",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "(Ek: RG-16/10/2020-7254/7 md.) Bu maddenin yürürlüğe girdiği tarihte bünyesinde tıp fakültesi olan ve kendisine aithastanesi bulunmayan vakıf yükseköğretim kurumlarının, bu madd iki yıl içerisinde ek 3 üncü maddedebelirtilen şartları taşıya",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:kanun_2547_m67",
+      "hedef_madde_id": "madde:kanun_2547_m5",
+      "kaynak_mevzuat_id": "mevzuat:kanun_2547",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu kanunun; a. 5 nci madde (ı) fıkrasında yer alan ve beden eğitimi veya güzel sanat dallarından biri ile yabancı dilin zorunlu ders olarak programlanması ve icra eğitim-öğretim yılında, b. 30 ncu maddesi 1985 yılında, c. 46 ncı maddenin öğ",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:kanun_2547_m67",
+      "hedef_madde_id": "madde:kanun_2547_m46",
+      "kaynak_mevzuat_id": "mevzuat:kanun_2547",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu kanunun; a. 5 nci madde (ı) fıkrasında yer alan ve beden eğitimi veya güzel sanat dallarından biri ile yabancı dilin zorunlu ders olarak programlanması ve icra eğitim-öğretim yılında, b. 30 ncu maddesi 1985 yılında, c. 46 ncı maddenin öğ",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yatay_gecis_m20",
+      "hedef_madde_id": "madde:odtu_yatay_gecis_m16",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "iliski_tipi": "ISTISNA_GETIRIR",
+      "atif_metni": "Yurt dışındaki yükseköğretim kurumlarından yatay geçişte öğrencinin anne-babasının veya eşinin, Devlet hizmetinde görevli ise görevinin sona ermesi sebebiyle Türkiye’ye dönmesi, işçi ise kesin dönüş yapması halinde, yabancı dil sınıfı hariç",
+      "fikra_no": "2"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yatay_gecis_m20",
+      "hedef_madde_id": "madde:odtu_yatay_gecis_m17",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "iliski_tipi": "ISTISNA_GETIRIR",
+      "atif_metni": "Yurt dışındaki yükseköğretim kurumlarından yatay geçişte öğrencinin anne-babasının veya eşinin, Devlet hizmetinde görevli ise görevinin sona ermesi sebebiyle Türkiye’ye dönmesi, işçi ise kesin dönüş yapması halinde, yabancı dil sınıfı hariç",
+      "fikra_no": "2"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cift_anadal_m3",
+      "hedef_madde_id": "madde:odtu_lisans_m10",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cift_anadal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönerge, ODTÜ Lisans Eğitim-Öğretim Yönetmeliğinin 10 uncu maddesine ve YÖK Geçiş Yönetmeliğine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cift_anadal_m3",
+      "hedef_madde_id": "madde:yok_gecis_m16",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cift_anadal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönerge, 24/4/2010 tarihli ve 27561 sayılı Resmi Gazete’de yayımlanan Yükseköğretim Kurumlarında Önlisans ve Lisans Düzeyindeki Programlar Arasında Geçiş, Çift Anadal, Yan Dal Yönetmeliğine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cift_anadal_m6",
+      "hedef_madde_id": "madde:odtu_lisans_m10",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cift_anadal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Çift ana dal programlarına kabul edilecek yıllık öğrenci sayısı ve kontenjanlar ODTÜ Lisans Eğitim-Öğretim Yönetmeliği çerçevesinde belirlenir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cift_anadal_m6",
+      "hedef_madde_id": "madde:yok_gecis_m16",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cift_anadal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Çift ana dal kontenjanları YÖK Yönetmeliğinin 16 ncı maddesinde belirtilen sınırlar çerçevesinde Senato tarafından belirlenir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cift_anadal_m7",
+      "hedef_madde_id": "madde:odtu_lisans_m10",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cift_anadal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Çift ana dal programına başvuru dönemleri (en erken 3., en geç 5. yarıyıl başı) ve genel not ortalaması (en az 3.00) ile başarı sırası (%20) koşulları ODTÜ Lisans Yönetmeliği Madde 10 hükümlerine tabidir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cift_anadal_m7",
+      "hedef_madde_id": "madde:yok_gecis_m17",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cift_anadal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Öğrenci ikinci anadal diploma programına, anadal lisans diploma programında en erken üçüncü yarıyılın başında, en geç ise dört yıllık programlarda beşinci yarıyılın başında başvurabilir (YÖK Yönetmeliği m.17).",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cift_anadal_m14",
+      "hedef_madde_id": "madde:odtu_lisans_m10",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cift_anadal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Çift ana dal programından mezuniyet ve genel not ortalaması koşulları ODTÜ Lisans Eğitim-Öğretim Yönetmeliği hükümlerine tabidir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cift_anadal_m15",
+      "hedef_madde_id": "madde:yok_gecis_m17",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cift_anadal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Çift anadal sürecinde anadal genel not ortalaması bir defaya mahsus 2.50'ye kadar düşebilir; ikinci kez düşmesi halinde öğrencinin çift anadal programından kaydı silinir (YÖK m.17).",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yandal_m3",
+      "hedef_madde_id": "madde:odtu_lisans_m11",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yandal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönerge, ODTÜ Lisans Eğitim-Öğretim Yönetmeliğinin 11 inci maddesine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yandal_m3",
+      "hedef_madde_id": "madde:yok_gecis_m18",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yandal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönerge, YÖK Önlisans ve Lisans Düzeyindeki Programlar Arasında Geçiş, Çift Anadal, Yan Dal Yönetmeliğinin 18 ve 19 uncu maddelerine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yandal_m7",
+      "hedef_madde_id": "madde:odtu_lisans_m11",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yandal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Yan dal programına başvuru dönemleri (en erken 3., en geç 6. yarıyıl başı) ve genel not ortalaması (en az 2.50) koşulları ODTÜ Lisans Yönetmeliği Madde 11 hükümlerine tabidir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yandal_m7",
+      "hedef_madde_id": "madde:yok_gecis_m19",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yandal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Öğrenci yan dal programına, anadal lisans programının en erken üçüncü, en geç altıncı yarıyılının başında başvurabilir; genel not ortalamasının en az 100 üzerinden 65 (2.50) olması gerekir (YÖK m.19).",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yandal_m15",
+      "hedef_madde_id": "madde:odtu_lisans_m11",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yandal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Yan dal programını tamamlayan öğrencilere başarı ve sertifika verilmesi ODTÜ Lisans Yönetmeliği Madde 11 esaslarına göre yürütülür.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yatay_gecis_m3",
+      "hedef_madde_id": "madde:yok_gecis_m5",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönerge, YÖK Önlisans ve Lisans Düzeyindeki Programlar Arasında Geçiş Yönetmeliğine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yatay_gecis_m3",
+      "hedef_madde_id": "madde:odtu_lisans_m15",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "ODTÜ lisans programlarına kurum içi ve kurumlar arası yatay geçiş kabul esasları (Lisans Yönetmeliği Madde 15).",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yatay_gecis_m8",
+      "hedef_madde_id": "madde:odtu_lisans_m15",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Yatay geçiş başvuru ve değerlendirme işlemleri ODTÜ Lisans Yönetmeliği Madde 15 ve Senato esaslarına göre yürütülür.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yatay_gecis_m9",
+      "hedef_madde_id": "madde:odtu_lisans_m20",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Yatay geçiş sonuçlarının ilanı, intibak programı ve önceki derslerin sayımı ODTÜ Lisans Yönetmeliği Madde 20 çerçevesinde yapılır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yatay_gecis_m11",
+      "hedef_madde_id": "madde:yok_gecis_m9",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Kurum içi yatay geçiş kontenjanları ve başvuru koşulları YÖK Geçiş Yönetmeliği Madde 9 hükümlerine tabidir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yatay_gecis_m16",
+      "hedef_madde_id": "madde:yok_gecis_m11",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Kurumlar arası yatay geçiş başvurularında genel not ortalaması ve başarı koşulları YÖK Geçiş Yönetmeliği Madde 11'e tabidir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yatay_gecis_m21",
+      "hedef_madde_id": "madde:yok_gecis_em1",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Merkezi yerleştirme puanıyla yatay geçiş işlemleri YÖK Geçiş Yönetmeliği Ek Madde 1 uyarınca yürütülür.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yatay_gecis_m31",
+      "hedef_madde_id": "madde:odtu_lisans_m6",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Yatay geçiş yapan öğrencilerin önceki programlarında geçirdikleri süreler ODTÜ Lisans Yönetmeliği Madde 6'daki azami öğrenim süresine dahil edilir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_ders_sayimi_m1",
+      "hedef_madde_id": "madde:odtu_lisans_m20",
+      "kaynak_mevzuat_id": "mevzuat:odtu_ders_sayimi_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Yatay geçiş ve ÖSYS ile kayıt yaptıran öğrencilerin ders sayımı uygulama esasları ODTÜ Lisans Yönetmeliği Madde 20'ye dayanır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_ders_sayimi_m2",
+      "hedef_madde_id": "madde:odtu_lisans_m20",
+      "kaynak_mevzuat_id": "mevzuat:odtu_ders_sayimi_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Önceki yükseköğretim kurumlarında alınan dersler bölüm başkanlığının önerisi ve ilgili yönetim kurulu kararıyla yeni programa sayılabilir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_ders_sayimi_m5",
+      "hedef_madde_id": "madde:odtu_lisans_m20",
+      "kaynak_mevzuat_id": "mevzuat:odtu_ders_sayimi_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "İntibaka sayılarak muaf tutulan derslerin not karşılıkları genel not ortalamasına katılır ve mezuniyet genel not ortalamasının en az 2.00 olması gerekir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_butunleme_m1",
+      "hedef_madde_id": "madde:odtu_lisans_m34",
+      "kaynak_mevzuat_id": "mevzuat:odtu_butunleme_sinavlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu yönergenin amacı, ODTÜ önlisans ve lisans programlarında son yarıyılına kayıtlı öğrencilerin bütünleme sınavları ile ilgili esasları (Lisans Yönetmeliği Madde 34 kapsamında) düzenlemektir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_butunleme_m3",
+      "hedef_madde_id": "madde:odtu_lisans_m34",
+      "kaynak_mevzuat_id": "mevzuat:odtu_butunleme_sinavlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Son yarıyılında bulunan öğrencilerin bütünleme sınavına girebilme koşulları ODTÜ Lisans Eğitim-Öğretim Yönetmeliği Madde 34 hükümlerine tabidir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_butunleme_m4",
+      "hedef_madde_id": "madde:odtu_lisans_m34",
+      "kaynak_mevzuat_id": "mevzuat:odtu_butunleme_sinavlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Bütünleme sınavı başvuru süreleri ve şekli ODTÜ Lisans Yönetmeliği Madde 34 uyarınca yürütülür.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_butunleme_m5",
+      "hedef_madde_id": "madde:odtu_lisans_m34",
+      "kaynak_mevzuat_id": "mevzuat:odtu_butunleme_sinavlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Bütünleme sınavında alınan not dönem sonu sınavı notu yerine geçer.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yaz_okulu_m3",
+      "hedef_madde_id": "madde:kanun_2547_m14",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yaz_okulu_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönerge; 2547 sayılı Yükseköğretim Kanunu ve ODTÜ Lisans Eğitim-Öğretim Yönetmeliğine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yaz_okulu_m3",
+      "hedef_madde_id": "madde:odtu_lisans_m8",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yaz_okulu_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönerge, ODTÜ Lisans Eğitim-Öğretim Yönetmeliğinin yaz okuluna ilişkin 8 inci maddesine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yaz_okulu_m8",
+      "hedef_madde_id": "madde:odtu_lisans_m8",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yaz_okulu_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Yaz okulunun öğretim süresi ve ders saatleri ODTÜ Lisans Eğitim-Öğretim Yönetmeliği Madde 8 esaslarına göre belirlenir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yaz_okulu_m9",
+      "hedef_madde_id": "madde:odtu_lisans_m8",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yaz_okulu_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Yaz okulunda kayıt ve alınabilecek azami ders sayısı (en çok iki ders) ODTÜ Lisans Yönetmeliği hükümlerine tabidir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yaz_okulu_m10",
+      "hedef_madde_id": "madde:odtu_lisans_m8",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yaz_okulu_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Yaz okulu dönem sonu değerlendirmesi ve başarı notları ODTÜ Lisans Eğitim-Öğretim Yönetmeliği hükümlerine göre verilir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cevrimici_sinav_m1",
+      "hedef_madde_id": "madde:odtu_lisans_m25",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cevrimici_sinav_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu kılavuzun amacı, ODTÜ Eğitim-Öğretim Yönetmeliklerine (Madde 25 Devam ve Sınavlar) dayanarak çevrim içi sınav süreç ve işlemlerine ilişkin usul ve esasları belirlemektir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cevrimici_sinav_m5",
+      "hedef_madde_id": "madde:odtu_lisans_m25",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cevrimici_sinav_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Çevrim içi sınav uygulama ve güvenlik kuralları ODTÜ Lisans Yönetmeliği Madde 25 kapsamında yürütülür.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cevrimici_sinav_m5",
+      "hedef_madde_id": "madde:kanun_2547_m54",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cevrimici_sinav_esaslari",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Çevrim içi sınavlarda kopya çekmeye teşebbüs eden ya da çeken öğrencilerin disiplin işlemleri 2547 sayılı Yükseköğretim Kanunu’nun 54’üncü maddesinde yer alan düzenlemelere göre yürütülür.",
+      "fikra_no": "24"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cevrimici_sinav_m5",
+      "hedef_madde_id": "madde:odtu_lisans_m37",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cevrimici_sinav_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Çevrim içi sınavlarda disiplin işlemleri ODTÜ Lisans Yönetmeliği Madde 37 ve 2547 sayılı Kanun Madde 54 uyarınca yürütülür.",
+      "fikra_no": "24"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_degisim_m3",
+      "hedef_madde_id": "madde:odtu_lisans_m12",
+      "kaynak_mevzuat_id": "mevzuat:odtu_degisim_programlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönerge, ODTÜ Lisans Eğitim-Öğretim Yönetmeliği Madde 12 (Değişim Programları) hükümlerine dayanır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_degisim_m3",
+      "hedef_madde_id": "madde:yok_gecis_m22",
+      "kaynak_mevzuat_id": "mevzuat:odtu_degisim_programlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönerge, YÖK Geçiş Yönetmeliğinin 22 nci maddesine (Değişim programları ve özel öğrenci olarak ders alma) dayanır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_degisim_m6",
+      "hedef_madde_id": "madde:odtu_lisans_m12",
+      "kaynak_mevzuat_id": "mevzuat:odtu_degisim_programlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Değişim programlarına başvuru ve genel not ortalaması koşulları ODTÜ Lisans Yönetmeliği Madde 12 çerçevesinde belirlenir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_degisim_m13",
+      "hedef_madde_id": "madde:odtu_lisans_m20",
+      "kaynak_mevzuat_id": "mevzuat:odtu_degisim_programlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Değişim programlarında alınan derslerin ODTÜ'deki programa saydırılması işlemleri Lisans Yönetmeliği Madde 20'ye göre yapılır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_temel_ingilizce_m3",
+      "hedef_madde_id": "madde:kanun_2547_m49",
+      "kaynak_mevzuat_id": "mevzuat:odtu_temel_ingilizce_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönetmelik, 2547 sayılı Yükseköğretim Kanununun 14 üncü ve 49 uncu maddelerine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_temel_ingilizce_m8",
+      "hedef_madde_id": "madde:kanun_2547_m44",
+      "kaynak_mevzuat_id": "mevzuat:odtu_temel_ingilizce_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Yabancı dil hazırlık sınıfında azami eğitim-öğretim süresi dört yarıyıl (iki yıl) olup 2547 sayılı Kanunun 44 üncü ve 49 uncu maddelerine tabidir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_temel_ingilizce_m8",
+      "hedef_madde_id": "madde:kanun_2547_m49",
+      "kaynak_mevzuat_id": "mevzuat:odtu_temel_ingilizce_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Yabancı dil hazırlık sınıfında eğitim süresi azami iki yıldır (2547 s. Kanun Madde 49).",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisans_m7",
+      "hedef_madde_id": "madde:odtu_temel_ingilizce_m6",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:odtu_temel_ingilizce_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "Öğretim dili İngilizce olup İngilizce yeterlik sınavı ve hazırlık eğitimi Temel İngilizce Birimi Yönetmeliği hükümlerine göre yürütülür.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisansustu_m3",
+      "hedef_madde_id": "madde:kanun_2547_m14",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönetmelik, 2547 sayılı Yükseköğretim Kanununun 14 üncü ve 44 üncü maddelerine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisansustu_m3",
+      "hedef_madde_id": "madde:kanun_2547_m44",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu Yönetmelik, 2547 sayılı Yükseköğretim Kanununun 14 üncü ve 44 üncü maddelerine dayanılarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisansustu_m2",
+      "hedef_madde_id": "madde:kanun_2547_m50",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Lisansüstü programlara öğrenci kabul, kayıt, eğitim-öğretim ve sınav esasları 2547 sayılı Kanunun 50 nci maddesi çerçevesinde yürütülür.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisansustu_m6",
+      "hedef_madde_id": "madde:kanun_2547_m44",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Lisansüstü programların eğitim-öğretim süreleri ile azami süreleri 2547 sayılı Kanunun 44 üncü maddesine tabidir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisansustu_m48",
+      "hedef_madde_id": "madde:kanun_2547_m54",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Öğrencilerin disiplin işlemleri 2547 sayılı Yükseköğretim Kanununun 54 üncü maddesi ve Disiplin Yönetmeliği hükümlerine göre yapılır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisansustu_m50",
+      "hedef_madde_id": "madde:kanun_2547_m47",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Öğrencilere verilecek sağlık hizmetlerine ilişkin esaslar (2547 sayılı Kanun m.47 kapsamında) Senato tarafından düzenlenir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisansustu_gm1",
+      "hedef_madde_id": "madde:odtu_lisansustu_m6",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Bu Yönetmelikle belirlenmiş azami süreler 2016-2017 Eğitim Öğretim Yılı Güz Yarıyılından itibaren geçerlidir.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m1",
+      "hedef_madde_id": "madde:odtu_lisansustu_m50",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Sağlık raporları ve öğrenci sağlık işleri esasları Lisansüstü Yönetmeliği Madde 50 kapsamındaki öğrencileri de kapsar.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:saglik_raporlari_m12",
+      "hedef_madde_id": "madde:odtu_lisansustu_m52",
+      "kaynak_mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Sağlık nedeni ile istenen yarıyıl izninin değerlendirilmesinde sağlık raporunun dönemin 1/3 ünü kapsaması gerekir.",
+      "fikra_no": "3"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cevrimici_sinav_m1",
+      "hedef_madde_id": "madde:odtu_lisansustu_m23",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cevrimici_sinav_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Bu kılavuz ODTÜ Eğitim-Öğretim Yönetmeliklerine (Lisansüstü Yönetmeliği Madde 23 Sınavlar ve Değerlendirme dahil) dayanarak hazırlanmıştır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_cevrimici_sinav_m5",
+      "hedef_madde_id": "madde:odtu_lisansustu_m48",
+      "kaynak_mevzuat_id": "mevzuat:odtu_cevrimici_sinav_esaslari",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Çevrim içi sınavlarda disiplin işlemleri Lisansüstü Yönetmeliği Madde 48 ve 2547 sayılı Kanun m.54 uyarınca yürütülür.",
+      "fikra_no": "24"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_degisim_m3",
+      "hedef_madde_id": "madde:odtu_lisansustu_m10",
+      "kaynak_mevzuat_id": "mevzuat:odtu_degisim_programlari_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Değişim programları ODTÜ Lisansüstü Eğitim-Öğretim Yönetmeliği Madde 10 hükümlerine de dayanır.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yaz_okulu_m3",
+      "hedef_madde_id": "madde:odtu_lisansustu_m7",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yaz_okulu_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
+      "atif_metni": "Yaz okulu öğretim esasları ODTÜ Lisansüstü Yönetmeliği Madde 7 kapsamındaki yaz öğretimi düzenlemelerini de kapsar.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_temel_ingilizce_m6",
+      "hedef_madde_id": "madde:odtu_lisansustu_m15",
+      "kaynak_mevzuat_id": "mevzuat:odtu_temel_ingilizce_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "iliski_tipi": "USUL_BELIRLER",
+      "atif_metni": "İngilizce yeterlik ve hazırlık eğitimine ilişkin usuller Temel İngilizce Birimi Yönetmeliğine göre yürütülür.",
+      "fikra_no": "1"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_lisansustu_m15",
+      "hedef_madde_id": "madde:odtu_temel_ingilizce_m8",
+      "kaynak_mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
+      "hedef_mevzuat_id": "mevzuat:odtu_temel_ingilizce_yonetmeligi",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Bilimsel hazırlık ve yabancı dil hazırlık süreleri ilgili yönetmelik sınırlarına tabidir.",
+      "fikra_no": "2"
+    }
+  ]
+}

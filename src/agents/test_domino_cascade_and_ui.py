@@ -1,0 +1,95 @@
+"""
+2. Yol Haritası — Faz 3 & Faz 4 (Perşembe):
+Domino Etkilenen Maddelere Geçiş (Cascade Transition), 0ms Hızlı Undo ve
+PDF Split-Diff Görünümü Doğrulama Betiği (src/agents/test_domino_cascade_and_ui.py).
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from app.components.pdf_diff_viewer import build_pdf_split_diff_html
+from src.agents.stateful_orchestrator import StatefulMevzuatOrchestrator
+
+
+def main() -> None:
+    print("=" * 96)
+    print("2. YOL HARİTASI — PERŞEMBE: DOMİNO ZİNCİRLEME GEÇİŞ & PDF SPLIT-DIFF DOĞRULAMA TESTİ")
+    print("=" * 96)
+
+    with StatefulMevzuatOrchestrator() as orchestrator:
+        # 1. Ana Maddeyi (`madde:odtu_lisans_m35`) aç, bağlamı yükle ve v1, v2 taslaklarını hazırla
+        ctx = orchestrator._ensure_article_and_context_loaded(
+            target_madde_id="madde:odtu_lisans_m35",
+            search_query="ek sınav başvuru tarihleri dönem başında ilan edilir",
+            top_n=5,
+        )
+        orchestrator.session.apply_edit(
+            user_instruction="Başvuru tarihleri dönem başında ilan edilir cümlesini ekle.",
+            new_draft_text=(
+                "(1) Azami öğrenim süreleri sonunda mezun olamayan öğrencilere "
+                "2547 sayılı Kanunun 44 üncü maddesi uyarınca iki ek sınav hakkı verilir. "
+                "Ek sınav başvuru tarihleri her akademik yarıyılın başında Öğrenci İşleri "
+                "Daire Başkanlığı tarafından ilan edilir."
+            ),
+            rationale="Ek sınav takvimi belirsizliği giderilmiştir.",
+        )
+        orchestrator.session.apply_edit(
+            user_instruction="Elektronik ortamda başvuru şartı ekle.",
+            new_draft_text=(
+                "(1) Azami öğrenim süreleri sonunda mezun olamayan öğrencilere "
+                "2547 sayılı Kanunun 44 üncü maddesi uyarınca iki ek sınav hakkı verilir. "
+                "Ek sınav başvuru tarihleri her akademik yarıyılın başında ilan edilir ve "
+                "başvurular öğrenci bilgi sistemi üzerinden elektronik ortamda yapılır."
+            ),
+            rationale="Dijital başvuru usulü eklenmiştir.",
+        )
+
+        # 2. 0ms Hızlı Geri Alma (Undo) Testi
+        undo_msg = "Bu elektronik ortam kısmını beğenmedim, bir önceki haline getir."
+        print(f"\n[ADIM 1 - HIZLI UNDO TESTİ] Kullanıcı: \"{undo_msg}\"")
+        undo_res = orchestrator.process_turn(undo_msg)
+        cv_undo = undo_res["comparison_view"]
+        print(f"  -> Aksiyon (`turn_action`) : {undo_res['turn_action']}")
+        print(f"  -> Süre (`total_ms`)       : {undo_res['metrics']['total_turn_latency_ms']} ms (0ms LLM Beklemesiz!)")
+        print(f"  -> Aktif Madde & Versiyon  : {cv_undo['madde_id']} | {cv_undo['current_version'].version_label}")
+        assert undo_res["turn_action"] == "UNDO_RESTORED"
+        assert cv_undo["current_version"].version_label == "v1"
+
+        # 3. Domino Etkilenen Maddelere Geçiş Testi
+        domino_msg = "Tamam bu düzenlemeyi beğendim, etkilenen maddeleri de bu düzenlemeye göre düzelt."
+        print("\n" + "-" * 96)
+        print(f"[ADIM 2 - DOMİNO GEÇİŞ TESTİ] Kullanıcı: \"{domino_msg}\"")
+        domino_res = orchestrator.process_turn(domino_msg)
+        cv_domino = domino_res["comparison_view"]
+        ver_domino = cv_domino["current_version"]
+        cascade_item = domino_res.get("cascade_item") or {}
+
+        print(f"  -> Aksiyon (`turn_action`) : {domino_res['turn_action']}")
+        print(f"  -> Sistem Durum Mesajı     : {domino_res['status_message']}")
+        print(f"  -> Yeni Açılan Alt Madde   : {cv_domino['madde_id']} ({cascade_item.get('mevzuat_adi')} — {cascade_item.get('madde_no')})")
+        print(f"  -> İlişki Türü             : {cascade_item.get('iliski_tipi')}")
+        print(f"  -> Üretilen İntibak Taslağı ({ver_domino.version_label}):\n     \"{ver_domino.draft_text}\"")
+        print(f"  -> Word Cetveli Dosyası    : {domino_res['docx_path']}")
+
+        # 4. PDF Split-Diff HTML Render Doğrulaması
+        pdf_html = build_pdf_split_diff_html(cv_domino)
+        print(f"  -> PDF Split-Diff HTML Boyutu: {len(pdf_html)} karakter (Sol Orijinal + Sağ v1 + Yarı Şeffaf Komşular)")
+
+        assert domino_res["turn_action"] == "CASCADE_TRANSITIONED"
+        assert cv_domino["madde_id"] != "madde:odtu_lisans_m35"
+        assert ver_domino.version_label == "v1"
+        assert "focus-article-left" in pdf_html and "focus-article-right" in pdf_html
+
+    print("\n" + "=" * 96)
+    print("DOMİNO ZİNCİRLEME GEÇİŞ, 0ms HIZLI UNDO VE PDF SPLIT-DIFF TESTİ BAŞARIYLA TAMAMLANDI.")
+    print("=" * 96)
+
+
+if __name__ == "__main__":
+    main()

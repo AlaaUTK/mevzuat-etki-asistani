@@ -1,0 +1,39 @@
+# Python sanal ortam ve önbellekleri
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Yerel çevre değişkeni geçersiz kılmaları
+.env.local
+
+# SurrealDB yerel veri dizini (Docker volume)
+surreal_data/
+
+# Kullanıcı oturum çıktıları (Word/PDF dışa aktarımları ve kayıtlı çalışmalar)
+data/processed/exports/
+data/processed/saved_sessions/
+
+# IDE ve işletim sistemi dosyaları
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
