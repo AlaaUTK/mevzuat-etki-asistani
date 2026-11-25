@@ -1,9 +1,13 @@
 {
   "mevzuat_id": "mevzuat:odtu_ders_sayimi_esaslari",
   "ad": "ODTÜ Dışındaki Yükseköğretim Kurumlarından Yatay Geçiş Yapan, ÖSYS ve Eşdeğeri Sınavlarla Lisans Programlarına Kayıt Yaptıran Öğrencilerin Programa Ders Sayımlarına İlişkin Uygulama Esasları",
+  "kisa_ad": "Ders Sayımı Esasları",
+  "madde_prefix": "odtu_ders_sayimi",
   "norm_turu": "Senato Esasları",
   "norm_seviyesi": 4,
+  "degistirilemez": false,
   "yururluk_tarihi": "2015-01-13",
+  "kaynak_dosya": "12_odtu_ders_sayimi_esaslari.pdf",
   "maddeler": [
     {
       "madde_id": "madde:odtu_ders_sayimi_m1",

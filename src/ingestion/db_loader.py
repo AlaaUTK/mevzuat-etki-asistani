@@ -148,7 +148,7 @@ def run_batch_loader() -> None:
     doc_files = sorted(
         f.name
         for f in PROCESSED_DATA_DIR.glob("*.json")
-        if f.name not in ("citations_graph.json", "embeddings_4096_cache.json")
+        if f.name not in ("citations_graph.json", "embeddings_index.json", "embeddings_4096_cache.json")
     )
     documents = [
         json.loads((PROCESSED_DATA_DIR / f).read_text(encoding="utf-8")) for f in doc_files
@@ -210,56 +210,17 @@ def run_batch_loader() -> None:
                 }
             )
 
-    # 4.b) Eğer kanun_2547.json içinde yer almayan sanal üst norm düğümü varsa ekle
-    for knode in citations_data.get("ust_norm_2547_dugumleri", []):
-        if knode["madde_id"] in seen_madde_ids:
-            continue
-        seen_madde_ids.add(knode["madde_id"])
-        passage = build_contextual_passage(
-            mevzuat_adi="2547 Sayılı Yükseköğretim Kanunu",
-            bolum=knode["bolum"],
-            madde_no=knode["madde_no"],
-            madde_basligi=knode["madde_basligi"],
-            tam_metin=knode["tam_metin"],
-        )
-        passage_texts.append(passage)
-        all_madde_records.append(
-            {
-                "madde_id": knode["madde_id"],
-                "mevzuat_id": knode["mevzuat_id"],
-                "bolum": knode["bolum"],
-                "madde_no": knode["madde_no"],
-                "madde_basligi": knode["madde_basligi"],
-                "tam_metin": knode["tam_metin"],
-                "fikralar": knode["fikralar"],
-            }
-        )
+    # 4.b) Embedding'ler: data/processed/embeddings.npy (madde kimliğine bağlı, embedding_builder üretir)
+    from src.ingestion.embedding_builder import build_embeddings, load_embeddings
 
-    embeddings_cache_path = PROCESSED_DATA_DIR / "embeddings_4096_cache.json"
-    if embeddings_cache_path.exists():
-        cached = json.loads(embeddings_cache_path.read_text(encoding="utf-8"))
-        if len(cached) == len(all_madde_records):
-            print(
-                f"[3/5] Önbellekten ({embeddings_cache_path.name}) {len(cached)} Adet 4096 Boyutlu Vektör Yüklendi."
-            )
-            embeddings = cached
-        else:
-            embeddings = []
-    else:
-        embeddings = []
-
-    if not embeddings:
-        print(
-            f"[3/5] {len(all_madde_records)} Madde (102 Pilot + {len(all_madde_records)-102} Üst Kanun) "
-            f"İçin '{MODEL_EMBEDDING}' İle 4096 Boyutlu Vektörler Üretiliyor..."
-        )
-        raw_embeddings = generate_embeddings_batch(passage_texts, batch_size=16)
-        embeddings = [[round(float(x), 6) for x in vec] for vec in raw_embeddings]
-        embeddings_cache_path.write_text(json.dumps(embeddings), encoding="utf-8")
-        print(
-            f"  • Vektör Üretimi Tamamlandı -> Toplam Vektör: {len(embeddings)}, "
-            f"Boyut: {len(embeddings[0]) if embeddings else 0}"
-        )
+    emb_ids, emb_matrix, _ = load_embeddings(PROCESSED_DATA_DIR)
+    if emb_matrix is None or set(emb_ids) != {r["madde_id"] for r in all_madde_records}:
+        print("[3/5] Embedding dosyası eksik/güncel değil; artımlı olarak üretiliyor...")
+        build_embeddings(PROCESSED_DATA_DIR)
+        emb_ids, emb_matrix, _ = load_embeddings(PROCESSED_DATA_DIR)
+    row_of = {mid: i for i, mid in enumerate(emb_ids)}
+    embeddings = [emb_matrix[row_of[r["madde_id"]]].tolist() for r in all_madde_records]
+    print(f"[3/5] {len(embeddings)} madde vektörü madde kimliğine göre eşleştirildi.")
 
     # Maddeleri SurrealDB HTTP payload sınırını (413 Payload Too Large) aşmamak için 3'erli gruplar halinde yaz
     madde_chunk_size = 3

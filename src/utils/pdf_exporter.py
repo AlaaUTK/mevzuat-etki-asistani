@@ -255,6 +255,7 @@ def _wrap_paragraph_lines(
 def export_updated_original_pdf(
     doc_preview: Dict[str, Any],
     output_filename: Optional[str] = None,
+    output_dir: Optional[Path] = None,
 ) -> Optional[str]:
     """
     Değişiklik yapılan mevzuat belgesinin `data/raw/` altındaki orijinal PDF dosyasını açar,
@@ -267,11 +268,13 @@ def export_updated_original_pdf(
     if not raw_pdf_path or not raw_pdf_path.exists():
         return None
 
-    EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    # Çok kullanıcılı modda her kullanıcının çıktıları kendi klasörüne yazılır (output_dir)
+    target_dir = Path(output_dir) if output_dir else EXPORTS_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
     slug = mevzuat_id.split(":")[-1]
     if not output_filename:
         output_filename = f"guncellenmis_orijinal_{slug}.pdf"
-    output_file = EXPORTS_DIR / output_filename
+    output_file = target_dir / output_filename
 
     src_doc = fitz.open(str(raw_pdf_path))
     out_doc = fitz.open()

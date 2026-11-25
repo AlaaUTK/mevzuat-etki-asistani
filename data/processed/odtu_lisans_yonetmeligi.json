@@ -1,9 +1,13 @@
 {
   "mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
   "ad": "Orta Doğu Teknik Üniversitesi Lisans Eğitim-Öğretim Yönetmeliği",
+  "kisa_ad": "ODTÜ Lisans Yön.",
+  "madde_prefix": "odtu_lisans",
   "norm_turu": "Yönetmelik",
   "norm_seviyesi": 3,
+  "degistirilemez": false,
   "yururluk_tarihi": "2026-06-26",
+  "kaynak_dosya": "02_odtu_lisans_yonetmeligi.pdf",
   "maddeler": [
     {
       "madde_id": "madde:odtu_lisans_m1",

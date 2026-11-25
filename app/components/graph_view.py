@@ -38,28 +38,17 @@ EDGE_RELATION_COLORS: Dict[str, str] = {
 
 
 def _short_mevzuat_tag(madde_id: str, mevzuat_adi: str = "") -> str:
-    """Düğüm etiketinin okunaklı olması için kısa mevzuat etiketi üretir."""
-    m_id = str(madde_id).lower()
-    tag_map = [
-        ("kanun_2547", "2547 s. Kanun"),
-        ("yok_gecis", "YÖK Geçiş Yön."),
-        ("odtu_lisansustu", "Lisansüstü Yön."),
-        ("odtu_lisans", "ODTÜ Lisans Yön."),
-        ("odtu_temel_ingilizce", "Temel İng. Yön."),
-        ("saglik_raporlari", "Sağlık Rap. Yön."),
-        ("azami_sureler", "Azami Süreler Es."),
-        ("odtu_yatay_gecis", "Yatay Geçiş Yön."),
-        ("odtu_cift_anadal", "Çift Anadal Yön."),
-        ("odtu_yandal", "Yan Dal Yön."),
-        ("odtu_degisim", "Değişim Prog. Yön."),
-        ("odtu_ders_sayimi", "Ders Sayımı Es."),
-        ("odtu_yaz_okulu", "Yaz Okulu Yön."),
-        ("odtu_butunleme", "Bütünleme Yön."),
-        ("odtu_cevrimici_sinav", "Çevrimiçi Sın. Es."),
-    ]
-    for prefix, label in tag_map:
-        if prefix in m_id:
-            return label
+    """Düğüm etiketinin okunaklı olması için belgenin kısa adını döndürür (belge JSON'undaki `kisa_ad`)."""
+    from src.ingestion.document_context_loader import corpus_document_index
+
+    body = str(madde_id).split(":", 1)[-1]
+    best = ("", "")
+    for info in corpus_document_index().values():
+        pref = info.get("madde_prefix") or ""
+        if pref and body.startswith(pref + "_") and len(pref) > len(best[0]):
+            best = (pref, info.get("kisa_ad") or info.get("ad") or "")
+    if best[1]:
+        return best[1]
     return (mevzuat_adi[:18] + "...") if len(mevzuat_adi) > 18 else (mevzuat_adi or "Mevzuat")
 
 

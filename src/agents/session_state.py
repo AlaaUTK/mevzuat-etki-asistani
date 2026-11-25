@@ -55,8 +55,15 @@ class DraftSessionManager:
       4. Etkilenen maddeler için Domino Düzenleme Kuyruğu (`cascade_queue`)
     """
 
-    def __init__(self, doc_loader: Optional[DocumentContextLoader] = None) -> None:
+    def __init__(
+        self,
+        doc_loader: Optional[DocumentContextLoader] = None,
+        exports_dir: Optional[Path] = None,
+    ) -> None:
         self.doc_loader = doc_loader or DocumentContextLoader()
+        # Çok kullanıcılı modda Word/PDF çıktıları kullanıcıya özel klasöre yazılır
+        # (None ise eski davranış: data/processed/exports/)
+        self.exports_dir: Optional[Path] = Path(exports_dir) if exports_dir else None
         self.active_madde_id: Optional[str] = None
         self.primary_madde_id: Optional[str] = None
         self.selected_mevzuat_id: Optional[str] = None
@@ -636,7 +643,9 @@ class DraftSessionManager:
                 ordered_items.append(v)
                 seen_keys.add(k)
         if ordered_items:
-            self.consolidated_docx_path = export_consolidated_package_docx(ordered_items)
+            self.consolidated_docx_path = export_consolidated_package_docx(
+                ordered_items, output_dir=self.exports_dir
+            )
 
         # Üzerinde değişiklik ONAYLANAN her mevzuat belgesi için hem Tam Belge Word (.docx)
         # hem de Orijinal Tasarımı Korunmuş Güncellenmiş PDF (.pdf) üret
@@ -714,8 +723,12 @@ class DraftSessionManager:
                 "modified_count": mod_count,
                 "articles": merged_articles,
             }
-            full_docx_path = export_full_modified_document_docx(doc_preview_bundle)
-            updated_pdf_path = export_updated_original_pdf(doc_preview_bundle)
+            full_docx_path = export_full_modified_document_docx(
+                doc_preview_bundle, output_dir=self.exports_dir
+            )
+            updated_pdf_path = export_updated_original_pdf(
+                doc_preview_bundle, output_dir=self.exports_dir
+            )
             exports_list.append(
                 {
                     "mevzuat_id": mev_id,

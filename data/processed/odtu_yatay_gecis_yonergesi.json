@@ -1,9 +1,13 @@
 {
   "mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
   "ad": "Orta Doğu Teknik Üniversitesi Lisans Programları Yatay Geçiş Yönergesi",
+  "kisa_ad": "Yatay Geçiş Yön.",
+  "madde_prefix": "odtu_yatay_gecis",
   "norm_turu": "Yönerge",
   "norm_seviyesi": 4,
+  "degistirilemez": false,
   "yururluk_tarihi": "2010-05-01",
+  "kaynak_dosya": "08_odtu_yatay_gecis_yonergesi.pdf",
   "maddeler": [
     {
       "madde_id": "madde:odtu_yatay_gecis_m1",

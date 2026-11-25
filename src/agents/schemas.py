@@ -292,3 +292,61 @@ class TurnIntentClassificationResult(BaseModel):
     def normalize_turn_madde_no(cls, v: Optional[str]) -> Optional[str]:
         return IntentExtractionResult.normalize_target_madde_no(v)
 
+
+
+# ----------------------------------------------------------------------------
+# Mevzuat Sohbeti (src/agents/chat_agent.py)
+# ----------------------------------------------------------------------------
+class ChatIntentType(str, Enum):
+    """Mevzuat Sohbeti'nde kullanıcının mesaj niyeti."""
+
+    BILGI = "BILGI"                        # Mevzuatta ne yazdığını öğrenmek isteyen soru
+    DEGISIKLIK_FIKRI = "DEGISIKLIK_FIKRI"  # "Şu maddeyi şöyle değiştirsek ne olur / yapabilir miyiz?" türü fikir danışma
+    ONAY = "ONAY"                          # Bir önceki cevaptaki değişiklik önerisini masada denemeyi kabul etme
+    SOHBET = "SOHBET"                      # Selamlaşma, teşekkür, sistemin ne yaptığını sorma gibi mevzuat dışı mesaj
+
+
+class ChatQueryPlan(BaseModel):
+    """Sohbet ajanının 1. adımı: takip sorusunu bağımsız soruya çevirme ve niyet belirleme."""
+
+    bagimsiz_soru: str = Field(
+        ...,
+        description="Sohbet geçmişi bilinmeden de anlaşılacak, tek başına arama yapılabilecek tam soru.",
+    )
+    niyet: ChatIntentType
+    hedef_madde_ipucu: Optional[str] = Field(
+        default=None,
+        description="Kullanıcı belirli bir belge/maddeden söz ediyorsa kısa tarifi (ör. 'ODTÜ Lisans Yönetmeliği madde 18').",
+    )
+    onerilen_degisiklik: Optional[str] = Field(
+        default=None,
+        description="DEGISIKLIK_FIKRI niyetinde kullanıcının düşündüğü değişikliğin kısa özeti.",
+    )
+
+
+class ChatChangeAssessment(str, Enum):
+    """Fikir danışmada önerilen değişikliğin ön değerlendirmesi."""
+
+    UYGUN = "UYGUN"              # Üst normlarla çelişmiyor, yapılabilir görünüyor
+    DIKKAT = "DIKKAT"            # Yapılabilir ama bağlı maddelerde uyum veya üst norm sınırına dikkat gerekir
+    UYGUN_DEGIL = "UYGUN_DEGIL"  # Üst norma aykırı ya da madde ODTÜ tarafından değiştirilemez
+
+
+class ChatAnswerOutput(BaseModel):
+    """Sohbet ajanının 2. adımı: kaynaklı cevap (ve fikir danışmada değişiklik önerisi)."""
+
+    cevap: str = Field(..., description="Kullanıcıya verilecek cevap; her iddiadan sonra [K1] gibi kaynak etiketi.")
+    kullanilan_kaynaklar: List[str] = Field(
+        default_factory=list, description="Cevapta gerçekten dayanılan kaynak etiketleri, ör. ['K1', 'K3']."
+    )
+    yeterli_bilgi: bool = Field(
+        default=True, description="Verilen kaynaklar soruyu cevaplamaya yetiyorsa true."
+    )
+    hedef_kaynak: Optional[str] = Field(
+        default=None, description="DEGISIKLIK_FIKRI: değiştirilmesi düşünülen maddenin kaynak etiketi (ör. 'K1')."
+    )
+    degisiklik_talimati: Optional[str] = Field(
+        default=None,
+        description="DEGISIKLIK_FIKRI: Değişiklik Masası'na verilecek açık, emir kipinde talimat.",
+    )
+    degerlendirme: Optional[ChatChangeAssessment] = None

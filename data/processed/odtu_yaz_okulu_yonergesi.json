@@ -1,9 +1,13 @@
 {
   "mevzuat_id": "mevzuat:odtu_yaz_okulu_yonergesi",
   "ad": "Orta Doğu Teknik Üniversitesi Yaz Okulu Yönergesi",
+  "kisa_ad": "Yaz Okulu Yön.",
+  "madde_prefix": "odtu_yaz_okulu",
   "norm_turu": "Yönerge",
   "norm_seviyesi": 4,
+  "degistirilemez": false,
   "yururluk_tarihi": "2010-01-01",
+  "kaynak_dosya": "13_odtu_yaz_okulu_yonergesi.pdf",
   "maddeler": [
     {
       "madde_id": "madde:odtu_yaz_okulu_m1",

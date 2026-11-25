@@ -201,13 +201,15 @@ def export_comparison_table(
 def export_consolidated_package_docx(
     package_items: list[Dict[str, Any]],
     output_filename: str = "birlesik_mevzuat_degisiklik_paketi.docx",
+    output_dir: Optional[Path] = None,
 ) -> str:
     """
     Ana madde ve etkilenen alt maddelerin tüm kararlarını (ONAYLANDI veya
     DEĞİŞİKLİK ÖNERİSİ ONAYLANMADI) tek bir birleşik Word (.docx) belgesinde toplar.
     """
     project_root = Path(__file__).resolve().parents[2]
-    exports_dir = project_root / "data" / "processed" / "exports"
+    # Çok kullanıcılı modda her kullanıcının çıktıları kendi klasörüne yazılır (output_dir)
+    exports_dir = Path(output_dir) if output_dir else project_root / "data" / "processed" / "exports"
     exports_dir.mkdir(parents=True, exist_ok=True)
     output_file = exports_dir / output_filename
 
@@ -345,6 +347,7 @@ def export_consolidated_package_docx(
 def export_full_modified_document_docx(
     doc_preview: Dict[str, Any],
     output_filename: Optional[str] = None,
+    output_dir: Optional[Path] = None,
 ) -> str:
     """
     Üzerinde değişiklik yapılan bir mevzuat belgesinin 1. maddesinden son maddesine kadar
@@ -352,7 +355,8 @@ def export_full_modified_document_docx(
     formatında tam belge Word (.docx) olarak üretir.
     """
     project_root = Path(__file__).resolve().parents[2]
-    exports_dir = project_root / "data" / "processed" / "exports"
+    # Çok kullanıcılı modda her kullanıcının çıktıları kendi klasörüne yazılır (output_dir)
+    exports_dir = Path(output_dir) if output_dir else project_root / "data" / "processed" / "exports"
     exports_dir.mkdir(parents=True, exist_ok=True)
 
     mev_id = str(doc_preview.get("mevzuat_id") or "mevzuat")

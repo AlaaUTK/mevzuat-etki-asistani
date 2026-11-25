@@ -1,9 +1,13 @@
 {
   "mevzuat_id": "mevzuat:odtu_cift_anadal_yonergesi",
   "ad": "Orta Doğu Teknik Üniversitesi Çift Ana Dal Programı Yönergesi",
+  "kisa_ad": "Çift Ana Dal Yön.",
+  "madde_prefix": "odtu_cift_anadal",
   "norm_turu": "Yönerge",
   "norm_seviyesi": 4,
+  "degistirilemez": false,
   "yururluk_tarihi": "2010-05-01",
+  "kaynak_dosya": "09_odtu_cift_anadal_yonergesi.pdf",
   "maddeler": [
     {
       "madde_id": "madde:odtu_cift_anadal_m1",
@@ -562,7 +566,7 @@
       "madde_id": "madde:odtu_cift_anadal_gm2",
       "bolum": "ÜÇÜNCÜ BÖLÜM - Çeşitli ve Son Hükümler",
       "madde_no": "Geçici Madde 2",
-      "madde_basligi": "",
+      "madde_basligi": "Bu yönergenin 7. maddesinin 4-c bendinde belirtilen programa…",
       "tam_metin": "(1) Bu yönergenin 7. maddesinin 4-c bendinde belirtilen programa başvuru için belirtilen azami süre sınırı, 2014- 2015 Eğitim Öğretim Yılı II. döneminden itibaren çift ana dal başvurusu yapan öğrencilere uygulanır.",
       "fikralar": [
         {

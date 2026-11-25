@@ -1,9 +1,13 @@
 {
   "mevzuat_id": "mevzuat:odtu_yandal_yonergesi",
   "ad": "Orta Doğu Teknik Üniversitesi Yan Dal Programı Yönergesi",
+  "kisa_ad": "Yan Dal Yön.",
+  "madde_prefix": "odtu_yandal",
   "norm_turu": "Yönerge",
   "norm_seviyesi": 4,
+  "degistirilemez": false,
   "yururluk_tarihi": "2010-05-01",
+  "kaynak_dosya": "10_odtu_yandal_yonergesi.pdf",
   "maddeler": [
     {
       "madde_id": "madde:odtu_yandal_m1",
@@ -559,7 +563,7 @@
       "madde_id": "madde:odtu_yandal_gm1",
       "bolum": "ÜÇÜNCÜ BÖLÜM - Çeşitli ve Son Hükümler",
       "madde_no": "Geçici Madde 1",
-      "madde_basligi": "",
+      "madde_basligi": "Bu yönergenin 7. maddesinin 4-b bendinde belirtilen programa…",
       "tam_metin": "(1) Bu yönergenin 7. maddesinin 4-b bendinde belirtilen programa başvuru için belirtilen azami süre sınırı, 2014-2015 Eğitim Öğretim Yılı II. döneminden itibaren yan dal başvurusu yapan öğrencilere uygulanır.",
       "fikralar": [
         {

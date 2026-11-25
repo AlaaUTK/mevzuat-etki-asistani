@@ -33,6 +33,7 @@ from src.agents.legal_drafter_agent import LegalDrafterAgent
 from src.agents.llm_client import EvrenLLMClient
 from src.agents.schemas import ConflictLevel, SessionTurnIntentType
 from src.agents.session_state import DraftSessionManager
+from src.ingestion.document_context_loader import is_locked_article
 from src.retrieval.hybrid_retriever import HybridRetriever
 from src.retrieval.impact_scorer import ImpactScorer
 from src.utils.diff_engine import generate_split_diff_html, get_diff_statistics
@@ -135,7 +136,9 @@ class StatefulMevzuatOrchestrator:
         for up_id, rel in direct_uppers:
             _add_article(up_id, "graph_upper_norm", rel)
             for e2 in self.local_graph_edges:
-                if e2.get("kaynak_madde_id") == up_id:
+                # 2. derecede yalnızca daha üst belgeye giden atıflar izlenir; üst normun kendi
+                # içindeki madde atıfları (örn. 2547 m.44 -> m.36) bağlamı gereksiz şişirir.
+                if e2.get("kaynak_madde_id") == up_id and e2.get("yon", "ust_norma") != "belge_ici":
                     _add_article(
                         e2["hedef_madde_id"],
                         "graph_upper_norm",
@@ -167,9 +170,16 @@ class StatefulMevzuatOrchestrator:
         if any(k in low_q for k in ("hazırlık", "temel_ingilizce", "yabancı dil")):
             _add_article("madde:kanun_2547_m49", "graph_upper_norm", "SURE_VEYA_SAYI_BAGLAR")
             _add_article("madde:kanun_2547_m44", "graph_upper_norm", "DAYANAK_ALIR")
-        if any(k in low_q for k in ("disiplin", "kopya", "cevrimici_sinav", "odtu_lisans_m37")):
+        if any(k in low_q for k in ("disiplin", "kopya", "cevrimici_sinav", "odtu_lisans_m37", "odtu_lisansustu_m48")):
             _add_article("madde:kanun_2547_m54", "graph_upper_norm", "DAYANAK_ALIR")
-        if any(k in low_q for k in ("sağlık", "rapor", "saglik_raporlari", "odtu_lisans_m42")):
+        if any(k in low_q for k in ("lisansustu", "lisansüstü", "doktora", "yüksek lisans", "tez", "yeterlik", "bilimsel hazırlık")):
+            _add_article("madde:yok_lisansustu_m6", "graph_upper_norm", "SURE_VEYA_SAYI_BAGLAR")
+            _add_article("madde:yok_lisansustu_m7", "graph_upper_norm", "SURE_VEYA_SAYI_BAGLAR")
+            _add_article("madde:yok_lisansustu_m15", "graph_upper_norm", "SURE_VEYA_SAYI_BAGLAR")
+            _add_article("madde:yok_lisansustu_m17", "graph_upper_norm", "SURE_VEYA_SAYI_BAGLAR")
+            _add_article("madde:yok_lisansustu_m19", "graph_upper_norm", "SURE_VEYA_SAYI_BAGLAR")
+            _add_article("madde:yok_lisansustu_m30", "graph_upper_norm", "SURE_VEYA_SAYI_BAGLAR")
+        if any(k in low_q for k in ("sağlık", "rapor", "saglik_raporlari", "odtu_lisans_m42", "odtu_lisansustu_m50")):
             _add_article("madde:kanun_2547_m47", "graph_upper_norm", "DAYANAK_ALIR")
             _add_article("madde:odtu_lisans_m42", "graph_upper_norm", "DAYANAK_ALIR")
 
@@ -590,7 +600,7 @@ class StatefulMevzuatOrchestrator:
 
             cached_cascade = self.session.get_cached_context(cascade_target_id)
             if cached_cascade is None:
-                impact_data = self.impact_scorer.calculate_impact(
+                impact_data = self._calculate_fast_local_impact(
                     target_madde_id=cascade_target_id,
                     change_description=cascade_instruction,
                 )
@@ -691,6 +701,37 @@ class StatefulMevzuatOrchestrator:
                 "impact_analysis": impact_data,
                 "conflict_report": None,
                 "advisor_response": None,
+                "draft_output": None,
+                "docx_path": None,
+                "metrics": {"total_turn_latency_ms": total_ms},
+            }
+
+        # Değiştirilemez Üst Norm Koruması: Kanun, Cumhurbaşkanlığı ve YÖK düzenlemeleri (norm seviyesi 1-2)
+        if is_locked_article(target_id):
+            total_ms = round((time.perf_counter() - t_start) * 1000, 2)
+            return {
+                "turn_action": "RED_WALL_BLOCKED",
+                "turn_classification": turn_cls.model_dump(mode="json"),
+                "status_message": (
+                    f"UYARI (DEĞİŞTİRİLEMEZ ÜST NORM): '{target_art_dict.get('mevzuat_adi', target_id)}' "
+                    f"Kanun / Cumhurbaşkanlığı / YÖK düzenlemesi niteliğinde bir üst norm olduğu için Üniversite Senatosu tarafından değiştirilemez!"
+                ),
+                "comparison_view": comp_before,
+                "impact_analysis": impact_data,
+                "conflict_report": {
+                    "is_conflict": True,
+                    "conflict_level": ConflictLevel.BLOKLAYICI_KIRMIZI_DUVAR.value,
+                    "ihlal_edilen_ust_norm_id": target_id,
+                    "gerekce": (
+                        "2547 Sayılı Yükseköğretim Kanunu, 2547 m.54 Disiplin Hükümleri ve YÖK Çerçeve Yönetmelikleri "
+                        "üniversite yetkisinin üstündeki bağlayıcı üst normlardır; bu belgeler doğrudan değiştirilemez."
+                    ),
+                },
+                "advisor_response": {
+                    "onerilen_alternatifler": [
+                        "Üst norm yerine buna bağlı olan ODTÜ Lisans veya ODTÜ Lisansüstü Yönetmeliği maddesi üzerinde uyumlu bir düzenleme yapabilirsiniz."
+                    ]
+                },
                 "draft_output": None,
                 "docx_path": None,
                 "metrics": {"total_turn_latency_ms": total_ms},
@@ -1456,8 +1497,12 @@ class StatefulMevzuatOrchestrator:
                 "maddeler": merged_articles,
                 "articles": merged_articles,
             }
-            full_docx_path = export_full_modified_document_docx(doc_preview_entry)
-            updated_pdf_path = export_updated_original_pdf(doc_preview_entry)
+            full_docx_path = export_full_modified_document_docx(
+                doc_preview_entry, output_dir=self.session.exports_dir
+            )
+            updated_pdf_path = export_updated_original_pdf(
+                doc_preview_entry, output_dir=self.session.exports_dir
+            )
             doc_preview_entry["full_docx_filename"] = (
                 Path(full_docx_path).name if full_docx_path else None
             )

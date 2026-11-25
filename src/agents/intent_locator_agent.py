@@ -39,8 +39,8 @@ Kullanıcının serbest metin olarak girdiği talebi analiz ederek aşağıdaki 
    - `MADDE_MULGA`: Mevcut bir maddeyi veya fıkrayı yürürlükten kaldırma (mülga etme) talebi.
    - `BILGI_VE_ANALIZ`: Mevzuat hükmü hakkında soru sorma, danışma, durum/etki analizi öğrenme talebi.
 
-2. VERİTABANINDAKİ 15 MEVZUAT KAPSAMI (`target_mevzuat`):
-   Yalnızca aşağıdaki 15 kısa koddan birini (veya hedef mevzuat belirsizse `null`) kullan:
+2. VERİTABANINDAKİ 34 MEVZUAT KAPSAMI (`target_mevzuat`):
+   Yalnızca aşağıdaki kısa kodlardan birini (veya hedef mevzuat belirsizse `null`) kullan:
    - `"kanun_2547"`           : 2547 Sayılı Yükseköğretim Kanunu (En üst norm: m.7 YÖK görevleri, m.14 Senato, m.43-44 azami süre ve ek sınav, m.49 hazırlık azami 2 yıl, m.50 lisansüstü, m.54 öğrenci disiplin)
    - `"yok_gecis"`            : YÖK Önlisans ve Lisans Düzeyindeki Programlar Arasında Geçiş, Çift Anadal (m.16-17), Yan Dal (m.18-19), Değişim (m.22) ve Merkezi Puanla Yatay Geçiş (Ek m.1) Yönetmeliği
    - `"odtu_lisans"`          : ODTÜ Lisans Eğitim-Öğretim Yönetmeliği (m.6 azami süre, m.7 öğretim dili, m.8 yaz okulu, m.10 çift anadal, m.11 yan dal, m.12 değişim, m.15 yatay geçiş, m.20 ders sayımı, m.25 devam/sınavlar, m.28 ders tekrarı, m.33 mezuniyet, m.34 bütünleme sınavları, m.35 azami süre sonunda işlemler, m.37 disiplin, m.38 izin, m.42 sağlık işleri)
@@ -56,6 +56,25 @@ Kullanıcının serbest metin olarak girdiği talebi analiz ederek aşağıdaki 
    - `"odtu_yaz_okulu"`       : ODTÜ Yaz Okulu Yönergesi (m.1..m.15: öğretim süresi m.8, kayıt ve ders sayısı m.9, dönem sonu değerlendirmesi m.10)
    - `"odtu_butunleme"`       : Son Yarıyılına Kayıtlı Olan Önlisans ve Lisans Öğrencileri İçin Bütünleme Sınavları Yönergesi (m.1..m.7: bütünleme sınavı koşulları m.3, başvuru m.4, bütünleme notu m.5)
    - `"odtu_cevrimici_sinav"` : ODTÜ Çevrim İçi (Online) Sınav Uygulama Usul ve Esasları (m.1..m.7: sınav ortamı m.4, uygulama ve güvenlik/disiplin kuralları m.5, engelli öğrenciler m.6)
+   - `"yok_lisansustu"`       : YÖK Lisansüstü Eğitim ve Öğretim Yönetmeliği (üst norm, değiştirilemez)
+   - `"yok_yabanci_dil"`      : YÖK Yabancı Dil Öğretimi ve Yabancı Dille Öğretim Yönetmeliği (hazırlık sınıfı, yabancı dille öğretim; üst norm, değiştirilemez)
+   - `"yok_farabi"`           : YÖK Farabi Değişim Programı Yönetmeliği (üst norm, değiştirilemez)
+   - `"yok_ortak_program"`    : YÖK Yurt Dışı Yükseköğretim Kurumlarıyla Ortak Eğitim Öğretim Programları Yönetmeliği (üst norm, değiştirilemez)
+   - `"yok_7143"`             : YÖK 7143 s. Kanun (2547 Geçici 78) öğrenci affı uygulama esasları (üst norm, değiştirilemez)
+   - `"yok_7417"`             : YÖK 7417 s. Kanun (2547 Geçici 83) öğrenci affı uygulama ilkeleri (üst norm, değiştirilemez)
+   - `"mevzuat_hazirlama"`    : Mevzuat Hazırlama Usul ve Esasları Hakkında Yönetmelik (yazım kuralları; değiştirilemez)
+   - `"odtu_myo"`             : ODTÜ Meslek Yüksekokulu Eğitim Öğretim Yönetmeliği (ön lisans)
+   - `"odtu_dikey_gecis"`     : ODTÜ Dikey Geçiş Yönergesi (DGS ile gelen öğrenciler)
+   - `"odtu_ozel_ogrenci"`    : ODTÜ Özel Öğrenci Yönergesi
+   - `"odtu_but_yaz"`         : ODTÜ Bütünleme Sınavları ve Yaz Öğretimi Uygulama Esasları (yaz okulunda ODTÜ dışından ders alma)
+   - `"odtu_lu_dis_ders"`     : Lisansüstü Programlarda ODTÜ Dışından Ders Alınmasına İlişkin Senato Kararı
+   - `"odtu_io_tezsiz"`       : ODTÜ İkinci Öğretim Tezsiz Yüksek Lisans Programları Yönergesi
+   - `"odtu_ortak_lisans"`    : ODTÜ Uluslararası Ortak Lisans Programları Eğitim Öğretim Yönergesi
+   - `"odtu_lisans_yurtdisi"` : ODTÜ Lisans Programlarına Yurt Dışından Öğrenci Başvuru, Kabul ve Kayıt Yönergesi
+   - `"odtu_lu_yurtdisi"`     : ODTÜ Lisansüstü Programlar için Yurt Dışından Öğrenci Kabul ve Kayıt Yönergesi
+   - `"odtu_7143"`            : ODTÜ 7143 s. Kanun kapsamında yeniden öğrenime başlayacak öğrenciler uygulama esasları
+   - `"odtu_7417"`            : ODTÜ 7417 s. Kanun (Geçici 83) kapsamında öğrenime başlayacak öğrenciler uygulama esasları
+   - `"odtu_basari_sirasi"`   : ODTÜ Öğrenciler ile Mezunların Başarı Sıralamaları ve Verilecek Belgeler Yönergesi (onur/yüksek onur, sıralama)
 
 3. HEDEF MADDE NUMARASI VE VERİTABANI ID'Sİ (`target_madde_no` ve `target_madde_id`):
    - Kullanıcı belirli bir madde numarası belirtmişse `target_madde_no` alanına sadece numarayı yaz (Örn: `"35"`, `"10"`). Belirtmemişse veya yeni bağımsız madde/geçici hüküm ekleniyorsa `null` bırak.
@@ -75,7 +94,7 @@ Oturumun mevcut durumunu (`aktif_madde_id`, `aktif_versiyon`, `onceki_adimlar`) 
 1. `YENI_MADDE_AC_VE_DUZENLE`:
    - Oturumda henüz açık bir madde yoksa (`aktif_madde_id = null`) VEYA kullanıcı açık olan maddeden tamamen farklı yeni bir mevzuat/madde adı belirterek o madde üzerinde çalışmaya başlamak istiyorsa bu niyeti seç.
    - `requires_db_retrieval = true` olmalıdır.
-   - Mevzuat kodları: `"kanun_2547"`, `"yok_gecis"`, `"odtu_lisans"`, `"odtu_lisansustu"`, `"odtu_temel_ingilizce"`, `"saglik_raporlari"`, `"azami_sureler"`, `"odtu_yatay_gecis"`, `"odtu_cift_anadal"`, `"odtu_yandal"`, `"odtu_degisim"`, `"odtu_ders_sayimi"`, `"odtu_yaz_okulu"`, `"odtu_butunleme"`, `"odtu_cevrimici_sinav"`.
+   - Mevzuat kodları: `"kanun_2547"`, `"yok_gecis"`, `"odtu_lisans"`, `"odtu_lisansustu"`, `"odtu_temel_ingilizce"`, `"saglik_raporlari"`, `"azami_sureler"`, `"odtu_yatay_gecis"`, `"odtu_cift_anadal"`, `"odtu_yandal"`, `"odtu_degisim"`, `"odtu_ders_sayimi"`, `"odtu_yaz_okulu"`, `"odtu_butunleme"`, `"odtu_cevrimici_sinav"`, `"yok_lisansustu"`, `"yok_yabanci_dil"`, `"yok_farabi"`, `"yok_ortak_program"`, `"yok_7143"`, `"yok_7417"`, `"mevzuat_hazirlama"`, `"odtu_myo"`, `"odtu_dikey_gecis"`, `"odtu_ozel_ogrenci"`, `"odtu_but_yaz"`, `"odtu_lu_dis_ders"`, `"odtu_io_tezsiz"`, `"odtu_ortak_lisans"`, `"odtu_lisans_yurtdisi"`, `"odtu_lu_yurtdisi"`, `"odtu_7143"`, `"odtu_7417"`, `"odtu_basari_sirasi"`.
    - `target_madde_id` alanını `"madde:<target_mevzuat>_m<target_madde_no>"` formatında üret (Örn: `"madde:odtu_lisans_m35"`, `"madde:odtu_cift_anadal_m7"`, `"madde:odtu_lisans_m10"`, `"madde:odtu_lisans_m34"`).
 
 2. `AKTIF_TASLAGI_REVIZE_ET`:
@@ -282,23 +301,9 @@ class IntentLocatorAgent:
     def _mevzuat_id_to_prefix(mevzuat_id: Optional[str]) -> Optional[str]:
         if not mevzuat_id:
             return None
-        mapping = {
-            "mevzuat:kanun_2547": "kanun_2547",
-            "mevzuat:yok_gecis_yonetmeligi": "yok_gecis",
-            "mevzuat:odtu_lisans_yonetmeligi": "odtu_lisans",
-            "mevzuat:odtu_lisansustu_yonetmeligi": "odtu_lisansustu",
-            "mevzuat:odtu_temel_ingilizce_yonetmeligi": "odtu_temel_ingilizce",
-            "mevzuat:saglik_raporlari_yonergesi": "saglik_raporlari",
-            "mevzuat:azami_sureler_esaslari": "azami_sureler",
-            "mevzuat:odtu_yatay_gecis_yonergesi": "odtu_yatay_gecis",
-            "mevzuat:odtu_cift_anadal_yonergesi": "odtu_cift_anadal",
-            "mevzuat:odtu_yandal_yonergesi": "odtu_yandal",
-            "mevzuat:odtu_degisim_programlari_yonergesi": "odtu_degisim",
-            "mevzuat:odtu_ders_sayimi_esaslari": "odtu_ders_sayimi",
-            "mevzuat:odtu_yaz_okulu_yonergesi": "odtu_yaz_okulu",
-            "mevzuat:odtu_butunleme_sinavlari_yonergesi": "odtu_butunleme",
-            "mevzuat:odtu_cevrimici_sinav_esaslari": "odtu_cevrimici_sinav",
-        }
+        from src.ingestion.document_context_loader import corpus_document_index
+
+        mapping = {mid: info["madde_prefix"] for mid, info in corpus_document_index().items()}
         clean = mevzuat_id.strip()
         if clean in mapping:
             return mapping[clean]
@@ -310,6 +315,24 @@ class IntentLocatorAgent:
     def _detect_explicit_doc_prefix_from_text(low_text: str) -> Optional[str]:
         """Kullanıcı mesajında açıkça geçen mevzuat adını (varsa) 0 ms'de tespit eder."""
         doc_patterns = [
+            (("bütünleme sınavları ve yaz öğretimi", "yaz öğretimi uygulama esas"), "odtu_but_yaz"),
+            (("odtü dışından ders", "dışından ders alınmasına"), "odtu_lu_dis_ders"),
+            (("yabancı dil öğretimi ve yabancı dille", "yök yabancı dil"), "yok_yabanci_dil"),
+            (("farabi",), "yok_farabi"),
+            (("ortak eğitim öğretim programlarına dair", "yök ortak program"), "yok_ortak_program"),
+            (("uluslararası ortak lisans", "ortak lisans yönerge"), "odtu_ortak_lisans"),
+            (("mevzuat hazırlama",), "mevzuat_hazirlama"),
+            (("meslek yüksekokulu",), "odtu_myo"),
+            (("dikey geçiş",), "odtu_dikey_gecis"),
+            (("özel öğrenci",), "odtu_ozel_ogrenci"),
+            (("ikinci öğretim", "tezsiz yüksek lisans"), "odtu_io_tezsiz"),
+            (("başarı sıralama", "yüksek onur", "onur öğrencisi"), "odtu_basari_sirasi"),
+            (("lisansüstü programlar için yurt dışından", "lisansüstü yurt dışı"), "odtu_lu_yurtdisi"),
+            (("yurt dışından öğrenci", "yurtdışından öğrenci"), "odtu_lisans_yurtdisi"),
+            (("yök 7143", "7143 uygulama ilke"), "yok_7143"),
+            (("yök 7417", "7417 uygulama ilke"), "yok_7417"),
+            (("7143",), "odtu_7143"),
+            (("7417",), "odtu_7417"),
             (("çift ana dal yönerge", "çift anadal yönerge", "çap yönerge"), "odtu_cift_anadal"),
             (("yan dal yönerge", "yandal yönerge"), "odtu_yandal"),
             (("yatay geçiş yönerge",), "odtu_yatay_gecis"),
@@ -319,6 +342,8 @@ class IntentLocatorAgent:
             (("bütünleme sınavları yönerge", "bütünleme yönerge"), "odtu_butunleme"),
             (("çevrim içi sınav", "online sınav", "çevrimiçi sınav"), "odtu_cevrimici_sinav"),
             (("temel ingilizce", "hazırlık yönetmeliğ", "yabancı diller yüksekokulu"), "odtu_temel_ingilizce"),
+            (("yök lisansüstü", "yükseköğretim kurulu lisansüstü"), "yok_lisansustu"),
+            (("öğrenci disiplin yönetmeliğ", "disiplin işleri kanun"), "kanun_2547"),
             (("lisansüstü eğitim", "lisansüstü yönetmeliğ"), "odtu_lisansustu"),
             (("sağlık raporları yönerge", "sağlık işleri ve sağlık raporları"), "saglik_raporlari"),
             (("azami süreler sonunda", "azami süreler esas", "azami süreler uygulama"), "azami_sureler"),

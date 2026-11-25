@@ -1,9 +1,13 @@
 {
   "mevzuat_id": "mevzuat:odtu_cevrimici_sinav_esaslari",
   "ad": "Orta Doğu Teknik Üniversitesi Çevrim İçi (Online) Sınav Uygulama Usul ve Esasları",
+  "kisa_ad": "Çevrim İçi Sınav Esasları",
+  "madde_prefix": "odtu_cevrimici_sinav",
   "norm_turu": "Senato Esasları",
   "norm_seviyesi": 4,
+  "degistirilemez": false,
   "yururluk_tarihi": "2020-05-01",
+  "kaynak_dosya": "15_odtu_cevrimici_sinav_esaslari.pdf",
   "maddeler": [
     {
       "madde_id": "madde:odtu_cevrimici_sinav_m1",

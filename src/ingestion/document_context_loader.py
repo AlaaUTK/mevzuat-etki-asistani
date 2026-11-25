@@ -14,7 +14,68 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from functools import lru_cache
 from typing import Any, Dict, List, Optional
+
+PROCESSED_DIR = Path(__file__).resolve().parents[2] / "data" / "processed"
+NON_DOCUMENT_FILES = {"citations_graph.json", "embeddings_index.json", "embeddings_4096_cache.json"}
+# Norm seviyesi bu değere eşit veya küçük belgeler (Kanun, Cumhurbaşkanlığı/YÖK düzenlemeleri)
+# ODTÜ tarafından değiştirilemez.
+LOCKED_MAX_NORM_LEVEL = 2
+
+
+def _prefix_from_doc(raw: Dict[str, Any]) -> str:
+    if raw.get("madde_prefix"):
+        return str(raw["madde_prefix"])
+    maddeler = raw.get("maddeler") or []
+    first = maddeler[0]["madde_id"] if maddeler else ""
+    if ":" in first and "_m" in first:
+        return first.split(":", 1)[1].rsplit("_m", 1)[0]
+    return ""
+
+
+@lru_cache(maxsize=1)
+def corpus_document_index() -> Dict[str, Dict[str, Any]]:
+    """
+    mevzuat_id -> {madde_prefix, ad, kisa_ad, norm_seviyesi, degistirilemez} özet tablosu.
+    Hiyerarşi ve kilit bilgisinin tek kaynağı işlenmiş belge JSON'larıdır.
+    """
+    index: Dict[str, Dict[str, Any]] = {}
+    for f in sorted(PROCESSED_DIR.glob("*.json")):
+        if f.name in NON_DOCUMENT_FILES:
+            continue
+        try:
+            raw = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(raw, dict) or "maddeler" not in raw:
+            continue
+        level = int(raw.get("norm_seviyesi") or 4)
+        index[str(raw["mevzuat_id"])] = {
+            "madde_prefix": _prefix_from_doc(raw),
+            "ad": raw.get("ad", ""),
+            "kisa_ad": raw.get("kisa_ad") or raw.get("ad", ""),
+            "norm_turu": raw.get("norm_turu", ""),
+            "norm_seviyesi": level,
+            "degistirilemez": bool(raw.get("degistirilemez", level <= LOCKED_MAX_NORM_LEVEL)),
+        }
+    return index
+
+
+def prefix_norm_levels() -> Dict[str, int]:
+    """madde_prefix -> norm_seviyesi (örn. 'odtu_lisans' -> 3)."""
+    return {v["madde_prefix"]: v["norm_seviyesi"] for v in corpus_document_index().values() if v["madde_prefix"]}
+
+
+def is_locked_article(madde_id: str) -> bool:
+    """Madde değiştirilemez (Kanun / YÖK / Cumhurbaşkanlığı düzenlemesi) bir belgeye mi ait?"""
+    body = madde_id.split(":", 1)[-1]
+    for info in corpus_document_index().values():
+        pref = info["madde_prefix"]
+        if pref and (body.startswith(pref + "_m") or body.startswith(pref + "_em")
+                     or body.startswith(pref + "_gm") or body == pref + "_giris"):
+            return bool(info["degistirilemez"])
+    return False
 
 
 class DocumentContextLoader:
@@ -35,7 +96,7 @@ class DocumentContextLoader:
             return
 
         for json_file in sorted(self.processed_dir.glob("*.json")):
-            if json_file.name in ("citations_graph.json", "embeddings_4096_cache.json"):
+            if json_file.name in NON_DOCUMENT_FILES:
                 continue
             try:
                 raw_data = json.loads(json_file.read_text(encoding="utf-8"))
@@ -55,6 +116,9 @@ class DocumentContextLoader:
             doc_record = {
                 "mevzuat_id": mevzuat_id,
                 "mevzuat_adi": mevzuat_adi,
+                "kisa_ad": str(raw_data.get("kisa_ad") or mevzuat_adi),
+                "madde_prefix": _prefix_from_doc(raw_data),
+                "degistirilemez": bool(raw_data.get("degistirilemez", norm_seviyesi <= LOCKED_MAX_NORM_LEVEL)),
                 "norm_turu": norm_turu,
                 "norm_seviyesi": norm_seviyesi,
                 "yururluk_tarihi": yururluk_tarihi,
@@ -73,33 +137,6 @@ class DocumentContextLoader:
                     "article": madde,
                 }
 
-        # Ayrıca kanun_2547.json yoksa citations_graph.json içindeki üst norm maddelerini indeksle
-        citations_file = self.processed_dir / "citations_graph.json"
-        if citations_file.exists() and "mevzuat:kanun_2547" not in self.documents_by_id:
-            try:
-                c_data = json.loads(citations_file.read_text(encoding="utf-8"))
-                ust_maddeler = c_data.get("ust_norm_maddeler") or c_data.get("ust_norm_2547_dugumleri") or []
-                if ust_maddeler:
-                    kanun_id = "mevzuat:kanun_2547"
-                    self.documents_by_id[kanun_id] = {
-                        "mevzuat_id": kanun_id,
-                        "mevzuat_adi": "2547 Sayılı Yükseköğretim Kanunu",
-                        "norm_turu": "Kanun",
-                        "norm_seviyesi": 1,
-                        "yururluk_tarihi": "1981-11-06",
-                        "source_file": "citations_graph.json",
-                        "maddeler": ust_maddeler,
-                    }
-                    for idx, madde in enumerate(ust_maddeler):
-                        m_id = str(madde.get("madde_id") or "")
-                        if m_id and m_id not in self.article_index_map:
-                            self.article_index_map[m_id] = {
-                                "mevzuat_id": kanun_id,
-                                "index": idx,
-                                "article": madde,
-                            }
-            except Exception:
-                pass
 
     def get_article(self, madde_id: str) -> Optional[Dict[str, Any]]:
         """Tek bir maddenin tam verisini ve ait olduğu mevzuat bilgisini döndürür."""
@@ -115,6 +152,7 @@ class DocumentContextLoader:
         art.setdefault("mevzuat_adi", doc["mevzuat_adi"])
         art.setdefault("norm_turu", doc["norm_turu"])
         art.setdefault("norm_seviyesi", doc["norm_seviyesi"])
+        art.setdefault("degistirilemez", bool(doc.get("degistirilemez")))
         return art
 
     def get_article_with_neighbors(
@@ -181,22 +219,20 @@ class DocumentContextLoader:
         Sistemdeki tüm mevzuat belgelerinin özet bilgisini norm seviyesine göre
         sıralı olarak döndürür (Sol menüdeki Belge Seçimi kutusu için).
         """
-        if len(self.documents_by_id) < 15:
+        if not self.documents_by_id:
             self._load_all_documents()
         docs: List[Dict[str, Any]] = []
         for mev_id, doc in self.documents_by_id.items():
             maddeler = doc.get("maddeler") or []
-            first_m_id = maddeler[0]["madde_id"] if maddeler else ""
-            prefix = ""
-            if ":" in first_m_id and "_m" in first_m_id:
-                prefix = first_m_id.split(":", 1)[1].rsplit("_m", 1)[0]
             docs.append(
                 {
                     "mevzuat_id": mev_id,
-                    "madde_prefix": prefix,
+                    "madde_prefix": doc.get("madde_prefix", ""),
                     "mevzuat_adi": doc["mevzuat_adi"],
+                    "kisa_ad": doc.get("kisa_ad") or doc["mevzuat_adi"],
                     "norm_turu": doc["norm_turu"],
                     "norm_seviyesi": doc["norm_seviyesi"],
+                    "degistirilemez": bool(doc.get("degistirilemez")),
                     "article_count": len(maddeler),
                 }
             )

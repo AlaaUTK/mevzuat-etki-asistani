@@ -1,9 +1,13 @@
 {
   "mevzuat_id": "mevzuat:odtu_temel_ingilizce_yonetmeligi",
   "ad": "Orta Doğu Teknik Üniversitesi Yabancı Diller Yüksekokulu Temel İngilizce Birimi Yönetmeliği",
+  "kisa_ad": "Temel İngilizce Yön.",
+  "madde_prefix": "odtu_temel_ingilizce",
   "norm_turu": "Yönetmelik",
   "norm_seviyesi": 3,
+  "degistirilemez": false,
   "yururluk_tarihi": "2015-11-20",
+  "kaynak_dosya": "07_odtu_temel_ingilizce_yonetmeligi.pdf",
   "maddeler": [
     {
       "madde_id": "madde:odtu_temel_ingilizce_m1",

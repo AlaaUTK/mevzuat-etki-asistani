@@ -26,155 +26,231 @@ RAW_DATA_DIR = PROJECT_ROOT / "data" / "raw"
 PROCESSED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
 
 
-# Pilot ve genişletilmiş ODTÜ/YÖK mevzuat üst veri (metadata) kataloğu (15 Belge)
+# Normlar hiyerarşisi (norm_seviyesi):
+#   1 = Kanun (2547 sayılı Yükseköğretim Kanunu)
+#   2 = Üst kurum düzenlemeleri: Cumhurbaşkanlığı ve YÖK yönetmelikleri, YÖK Genel Kurul kararları
+#   3 = ODTÜ yönetmelikleri (Resmî Gazete'de yayımlanan)
+#   4 = ODTÜ Senato yönergeleri, uygulama esasları ve Senato kararları
+# Seviye 1 ve 2 belgeler ODTÜ tarafından değiştirilemez; sistemde kilitlidir
+# (`degistirilemez: True`). Kilit, norm seviyesinden otomatik türetilir.
+LOCKED_MAX_NORM_LEVEL = 2
+
+
+def _doc(
+    mevzuat_stem: str,
+    madde_prefix: str,
+    ad: str,
+    norm_turu: str,
+    norm_seviyesi: int,
+    yururluk_tarihi: Optional[str],
+    parse_mode: str = "standard",
+    kisa_ad: str = "",
+) -> Dict[str, Any]:
+    return {
+        "mevzuat_id": f"mevzuat:{mevzuat_stem}",
+        "madde_prefix": madde_prefix,
+        "output_stem": mevzuat_stem,
+        "ad": ad,
+        "kisa_ad": kisa_ad or ad,
+        "norm_turu": norm_turu,
+        "norm_seviyesi": norm_seviyesi,
+        "degistirilemez": norm_seviyesi <= LOCKED_MAX_NORM_LEVEL,
+        "yururluk_tarihi": yururluk_tarihi,
+        "parse_mode": parse_mode,
+    }
+
+
+# İşlenmiş klasörde belge olmayan, başka adımların ürettiği dosyalar
+RESERVED_PROCESSED_FILES = {"citations_graph.json", "embeddings_index.json", "embeddings_4096_cache.json"}
+
+# data/raw/ altındaki her dosyanın üst verisi (33 belge)
 DOCUMENT_METADATA_CATALOG: Dict[str, Dict[str, Any]] = {
-    "01_yok_gecis_yonetmeligi.pdf": {
-        "mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
-        "madde_prefix": "yok_gecis",
-        "output_stem": "yok_gecis_yonetmeligi",
-        "ad": (
-            "Yükseköğretim Kurumlarında Önlisans ve Lisans Düzeyindeki Programlar "
-            "Arasında Geçiş, Çift Anadal, Yan Dal ile Kurumlar Arası Kredi Transferi "
-            "Yapılması Esaslarına İlişkin Yönetmelik"
-        ),
-        "norm_turu": "YÖK Çerçeve Yönetmeliği",
-        "norm_seviyesi": 2,
-        "yururluk_tarihi": "2010-04-24",
-    },
-    "02_odtu_lisans_yonetmeligi.pdf": {
-        "mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
-        "madde_prefix": "odtu_lisans",
-        "output_stem": "odtu_lisans_yonetmeligi",
-        "ad": "Orta Doğu Teknik Üniversitesi Lisans Eğitim-Öğretim Yönetmeliği",
-        "norm_turu": "Yönetmelik",
-        "norm_seviyesi": 3,
-        "yururluk_tarihi": "2026-06-26",
-    },
-    "03_saglik_raporlari_yonergesi.pdf": {
-        "mevzuat_id": "mevzuat:saglik_raporlari_yonergesi",
-        "madde_prefix": "saglik_raporlari",
-        "output_stem": "saglik_raporlari_yonergesi",
-        "ad": "Orta Doğu Teknik Üniversitesi Öğrenci Sağlık İşleri ve Sağlık Raporları Yönergesi",
-        "norm_turu": "Yönerge",
-        "norm_seviyesi": 4,
-        "yururluk_tarihi": "2013-04-22",
-    },
-    "04_azami_sureler_esaslari.pdf": {
-        "mevzuat_id": "mevzuat:azami_sureler_esaslari",
-        "madde_prefix": "azami_sureler",
-        "output_stem": "azami_sureler_esaslari",
-        "ad": (
-            "Azami Süreler Sonunda Mezuniyet Koşullarını Sağlayamayan Lisans "
-            "Öğrencileri Hakkında Uygulama Usul ve Esasları"
-        ),
-        "norm_turu": "Senato Esasları",
-        "norm_seviyesi": 4,
-        "yururluk_tarihi": "2021-12-29",
-    },
-    "05_kanun_2547.pdf": {
-        "mevzuat_id": "mevzuat:kanun_2547",
-        "madde_prefix": "kanun_2547",
-        "output_stem": "kanun_2547",
-        "ad": "2547 Sayılı Yükseköğretim Kanunu",
-        "norm_turu": "Kanun",
-        "norm_seviyesi": 1,
-        "yururluk_tarihi": "1981-11-06",
-    },
-    "06_odtu_lisansustu_yonetmeligi.pdf": {
-        "mevzuat_id": "mevzuat:odtu_lisansustu_yonetmeligi",
-        "madde_prefix": "odtu_lisansustu",
-        "output_stem": "odtu_lisansustu_yonetmeligi",
-        "ad": "Orta Doğu Teknik Üniversitesi Lisansüstü Eğitim-Öğretim Yönetmeliği",
-        "norm_turu": "Yönetmelik",
-        "norm_seviyesi": 3,
-        "yururluk_tarihi": "2016-09-19",
-    },
-    "07_odtu_temel_ingilizce_yonetmeligi.pdf": {
-        "mevzuat_id": "mevzuat:odtu_temel_ingilizce_yonetmeligi",
-        "madde_prefix": "odtu_temel_ingilizce",
-        "output_stem": "odtu_temel_ingilizce_yonetmeligi",
-        "ad": "Orta Doğu Teknik Üniversitesi Yabancı Diller Yüksekokulu Temel İngilizce Birimi Yönetmeliği",
-        "norm_turu": "Yönetmelik",
-        "norm_seviyesi": 3,
-        "yururluk_tarihi": "2015-11-20",
-    },
-    "08_odtu_yatay_gecis_yonergesi.pdf": {
-        "mevzuat_id": "mevzuat:odtu_yatay_gecis_yonergesi",
-        "madde_prefix": "odtu_yatay_gecis",
-        "output_stem": "odtu_yatay_gecis_yonergesi",
-        "ad": "Orta Doğu Teknik Üniversitesi Lisans Programları Yatay Geçiş Yönergesi",
-        "norm_turu": "Yönerge",
-        "norm_seviyesi": 4,
-        "yururluk_tarihi": "2010-05-01",
-    },
-    "09_odtu_cift_anadal_yonergesi.pdf": {
-        "mevzuat_id": "mevzuat:odtu_cift_anadal_yonergesi",
-        "madde_prefix": "odtu_cift_anadal",
-        "output_stem": "odtu_cift_anadal_yonergesi",
-        "ad": "Orta Doğu Teknik Üniversitesi Çift Ana Dal Programı Yönergesi",
-        "norm_turu": "Yönerge",
-        "norm_seviyesi": 4,
-        "yururluk_tarihi": "2010-05-01",
-    },
-    "10_odtu_yandal_yonergesi.pdf": {
-        "mevzuat_id": "mevzuat:odtu_yandal_yonergesi",
-        "madde_prefix": "odtu_yandal",
-        "output_stem": "odtu_yandal_yonergesi",
-        "ad": "Orta Doğu Teknik Üniversitesi Yan Dal Programı Yönergesi",
-        "norm_turu": "Yönerge",
-        "norm_seviyesi": 4,
-        "yururluk_tarihi": "2010-05-01",
-    },
-    "11_odtu_degisim_programlari_yonergesi.pdf": {
-        "mevzuat_id": "mevzuat:odtu_degisim_programlari_yonergesi",
-        "madde_prefix": "odtu_degisim",
-        "output_stem": "odtu_degisim_programlari_yonergesi",
-        "ad": "Orta Doğu Teknik Üniversitesi Değişim Programları Yönergesi",
-        "norm_turu": "Yönerge",
-        "norm_seviyesi": 4,
-        "yururluk_tarihi": "2012-01-01",
-    },
-    "12_odtu_ders_sayimi_esaslari.pdf": {
-        "mevzuat_id": "mevzuat:odtu_ders_sayimi_esaslari",
-        "madde_prefix": "odtu_ders_sayimi",
-        "output_stem": "odtu_ders_sayimi_esaslari",
-        "ad": (
-            "ODTÜ Dışındaki Yükseköğretim Kurumlarından Yatay Geçiş Yapan, ÖSYS ve "
-            "Eşdeğeri Sınavlarla Lisans Programlarına Kayıt Yaptıran Öğrencilerin "
-            "Programa Ders Sayımlarına İlişkin Uygulama Esasları"
-        ),
-        "norm_turu": "Senato Esasları",
-        "norm_seviyesi": 4,
-        "yururluk_tarihi": "2015-01-13",
-    },
-    "13_odtu_yaz_okulu_yonergesi.pdf": {
-        "mevzuat_id": "mevzuat:odtu_yaz_okulu_yonergesi",
-        "madde_prefix": "odtu_yaz_okulu",
-        "output_stem": "odtu_yaz_okulu_yonergesi",
-        "ad": "Orta Doğu Teknik Üniversitesi Yaz Okulu Yönergesi",
-        "norm_turu": "Yönerge",
-        "norm_seviyesi": 4,
-        "yururluk_tarihi": "2010-01-01",
-    },
-    "14_odtu_butunleme_sinavlari_yonergesi.pdf": {
-        "mevzuat_id": "mevzuat:odtu_butunleme_sinavlari_yonergesi",
-        "madde_prefix": "odtu_butunleme",
-        "output_stem": "odtu_butunleme_sinavlari_yonergesi",
-        "ad": "Son Yarıyılına Kayıtlı Olan Önlisans ve Lisans Öğrencileri İçin Bütünleme Sınavları Yönergesi",
-        "norm_turu": "Yönerge",
-        "norm_seviyesi": 4,
-        "yururluk_tarihi": "2012-06-01",
-    },
-    "15_odtu_cevrimici_sinav_esaslari.pdf": {
-        "mevzuat_id": "mevzuat:odtu_cevrimici_sinav_esaslari",
-        "madde_prefix": "odtu_cevrimici_sinav",
-        "output_stem": "odtu_cevrimici_sinav_esaslari",
-        "ad": "Orta Doğu Teknik Üniversitesi Çevrim İçi (Online) Sınav Uygulama Usul ve Esasları",
-        "norm_turu": "Senato Esasları",
-        "norm_seviyesi": 4,
-        "yururluk_tarihi": "2020-05-01",
-    },
+    # ---------------- Seviye 1: Kanun ----------------
+    "05_kanun_2547.pdf": _doc(
+        "kanun_2547", "kanun_2547", "2547 Sayılı Yükseköğretim Kanunu",
+        "Kanun", 1, "1981-11-06", kisa_ad="2547 s. Kanun",
+    ),
+    # ---------------- Seviye 2: Cumhurbaşkanlığı / YÖK ----------------
+    "31_mevzuat_hazirlama_yonetmeligi.pdf": _doc(
+        "mevzuat_hazirlama_yonetmeligi", "mevzuat_hazirlama",
+        "Mevzuat Hazırlama Usul ve Esasları Hakkında Yönetmelik",
+        "Cumhurbaşkanlığı Yönetmeliği", 2, "2022-02-24", kisa_ad="Mevzuat Hazırlama Yön.",
+    ),
+    "01_yok_gecis_yonetmeligi.pdf": _doc(
+        "yok_gecis_yonetmeligi", "yok_gecis",
+        "Yükseköğretim Kurumlarında Önlisans ve Lisans Düzeyindeki Programlar Arasında Geçiş, "
+        "Çift Anadal, Yan Dal ile Kurumlar Arası Kredi Transferi Yapılması Esaslarına İlişkin Yönetmelik",
+        "YÖK Yönetmeliği", 2, "2010-04-24", kisa_ad="YÖK Geçiş Yön.",
+    ),
+    "16_yok_lisansustu_yonetmeligi.pdf": _doc(
+        "yok_lisansustu_yonetmeligi", "yok_lisansustu",
+        "YÖK Lisansüstü Eğitim ve Öğretim Yönetmeliği",
+        "YÖK Yönetmeliği", 2, "2016-04-20", kisa_ad="YÖK Lisansüstü Yön.",
+    ),
+    "28_yok_yabanci_dil_yonetmeligi.pdf": _doc(
+        "yok_yabanci_dil_yonetmeligi", "yok_yabanci_dil",
+        "Yükseköğretim Kurumlarında Yabancı Dil Öğretimi ve Yabancı Dille Öğretim Yapılmasında "
+        "Uyulacak Esaslara İlişkin Yönetmelik",
+        "YÖK Yönetmeliği", 2, "2016-03-23", kisa_ad="YÖK Yabancı Dil Yön.",
+    ),
+    "29_yok_farabi_degisim_yonetmeligi.pdf": _doc(
+        "yok_farabi_yonetmeligi", "yok_farabi",
+        "Yükseköğretim Kurumları Arasında Öğrenci ve Öğretim Üyesi Değişim Programına İlişkin Yönetmelik (Farabi)",
+        "YÖK Yönetmeliği", 2, None, kisa_ad="YÖK Farabi Yön.",
+    ),
+    "30_yok_yurtdisi_ortak_programlar_yonetmeligi.pdf": _doc(
+        "yok_ortak_programlar_yonetmeligi", "yok_ortak_program",
+        "Yükseköğretim Kurumlarının Yurt Dışı Yükseköğretim Kurumlarıyla Ortak Eğitim Öğretim "
+        "Programlarına Dair Yönetmelik",
+        "YÖK Yönetmeliği", 2, "2016-10-06", kisa_ad="YÖK Ortak Programlar Yön.",
+    ),
+    "34_yok_7143_af_uygulama_ilkeleri.pdf": _doc(
+        "yok_7143_uygulama_esaslari", "yok_7143",
+        "2547 Sayılı Kanunun Geçici 78. Maddesinin (7143 Sayılı Kanun) Uygulama Usul ve Esasları (YÖK)",
+        "YÖK Genel Kurul Kararı", 2, "2018-05-31", parse_mode="numbered_items",
+        kisa_ad="YÖK 7143 Uyg. Esasları",
+    ),
+    "27_yok_7417_af_uygulama_ilkeleri.pdf": _doc(
+        "yok_7417_uygulama_esaslari", "yok_7417",
+        "2547 Sayılı Kanunun Geçici 83. Maddesinin (7417 Sayılı Kanun) Uygulama İlkeleri (YÖK)",
+        "YÖK Genel Kurul Kararı", 2, None, parse_mode="numbered_items",
+        kisa_ad="YÖK 7417 Uyg. İlkeleri",
+    ),
+    # ---------------- Seviye 3: ODTÜ Yönetmelikleri ----------------
+    "02_odtu_lisans_yonetmeligi.pdf": _doc(
+        "odtu_lisans_yonetmeligi", "odtu_lisans",
+        "Orta Doğu Teknik Üniversitesi Lisans Eğitim-Öğretim Yönetmeliği",
+        "Yönetmelik", 3, "2026-06-26", kisa_ad="ODTÜ Lisans Yön.",
+    ),
+    "06_odtu_lisansustu_yonetmeligi.pdf": _doc(
+        "odtu_lisansustu_yonetmeligi", "odtu_lisansustu",
+        "Orta Doğu Teknik Üniversitesi Lisansüstü Eğitim-Öğretim Yönetmeliği",
+        "Yönetmelik", 3, "2016-09-19", kisa_ad="ODTÜ Lisansüstü Yön.",
+    ),
+    "07_odtu_temel_ingilizce_yonetmeligi.pdf": _doc(
+        "odtu_temel_ingilizce_yonetmeligi", "odtu_temel_ingilizce",
+        "Orta Doğu Teknik Üniversitesi Yabancı Diller Yüksekokulu Temel İngilizce Birimi Yönetmeliği",
+        "Yönetmelik", 3, "2015-11-20", kisa_ad="Temel İngilizce Yön.",
+    ),
+    "25_odtu_meslek_yuksekokulu_yonetmeligi.pdf": _doc(
+        "odtu_meslek_yuksekokulu_yonetmeligi", "odtu_myo",
+        "Orta Doğu Teknik Üniversitesi Meslek Yüksekokulu Eğitim Öğretim Yönetmeliği",
+        "Yönetmelik", 3, "2022-02-06", kisa_ad="ODTÜ MYO Yön.",
+    ),
+    # ---------------- Seviye 4: ODTÜ Yönerge / Esas / Senato Kararı ----------------
+    "03_saglik_raporlari_yonergesi.pdf": _doc(
+        "saglik_raporlari_yonergesi", "saglik_raporlari",
+        "Orta Doğu Teknik Üniversitesi Öğrenci Sağlık İşleri ve Sağlık Raporları Yönergesi",
+        "Yönerge", 4, "2013-04-22", kisa_ad="Sağlık Raporları Yön.",
+    ),
+    "04_azami_sureler_esaslari.pdf": _doc(
+        "azami_sureler_esaslari", "azami_sureler",
+        "Azami Süreler Sonunda Mezuniyet Koşullarını Sağlayamayan Lisans Öğrencileri Hakkında "
+        "Uygulama Usul ve Esasları",
+        "Senato Esasları", 4, "2021-12-29", parse_mode="azami_sureler", kisa_ad="Azami Süreler Esasları",
+    ),
+    "08_odtu_yatay_gecis_yonergesi.pdf": _doc(
+        "odtu_yatay_gecis_yonergesi", "odtu_yatay_gecis",
+        "Orta Doğu Teknik Üniversitesi Lisans Programları Yatay Geçiş Yönergesi",
+        "Yönerge", 4, "2010-05-01", kisa_ad="Yatay Geçiş Yön.",
+    ),
+    "09_odtu_cift_anadal_yonergesi.pdf": _doc(
+        "odtu_cift_anadal_yonergesi", "odtu_cift_anadal",
+        "Orta Doğu Teknik Üniversitesi Çift Ana Dal Programı Yönergesi",
+        "Yönerge", 4, "2010-05-01", kisa_ad="Çift Ana Dal Yön.",
+    ),
+    "10_odtu_yandal_yonergesi.pdf": _doc(
+        "odtu_yandal_yonergesi", "odtu_yandal",
+        "Orta Doğu Teknik Üniversitesi Yan Dal Programı Yönergesi",
+        "Yönerge", 4, "2010-05-01", kisa_ad="Yan Dal Yön.",
+    ),
+    "11_odtu_degisim_programlari_yonergesi.pdf": _doc(
+        "odtu_degisim_programlari_yonergesi", "odtu_degisim",
+        "Orta Doğu Teknik Üniversitesi Değişim Programları Yönergesi",
+        "Yönerge", 4, "2012-01-01", kisa_ad="Değişim Prog. Yön.",
+    ),
+    "12_odtu_ders_sayimi_esaslari.pdf": _doc(
+        "odtu_ders_sayimi_esaslari", "odtu_ders_sayimi",
+        "ODTÜ Dışındaki Yükseköğretim Kurumlarından Yatay Geçiş Yapan, ÖSYS ve Eşdeğeri Sınavlarla "
+        "Lisans Programlarına Kayıt Yaptıran Öğrencilerin Programa Ders Sayımlarına İlişkin Uygulama Esasları",
+        "Senato Esasları", 4, "2015-01-13", parse_mode="ders_sayimi", kisa_ad="Ders Sayımı Esasları",
+    ),
+    "13_odtu_yaz_okulu_yonergesi.pdf": _doc(
+        "odtu_yaz_okulu_yonergesi", "odtu_yaz_okulu",
+        "Orta Doğu Teknik Üniversitesi Yaz Okulu Yönergesi",
+        "Yönerge", 4, "2010-01-01", kisa_ad="Yaz Okulu Yön.",
+    ),
+    "14_odtu_butunleme_sinavlari_yonergesi.pdf": _doc(
+        "odtu_butunleme_sinavlari_yonergesi", "odtu_butunleme",
+        "Son Yarıyılına Kayıtlı Olan Önlisans ve Lisans Öğrencileri İçin Bütünleme Sınavları Yönergesi",
+        "Yönerge", 4, "2012-06-01", kisa_ad="Son Yarıyıl Bütünleme Yön.",
+    ),
+    "15_odtu_cevrimici_sinav_esaslari.pdf": _doc(
+        "odtu_cevrimici_sinav_esaslari", "odtu_cevrimici_sinav",
+        "Orta Doğu Teknik Üniversitesi Çevrim İçi (Online) Sınav Uygulama Usul ve Esasları",
+        "Senato Esasları", 4, "2020-05-01", parse_mode="cevrimici_sinav", kisa_ad="Çevrim İçi Sınav Esasları",
+    ),
+    "17_odtu_dikey_gecis_yonergesi.pdf": _doc(
+        "odtu_dikey_gecis_yonergesi", "odtu_dikey_gecis",
+        "Orta Doğu Teknik Üniversitesi Dikey Geçiş Yönergesi",
+        "Yönerge", 4, "2017-09-01", kisa_ad="Dikey Geçiş Yön.",
+    ),
+    "18_odtu_ozel_ogrenci_yonergesi.pdf": _doc(
+        "odtu_ozel_ogrenci_yonergesi", "odtu_ozel_ogrenci",
+        "Orta Doğu Teknik Üniversitesi Özel Öğrenci Yönergesi",
+        "Yönerge", 4, "2017-12-19", kisa_ad="Özel Öğrenci Yön.",
+    ),
+    "19_odtu_butunleme_yaz_ogretimi_esaslari.pdf": _doc(
+        "odtu_butunleme_yaz_ogretimi_esaslari", "odtu_but_yaz",
+        "ODTÜ Bütünleme Sınavları ve Yaz Öğretimi Uygulama Esasları",
+        "Senato Esasları", 4, "2017-12-27", parse_mode="prose", kisa_ad="Bütünleme ve Yaz Öğretimi Esasları",
+    ),
+    "20_odtu_lisansustu_dis_ders_senato_karari.pdf": _doc(
+        "odtu_lisansustu_dis_ders_karari", "odtu_lu_dis_ders",
+        "Lisansüstü Programlarda ODTÜ Dışından Ders Alınmasına İlişkin Senato Kararı",
+        "Senato Kararı", 4, None, parse_mode="prose", kisa_ad="Lisansüstü Dış Ders Kararı",
+    ),
+    "21_odtu_ikinci_ogretim_tezsiz_yl_yonergesi.pdf": _doc(
+        "odtu_ikinci_ogretim_tezsiz_yl_yonergesi", "odtu_io_tezsiz",
+        "Orta Doğu Teknik Üniversitesi İkinci Öğretim Tezsiz Yüksek Lisans Programları Yönergesi",
+        "Yönerge", 4, "2016-09-27", parse_mode="madde_colon", kisa_ad="İ.Ö. Tezsiz YL Yön.",
+    ),
+    "22_odtu_uluslararasi_ortak_lisans_yonergesi.pdf": _doc(
+        "odtu_ortak_lisans_yonergesi", "odtu_ortak_lisans",
+        "Orta Doğu Teknik Üniversitesi Uluslararası Ortak Lisans Programları Eğitim Öğretim Yönergesi",
+        "Yönerge", 4, "2017-03-28", kisa_ad="Ulusl. Ortak Lisans Yön.",
+    ),
+    "23_odtu_lisans_yurtdisi_ogrenci_yonergesi.pdf": _doc(
+        "odtu_lisans_yurtdisi_ogrenci_yonergesi", "odtu_lisans_yurtdisi",
+        "Orta Doğu Teknik Üniversitesi Lisans Programlarına Yurt Dışından Öğrenci Başvuru, Kabul ve Kayıt Yönergesi",
+        "Yönerge", 4, "2019-12-17", kisa_ad="Lisans Yurt Dışı Öğrenci Yön.",
+    ),
+    "24_odtu_lisansustu_yurtdisi_ogrenci_yonergesi.pdf": _doc(
+        "odtu_lisansustu_yurtdisi_ogrenci_yonergesi", "odtu_lu_yurtdisi",
+        "Orta Doğu Teknik Üniversitesi Lisansüstü Programlar için Yurt Dışından Öğrenci Kabul ve Kayıt Yönergesi",
+        "Yönerge", 4, "2014-05-20", kisa_ad="Lisansüstü Yurt Dışı Öğrenci Yön.",
+    ),
+    "26_odtu_7143_af_uygulama_esaslari.pdf": _doc(
+        "odtu_7143_uygulama_esaslari", "odtu_7143",
+        "ODTÜ 7143 Sayılı Kanun Kapsamında Yeniden Öğrenimlerine Başlayacak Öğrenciler İçin Uygulama Esasları",
+        "Senato Esasları", 4, "2018-06-01", parse_mode="numbered_sections", kisa_ad="ODTÜ 7143 Esasları",
+    ),
+    "32_odtu_7417_af_uygulama_esaslari.pdf": _doc(
+        "odtu_7417_uygulama_esaslari", "odtu_7417",
+        "ODTÜ 7417 Sayılı Kanunun Geçici 83. Maddesi ile Öğrenimlerine Başlayacak Öğrenciler İçin Uygulama Esasları",
+        "Senato Esasları", 4, "2022-09-21", parse_mode="numbered_sections", kisa_ad="ODTÜ 7417 Esasları",
+    ),
+    "33_odtu_basari_siralamalari_yonergesi.pdf": _doc(
+        "odtu_basari_siralamalari_yonergesi", "odtu_basari_sirasi",
+        "Orta Doğu Teknik Üniversitesi Öğrenciler ile Mezunların Başarı Sıralamaları ve Verilecek "
+        "Belgelere İlişkin Yönerge",
+        "Yönerge", 4, "2013-03-26", kisa_ad="Başarı Sıralamaları Yön.",
+    ),
 }
+
+
+# Taranmış (OCR ile metne çevrilmiş) belgeler: bilinen OCR hataları düzeltilir
+DOCUMENT_METADATA_CATALOG["34_yok_7143_af_uygulama_ilkeleri.pdf"]["ocr"] = True
 
 
 # ============================================================================
@@ -189,8 +265,21 @@ BOLUM_REGEX = re.compile(
 
 # Madde satırı: MADDE 1 -, Madde 3 -, GEÇİCİ MADDE 1 -, EK MADDE 2 – vb.
 MADDE_REGEX = re.compile(
-    r"^(GEÇİCİ\s+MADDE|Geçici\s+Madde|EK\s+MADDE|Ek\s+Madde|MADDE|Madde)\s+(\d+)\s*[-–—.]+\s*(.*)$"
+    r"^(GEÇİCİ\s+MADDE|Geçici\s+Madde|EK\s+MADDE|Ek\s+Madde|MADDE|Madde)\s+(\d+(?:\s*/\s*[A-ZÇĞİÖŞÜ])?)\s*[-–—.]+\s*(.*)$"
 )
+
+# Mevzuat Bilgi Sistemi çıktılarında satır sonuna yapışan dipnot numaraları ("Amaç:12", "şunlardır:51")
+FOOTNOTE_TAIL_REGEX = re.compile(r"(?<=[a-zçğıöşüA-ZÇĞİÖŞÜ)][:;.])\d{1,3}$")
+
+# Basit OCR düzeltmeleri (taranmış belgelerden gelen bilinen hatalar)
+OCR_FIXES = {
+    "givenler": "giyenler",
+    "Giivenlik": "Güvenlik",
+    "güyenliğine": "güvenliğine",
+    "sayih": "sayılı",
+    "egitime": "eğitime",
+    "Gegici": "Geçici",
+}
 
 # Fıkra başlangıcı: (1) ..., (2) ...
 FIKRA_REGEX = re.compile(r"^\((\d+)\)\s*(.*)$")
@@ -243,6 +332,8 @@ DOCUMENT_END_CUTOFF_PATTERNS = [
     re.compile(r"^©\s*Orta\s+Doğu\s+Teknik\s+Üniversitesi", re.IGNORECASE),
     re.compile(r".*ANA\s+KANUNA\s+İŞLENEMEYEN\s+HÜKÜMLER.*", re.IGNORECASE),
     re.compile(r".*MEVZUATIN\s+YÜRÜRLÜĞE\s+GİRİŞ\s+TARİHİNİ\s+GÖSTERİR.*", re.IGNORECASE),
+    # Yönetmelik ekleri (örnek taslaklar, tablolar) madde metni değildir
+    re.compile(r"^EK\s*[-–]\s*\d+\s*$"),
 ]
 
 # Tarayıcıdan PDF yazdırma sırasında eklenen tarih/URL/sayfa başlığı gürültüsü
@@ -255,7 +346,7 @@ PRINT_TITLE_BANNER_REGEX = re.compile(r".*\|\s*ÖĞRENCİ\s+İŞLERİ.*", re.IGN
 # ADIM 2: HAM METİN OKUMA VE ÖN TEMİZLEME FONKSİYONLARI
 # ============================================================================
 
-def extract_lines_from_pdf(pdf_path: Path) -> List[str]:
+def extract_lines_from_pdf(pdf_path: Path, font_filter: bool = True) -> List[str]:
     """
     PDF dosyasından satırları çıkarır.
     Tarayıcıdan basılmış (Print-to-PDF) mevzuat belgelerinde sayfa geçişlerinde
@@ -264,6 +355,21 @@ def extract_lines_from_pdf(pdf_path: Path) -> List[str]:
     """
     doc = pymupdf.open(pdf_path)
     raw_lines: List[str] = []
+
+    # Gövde metninin yazı boyutu (karakter ağırlıklı en sık boyut). Bundan belirgin biçimde
+    # küçük satırlar dipnot, tarayıcı üst/alt bilgisi veya site alt bilgisidir ve atılır.
+    # (Örn. 2547 s. Kanunda değişiklik dipnotları 10 pt, gövde 12 pt.)
+    size_weights: Dict[float, int] = defaultdict(int)
+    for page in doc:
+        for block in page.get_text("dict").get("blocks", []):
+            for line in block.get("lines", []):
+                spans = line.get("spans", [])
+                text = "".join(s.get("text", "") for s in spans).strip()
+                if text and spans:
+                    size_weights[round(max(s.get("size", 0) for s in spans), 1)] += len(text)
+    body_size = max(size_weights.items(), key=lambda kv: kv[1])[0] if size_weights else 0.0
+    # OCR çıktılarında punto satırdan satıra değiştiği için boyut süzgeci uygulanmaz
+    min_size = body_size - 1.0 if font_filter else 0.0
 
     for page in doc:
         page_height = page.rect.height
@@ -277,7 +383,21 @@ def extract_lines_from_pdf(pdf_path: Path) -> List[str]:
             if block.get("type") != 0:
                 continue
             for line in block.get("lines", []):
-                text = "".join(span.get("text", "") for span in line.get("spans", []))
+                spans = line.get("spans", [])
+                if spans and max(s.get("size", 0) for s in spans) < min_size:
+                    continue
+                # Satır içindeki üst simge (superscript, flags bit 0) küçük punto parçalar dipnot
+                # numaralarıdır ("kurulur.¹"); madde/liste numaraları gibi normal parçalar korunur.
+                text = "".join(
+                    span.get("text", "")
+                    for span in spans
+                    if not (
+                        font_filter
+                        and (int(span.get("flags", 0)) & 1)
+                        and span.get("size", 0) < min_size
+                        and span.get("text", "").strip().isdigit()
+                    )
+                )
                 text = PUA_ICONS_REGEX.sub("", text).replace("\xa0", " ").strip()
                 if not text:
                     continue
@@ -306,11 +426,11 @@ def extract_lines_from_pdf(pdf_path: Path) -> List[str]:
     return raw_lines
 
 
-def read_raw_document(file_path: Path) -> List[str]:
+def read_raw_document(file_path: Path, font_filter: bool = True) -> List[str]:
     """PDF, DOCX veya TXT dosyasını okuyarak ham satır listesi döndürür."""
     ext = file_path.suffix.lower()
     if ext == ".pdf":
-        return extract_lines_from_pdf(file_path)
+        return extract_lines_from_pdf(file_path, font_filter=font_filter)
     elif ext == ".docx":
         doc = DocxDocument(file_path)
         return [p.text.replace("\xa0", " ").strip() for p in doc.paragraphs if p.text.strip()]
@@ -335,6 +455,7 @@ def clean_raw_lines(raw_lines: List[str], doc_title: str = "") -> List[str]:
     for line in raw_lines:
         line = PUA_ICONS_REGEX.sub("", line).replace("\xa0", " ").strip()
         line = re.sub(r"\s+", " ", line)
+        line = FOOTNOTE_TAIL_REGEX.sub("", line)
         if not line:
             continue
 
@@ -473,13 +594,40 @@ def _normalize_madde_no_and_id(
         .replace("İ", "I")
         .replace("Ç", "C")
     )
-    num = raw_num.strip()
+    num = re.sub(r"\s+", "", raw_num.strip())  # "53 / A" -> "53/A"
+    if "/" in num:
+        # 2547 s. Kanun 53/A, 53/B ... maddeleri: madde_no 'Madde 53/A', kimlik '..._m53a'
+        base, suffix = num.split("/", 1)
+        id_num = base + {"Ç": "ch", "Ğ": "gh", "İ": "ih", "Ö": "oh", "Ş": "sh", "Ü": "uh"}.get(suffix, suffix.lower())
+        return f"Madde {base}/{suffix}", f"madde:{madde_prefix}_m{id_num}"
     if "GECICI" in ascii_type:
         return f"Geçici Madde {num}", f"madde:{madde_prefix}_gm{num}"
     elif "EK" in ascii_type:
         return f"Ek Madde {num}", f"madde:{madde_prefix}_em{num}"
     else:
         return f"Madde {num}", f"madde:{madde_prefix}_m{num}"
+
+
+def _tr_lower(text: str) -> str:
+    """Türkçe kurallarına uygun küçük harfe çevirme (I -> ı, İ -> i)."""
+    return text.replace("I", "ı").replace("İ", "i").lower()
+
+
+def _tr_sentence_case(text: str) -> str:
+    """'DAYANAK VE KAPSAM' -> 'Dayanak ve kapsam' (Türkçe büyük/küçük harf kurallarıyla)."""
+    low = _tr_lower(text.strip())
+    if not low:
+        return low
+    first = low[0]
+    first = "İ" if first == "i" else ("I" if first == "ı" else first.upper())
+    return first + low[1:]
+
+
+def _short_title_from_text(text: str, max_words: int = 8) -> str:
+    """Başlığı olmayan madde için metnin ilk kelimelerinden kısa başlık üretir."""
+    words = re.sub(r"\s+", " ", text).strip().split(" ")
+    title = " ".join(words[:max_words]).rstrip(",;:")
+    return title + ("…" if len(words) > max_words else "")
 
 
 def _join_continuation(existing: str, new_line: str) -> str:
@@ -500,27 +648,239 @@ class MevzuatStateMachineParser:
         self.madde_prefix: str = metadata["madde_prefix"]
 
     def parse_lines(self, lines: List[str]) -> Dict[str, Any]:
-        # Belgede standart 'MADDE X' yapısı var mı kontrol et
-        has_standard_madde = any(MADDE_REGEX.match(line) for line in lines)
-        if self.madde_prefix == "odtu_ders_sayimi":
+        mode = self.metadata.get("parse_mode", "standard")
+        if self.metadata.get("ocr"):
+            lines = [self._apply_ocr_fixes(line) for line in lines]
+
+        if mode == "ders_sayimi":
             maddeler = self._parse_ders_sayimi_lines(lines)
-        elif self.madde_prefix == "odtu_cevrimici_sinav":
+        elif mode == "cevrimici_sinav":
             maddeler = self._parse_cevrimici_sinav_lines(lines)
-        elif not has_standard_madde:
+        elif mode == "azami_sureler":
             maddeler = self._parse_senato_esaslari_lines(lines)
+        elif mode == "numbered_items":
+            maddeler = self._parse_numbered_items(lines)
+        elif mode == "prose":
+            maddeler = self._parse_prose(lines)
         else:
+            if mode == "madde_colon":
+                lines = self._preprocess_madde_colon(lines)
+            elif mode == "numbered_sections":
+                lines = self._preprocess_numbered_sections(lines)
+            lines = self._preprocess_colon_titles(lines)
             maddeler = self._parse_standard_mevzuat_lines(lines)
             if self.madde_prefix == "kanun_2547":
                 maddeler = self._postprocess_kanun_2547(maddeler)
 
+        maddeler = self._finalize(maddeler)
         return {
             "mevzuat_id": self.metadata["mevzuat_id"],
             "ad": self.metadata["ad"],
+            "kisa_ad": self.metadata.get("kisa_ad") or self.metadata["ad"],
+            "madde_prefix": self.madde_prefix,
             "norm_turu": self.metadata["norm_turu"],
             "norm_seviyesi": self.metadata["norm_seviyesi"],
+            "degistirilemez": bool(self.metadata.get("degistirilemez")),
             "yururluk_tarihi": self.metadata["yururluk_tarihi"],
+            "kaynak_dosya": self.metadata.get("kaynak_dosya", ""),
             "maddeler": [m.to_dict() for m in maddeler],
         }
+
+    # ------------------------------------------------------------------
+    # Ortak ön/son işlemler
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _apply_ocr_fixes(line: str) -> str:
+        for wrong, right in OCR_FIXES.items():
+            line = re.sub(rf"\b{re.escape(wrong)}\b", right, line)
+        return line
+
+    @staticmethod
+    def _preprocess_colon_titles(lines: List[str]) -> List[str]:
+        """
+        Kanun metinlerinde madde başlıkları 'Amaç:' gibi iki nokta ile biter ve
+        MADDE satırının hemen üstünde durur. Bu satırları başlık olarak tanınabilir
+        hâle getirir (sondaki ':' kaldırılır); aksi halde başlık önceki maddenin
+        metnine karışır.
+        """
+        out = list(lines)
+        for i in range(len(out) - 1):
+            line = out[i]
+            if (
+                line.endswith(":")
+                and len(line) <= 95
+                and MADDE_REGEX.match(out[i + 1])
+                and not FIKRA_REGEX.match(line)
+                and not BENT_REGEX.match(line)
+                and not re.match(r"^\d", line)
+            ):
+                out[i] = line[:-1].rstrip()
+        return out
+
+    @staticmethod
+    def _preprocess_madde_colon(lines: List[str]) -> List[str]:
+        """'Madde 3: Program Süresi' -> ['Program Süresi', 'MADDE 3 –'] dönüşümü."""
+        out: List[str] = []
+        for line in lines:
+            m = re.match(r"^(?:MADDE|Madde)\s+(\d+)\s*:\s*(.*)$", line)
+            if m:
+                title = m.group(2).strip()
+                if title:
+                    out.append(title)
+                out.append(f"MADDE {m.group(1)} –")
+            else:
+                out.append(line)
+        return out
+
+    @staticmethod
+    def _preprocess_numbered_sections(lines: List[str]) -> List[str]:
+        """
+        '1. DAYANAK', '2. KAPSAM' gibi büyük harfli numaralı bölüm başlıklarını
+        ['Dayanak', 'MADDE 1 –'] biçimine çevirir. İlk bölümden önceki satırlar
+        (sayfa başlığı) atılır.
+        """
+        out: List[str] = []
+        started = False
+        expected = 1
+        for line in lines:
+            m = re.match(r"^(\d{1,2})\.\s+([A-ZÇĞİÖŞÜ][A-ZÇĞİÖŞÜ0-9\s,/()\-–'’]+)$", line)
+            if m and int(m.group(1)) == expected:
+                started = True
+                expected += 1
+                out.append(_tr_sentence_case(m.group(2)))
+                out.append(f"MADDE {m.group(1)} –")
+                continue
+            if started:
+                out.append(line)
+        return out
+
+    def _finalize(self, maddeler: List[MaddeItem]) -> List[MaddeItem]:
+        """Boş maddeleri atar, yinelenen kimlikleri ayıklar, başlıksız maddelere kısa başlık verir."""
+        seen: set = set()
+        result: List[MaddeItem] = []
+        for m in maddeler:
+            if m.madde_id in seen or not m.tam_metin.strip():
+                continue
+            seen.add(m.madde_id)
+            if not m.madde_basligi:
+                first = next((f.metin for f in m.fikralar if f.metin.strip()), "")
+                if first:
+                    m.madde_basligi = _short_title_from_text(re.sub(r"^\([^)]*\)\s*", "", first))
+            result.append(m)
+        return result
+
+    # ------------------------------------------------------------------
+    # Numarasız / serbest biçimli belgeler
+    # ------------------------------------------------------------------
+    def _strip_title_lines(self, lines: List[str]) -> List[str]:
+        """Belgenin başında sayfa başlığı olarak tekrar eden satırları atar."""
+        title_words = set(_tr_lower(self.metadata.get("ad", "")).replace("’", " ").split())
+        title_words |= {"odtü", "orta", "doğu", "teknik", "üniversitesi", "ilişkin", "senato", "kararı"}
+        idx = 0
+        while idx < len(lines):
+            words = set(re.findall(r"[0-9a-zçğıöşü]+", _tr_lower(lines[idx])))
+            if words and words <= title_words:
+                idx += 1
+                continue
+            break
+        return lines[idx:]
+
+    def _parse_prose(self, lines: List[str]) -> List[MaddeItem]:
+        """
+        Madde numarası taşımayan kısa Senato kararı / uygulama esası metinlerini tek
+        maddeye, paragraflarını fıkralara dönüştürür. Web çıktısında iki kez basılmış
+        paragraflar ayıklanır.
+        """
+        body = self._strip_title_lines(lines)
+        paragraphs: List[str] = []
+        buffer = ""
+        for line in body:
+            if re.match(r"^\d{1,2}\.\d{1,2}\.\d{4}$", line):  # tek başına tarih satırı
+                continue
+            buffer = _join_continuation(buffer, line)
+            if line.endswith((".", ":", ";")):
+                paragraphs.append(buffer.strip())
+                buffer = ""
+        if buffer.strip():
+            paragraphs.append(buffer.strip())
+
+        unique: List[str] = []
+        for p in paragraphs:
+            if p not in unique and not any(p in u for u in unique):
+                unique.append(p)
+        # Belge başlığı tekrarının yapıştığı paragrafları temizle
+        unique = [p for p in unique if len(p) > 25]
+
+        if not unique:
+            return []
+        madde = MaddeItem(
+            madde_id=f"madde:{self.madde_prefix}_m1",
+            bolum="UYGULAMA ESASLARI",
+            madde_no="Madde 1",
+            madde_basligi=self.metadata.get("kisa_ad") or "Uygulama Esasları",
+            fikralar=[FikraItem(fikra_no=i, metin=p) for i, p in enumerate(unique, start=1)],
+        )
+        return [madde]
+
+    def _parse_numbered_items(self, lines: List[str]) -> List[MaddeItem]:
+        """
+        YÖK Genel Kurul kararlarındaki '1) ...', '2. ...' biçimli numaralı esasları
+        Madde 1..N olarak ayrıştırır. İlk esastan önceki giriş metni 'Giriş' maddesi
+        olur. Numaralar sırayla ilerlemek zorundadır (tarih, kanun numarası gibi
+        satır başı sayıların esas sanılmasını önler). OCR'nin '1.' yerine okuduğu
+        'L ' / 'I. ' de birinci esas kabul edilir.
+        """
+        items: List[Tuple[int, List[str]]] = []
+        intro: List[str] = []
+        expected = 1
+        for line in lines:
+            m = re.match(r"^(\d{1,2})\s*[).,](?!\d)\s*(.*)$", line)
+            if m and int(m.group(1)) == expected:
+                items.append((expected, [m.group(2)]))
+                expected += 1
+                continue
+            if expected == 1 and re.match(r"^(?:L|I|l)\.?\s+[A-ZÇĞİÖŞÜ]", line):
+                items.append((1, [re.sub(r"^(?:L|I|l)\.?\s+", "", line)]))
+                expected = 2
+                continue
+            if items:
+                items[-1][1].append(line)
+            else:
+                intro.append(line)
+
+        maddeler: List[MaddeItem] = []
+        if intro:
+            maddeler.append(
+                MaddeItem(
+                    madde_id=f"madde:{self.madde_prefix}_giris",
+                    bolum="GİRİŞ",
+                    madde_no="Giriş",
+                    madde_basligi="Dayanak ve karar",
+                    fikralar=[FikraItem(fikra_no=1, metin=" ".join(intro))],
+                )
+            )
+        for num, body in items:
+            fikra = FikraItem(fikra_no=1, metin="")
+            bent: Optional[BentItem] = None
+            for line in body:
+                mb = BENT_REGEX.match(line)
+                if mb:
+                    bent = BentItem(bent_no=mb.group(1), metin=(mb.group(2) or "").strip())
+                    fikra.bentler.append(bent)
+                elif bent is not None:
+                    bent.metin = _join_continuation(bent.metin, line)
+                else:
+                    fikra.metin = _join_continuation(fikra.metin, line)
+            maddeler.append(
+                MaddeItem(
+                    madde_id=f"madde:{self.madde_prefix}_m{num}",
+                    bolum="UYGULAMA ESASLARI",
+                    madde_no=f"Madde {num}",
+                    madde_basligi="",
+                    fikralar=[fikra],
+                )
+            )
+        return maddeler
 
     def _lookahead_extract_titles(
         self, lines: List[str]
@@ -841,86 +1201,35 @@ class MevzuatStateMachineParser:
 
     def _postprocess_kanun_2547(self, maddeler: List[MaddeItem]) -> List[MaddeItem]:
         """
-        2547 Sayılı Yükseköğretim Kanunu maddelerinin başlıklarını zenginleştirir,
-        mülga/boş veya 1980'lerden kalma geçici kadro maddelerini temizler ve
-        öğrenci/eğitim-öğretimle doğrudan ilgili ana + ek + geçici maddeleri korur.
+        2547 Sayılı Kanun için son işlem:
+          - Yürürlükten kaldırılmış (Mülga) ve içi boş maddeleri atar,
+          - PDF'te başlığı bulunmayan birkaç madde için kanunun bölüm/kenar başlığını tamamlar.
+        Madde metinlerine hiçbir ekleme yapılmaz; metin Resmî Gazete'deki güncel hâliyle korunur.
+        Tüm Ek ve Geçici maddeler korunur.
         """
-        canonical_titles = {
-            "madde:kanun_2547_m1": "Amaç",
-            "madde:kanun_2547_m2": "Kapsam",
-            "madde:kanun_2547_m3": "Tanımlar",
-            "madde:kanun_2547_m4": "Yükseköğretimin Amacı",
-            "madde:kanun_2547_m5": "Ana İlkeler",
-            "madde:kanun_2547_m6": "Yükseköğretim Kurulu (Kuruluş ve Yapısı)",
-            "madde:kanun_2547_m7": "Yükseköğretim Kurulunun Görevleri (Yatay Geçiş ve Kredi Transferi Çerçevesi)",
-            "madde:kanun_2547_m14": "Senato ve Eğitim-Öğretim Düzenleme Yetkisi",
-            "madde:kanun_2547_m15": "Üniversite Yönetim Kurulu",
-            "madde:kanun_2547_m35": "Öğretim Elemanı Yetiştirme",
-            "madde:kanun_2547_m42": "Kurum İçi Bilimsel Denetim",
-            "madde:kanun_2547_m43": "Lisans Düzeyinde Öğretim ve Diploma Esasları",
-            "madde:kanun_2547_m44": "Eğitim-Öğretim Süreleri, Azami Süreler (44/c) ve Ek Sınav Hakları",
-            "madde:kanun_2547_m45": "Yükseköğretim Kurumlarına Giriş ve Yerleştirme",
-            "madde:kanun_2547_m46": "Cari Hizmet Maliyetine Öğrenci Katkısı ve Öğrenim Ücretleri",
-            "madde:kanun_2547_m47": "Sosyal Hizmetler, Rehberlik ve Öğrenci Sağlık İşleri",
-            "madde:kanun_2547_m48": "Ders Kitapları ve Eğitim Araçları",
-            "madde:kanun_2547_m49": "Yabancı Dil Hazırlık Eğitim-Öğretimi",
-            "madde:kanun_2547_m50": "Lisansüstü Öğretim",
-            "madde:kanun_2547_m54": "Öğrencilerin Disiplin İşlemleri",
-            "madde:kanun_2547_em1": "Kurum İçi ve Kurumlar Arası Yatay Geçiş Esasları",
-            "madde:kanun_2547_gm78": "7143 Sayılı Kanun Kapsamında Öğrenci Affı ve İntibak Esasları",
-            "madde:kanun_2547_gm83": "7417 Sayılı Kanun Kapsamında Öğrenci Affı ve İntibak Esasları",
+        fallback_titles = {
+            "madde:kanun_2547_m44": "Eğitim-öğretim süreleri",
+            "madde:kanun_2547_m54": "Öğrencilerin disiplin işleri",
         }
-        allowed_ek_gecici = {
-            "madde:kanun_2547_em1",
-            "madde:kanun_2547_gm78",
-            "madde:kanun_2547_gm80",
-            "madde:kanun_2547_gm82",
-            "madde:kanun_2547_gm83",
-        }
-        filtered: List[MaddeItem] = []
-        seen_ids: set = set()
+        result: List[MaddeItem] = []
         for m in maddeler:
-            if m.madde_id in seen_ids:
-                continue
-            if ("_em" in m.madde_id or "_gm" in m.madde_id) and m.madde_id not in allowed_ek_gecici:
-                continue
             txt = m.tam_metin.strip()
-            if not txt or txt.startswith("(Mülga:") and len(txt) < 80:
+            body = re.sub(r"^\(\d+\)\s*", "", txt)
+            if not body:
                 continue
-            if m.madde_id in canonical_titles:
-                m.madde_basligi = canonical_titles[m.madde_id]
-            elif not m.madde_basligi:
-                m.madde_basligi = f"2547 Sayılı Kanun {m.madde_no} Hükmü"
-
-            # Madde 44 için öğrenci azami süre ve iki ek sınav hakkı hükmünü (44/c) ilk fıkrada netleştir
-            if m.madde_id == "madde:kanun_2547_m44":
-                core_44c = (
-                    "(c bendi) Öğrenim süresi iki yıl olan önlisans programlarını azami dört yıl, "
-                    "öğrenim süresi dört yıl olan lisans programlarını azami yedi yıl (14 yarıyıl) "
-                    "içinde başarı ile tamamlayamayan öğrencilere, başarısız oldukları bütün dersler için "
-                    "iki ek sınav hakkı verilir. Bu sınavlar sonunda başarısız ders sayısını beş derse "
-                    "indirenlere bu beş ders için üç yarıyıl, ek sınavları almadan beş derse kadar "
-                    "başarısız dersi olan öğrencilere dört yarıyıl (sınıf geçme esasına göre öğretim "
-                    "yapılan kurumlarda iki öğretim yılı); bir dersten başarısız olanlara ise öğrencilik "
-                    "hakkından yararlanmaksızın sınırsız, başarısız oldukları dersin sınavlarına girme "
-                    "hakkı tanınır. İzledikleri programdan mezun olmak için gerekli bütün derslerden "
-                    "geçer not aldıkları hâlde yönetmeliklerinde başarılı sayılabilmeleri için öngörülen "
-                    "not ortalamalarını sağlayamamaları sebebiyle ilişikleri kesilme durumuna gelen "
-                    "son dönem (sınıf geçme esasına göre öğretim yapılan kurumlarda son sınıf) "
-                    "öğrencilerine not ortalamalarını yükseltmek üzere diledikleri derslerden sınırsız "
-                    "sınav hakkı tanınır. Bunlardan uygulamalı, uygulaması olan ve daha önce alınmamış "
-                    "dersler dışındaki derslere devam şartı aranmaz. Açılacak sınavlara, üst üste veya "
-                    "aralıklı olarak toplam üç eğitim-öğretim yılı hiç girmeyen öğrenci, sınırsız sınav "
-                    "hakkından vazgeçmiş sayılır ve bu haktan yararlanamaz. Üniversite senatoları, "
-                    "uygulama esaslarını belirler."
-                )
-                m.fikralar.insert(0, FikraItem(fikra_no=1, metin=core_44c))
-                for idx_f, fk in enumerate(m.fikralar, start=1):
-                    fk.fikra_no = idx_f
-
-            seen_ids.add(m.madde_id)
-            filtered.append(m)
-        return filtered
+            # Yalnızca parantez içi not taşıyan (Mülga / İptal) maddeler yürürlükte değildir
+            remainder = body
+            while True:
+                stripped = re.sub(r"^\([^()]*(?:\([^()]*\)[^()]*)*\)\s*", "", remainder)
+                if stripped == remainder:
+                    break
+                remainder = stripped
+            if len(remainder.strip()) < 15:
+                continue
+            if not m.madde_basligi and m.madde_id in fallback_titles:
+                m.madde_basligi = fallback_titles[m.madde_id]
+            result.append(m)
+        return result
 
     def _parse_senato_esaslari_lines(self, lines: List[str]) -> List[MaddeItem]:
         """
@@ -989,208 +1298,6 @@ class MevzuatStateMachineParser:
 
         return maddeler
 
-    def _parse_ders_sayimi_lines(self, lines: List[str]) -> List[MaddeItem]:
-        """
-        12_odtu_ders_sayimi_esaslari.pdf belgesindeki (1)..(6) numaralı esasları
-        Madde 1..Madde 6 yapısına ayrıştırır.
-        """
-        titles_map = {
-            1: "Kapsam ve Uygulama Alanı",
-            2: "Önceki Yükseköğretim Kurumunda Alınan Derslerin Sayımı",
-            3: "İntibak İşlemlerinin Yürütülmesi",
-            4: "Sayılan Derslerin Not Çizelgesinde (Transkript) Gösterimi",
-            5: "Genel Not Ortalamasına Katılma ve Not Dönüşüm Esasları",
-            6: "Ders Sayımı Yapılamayacak Programlar ve İstisnalar",
-        }
-        maddeler: List[MaddeItem] = []
-        current_madde: Optional[MaddeItem] = None
-        current_fikra: Optional[FikraItem] = None
-        current_bent: Optional[BentItem] = None
-
-        for line in lines:
-            if line.startswith("*13.1.2015") or line.startswith("12.05.2020"):
-                continue
-            m_main = FIKRA_REGEX.match(line)
-            if m_main:
-                num = int(m_main.group(1))
-                text = m_main.group(2).strip()
-                current_madde = MaddeItem(
-                    madde_id=f"madde:{self.madde_prefix}_m{num}",
-                    bolum="BİRİNCİ BÖLÜM - Ders Sayımı ve İntibak Esasları",
-                    madde_no=f"Madde {num}",
-                    madde_basligi=titles_map.get(num, f"Ders Sayımı Esası {num}"),
-                )
-                current_fikra = FikraItem(fikra_no=1, metin=text)
-                current_madde.fikralar.append(current_fikra)
-                maddeler.append(current_madde)
-                current_bent = None
-                continue
-
-            if current_madde is None:
-                continue
-
-            m_paren_bent = re.match(r"^\(([a-zçğıöşü])\)\s*(.*)$", line)
-            m_std_bent = BENT_REGEX.match(line)
-            if m_paren_bent or m_std_bent:
-                b_letter = m_paren_bent.group(1) if m_paren_bent else m_std_bent.group(1)
-                b_text = (m_paren_bent.group(2) if m_paren_bent else (m_std_bent.group(2) or "")).strip()
-                current_bent = BentItem(bent_no=b_letter, metin=b_text)
-                current_fikra.bentler.append(current_bent)
-                continue
-
-            if current_bent is not None:
-                current_bent.metin = _join_continuation(current_bent.metin, line)
-            elif current_fikra is not None:
-                current_fikra.metin = _join_continuation(current_fikra.metin, line)
-
-        return maddeler
-
-    def _parse_cevrimici_sinav_lines(self, lines: List[str]) -> List[MaddeItem]:
-        """
-        15_odtu_cevrimici_sinav_esaslari.pdf belgesini 7 yapısal maddeye ayrıştırır.
-        """
-        section_map = {
-            "Amaç": ("BİRİNCİ BÖLÜM - Genel Hükümler", "Amaç"),
-            "Kapsam": ("BİRİNCİ BÖLÜM - Genel Hükümler", "Kapsam"),
-            "Tanımlar": ("BİRİNCİ BÖLÜM - Genel Hükümler", "Tanımlar"),
-            "Çevrim içi (online) sınav ortamı": (
-                "İKİNCİ BÖLÜM - Sınav Ortamı ve Uygulama Kuralları",
-                "Çevrim İçi (Online) Sınav Ortamı",
-            ),
-            "Çevrim içi (online) sınav uygulaması": (
-                "İKİNCİ BÖLÜM - Sınav Ortamı ve Uygulama Kuralları",
-                "Çevrim İçi (Online) Sınav Uygulama ve Güvenlik Kuralları",
-            ),
-            "Engelli öğrenciler için ek maddeler": (
-                "ÜÇÜNCÜ BÖLÜM - Çeşitli ve Son Hükümler",
-                "Engelli Öğrenciler İçin Akademik Uyarlama ve Ek Hükümler",
-            ),
-            "Diğer hükümler": (
-                "ÜÇÜNCÜ BÖLÜM - Çeşitli ve Son Hükümler",
-                "Diğer Hükümler ve Yürürlük",
-            ),
-        }
-        maddeler: List[MaddeItem] = []
-        current_madde: Optional[MaddeItem] = None
-        current_fikra: Optional[FikraItem] = None
-        madde_counter = 0
-
-        for line in lines:
-            if line in section_map:
-                madde_counter += 1
-                bolum, title = section_map[line]
-                current_madde = MaddeItem(
-                    madde_id=f"madde:{self.madde_prefix}_m{madde_counter}",
-                    bolum=bolum,
-                    madde_no=f"Madde {madde_counter}",
-                    madde_basligi=title,
-                )
-                maddeler.append(current_madde)
-                current_fikra = None
-                continue
-
-            if current_madde is None:
-                continue
-
-            m_num_rule = re.match(r"^(\d+)\.\s+(.*)$", line)
-            if m_num_rule:
-                f_no = int(m_num_rule.group(1))
-                f_txt = m_num_rule.group(2).strip()
-                current_fikra = FikraItem(fikra_no=f_no, metin=f_txt)
-                current_madde.fikralar.append(current_fikra)
-                continue
-
-            if current_fikra is None:
-                current_fikra = FikraItem(fikra_no=1, metin=line)
-                current_madde.fikralar.append(current_fikra)
-            else:
-                current_fikra.metin = _join_continuation(current_fikra.metin, line)
-
-        return maddeler
-
-    def _postprocess_kanun_2547(self, maddeler: List[MaddeItem]) -> List[MaddeItem]:
-        """
-        2547 Sayılı Yükseköğretim Kanunu maddelerinin başlıklarını zenginleştirir,
-        mülga/boş veya 1980'lerden kalma geçici kadro maddelerini temizler ve
-        öğrenci/eğitim-öğretimle doğrudan ilgili ana + ek + geçici maddeleri korur.
-        """
-        canonical_titles = {
-            "madde:kanun_2547_m1": "Amaç",
-            "madde:kanun_2547_m2": "Kapsam",
-            "madde:kanun_2547_m3": "Tanımlar",
-            "madde:kanun_2547_m4": "Yükseköğretimin Amacı",
-            "madde:kanun_2547_m5": "Ana İlkeler",
-            "madde:kanun_2547_m6": "Yükseköğretim Kurulu (Kuruluş ve Yapısı)",
-            "madde:kanun_2547_m7": "Yükseköğretim Kurulunun Görevleri (Yatay Geçiş ve Kredi Transferi Çerçevesi)",
-            "madde:kanun_2547_m14": "Senato ve Eğitim-Öğretim Düzenleme Yetkisi",
-            "madde:kanun_2547_m15": "Üniversite Yönetim Kurulu",
-            "madde:kanun_2547_m35": "Öğretim Elemanı Yetiştirme",
-            "madde:kanun_2547_m42": "Kurum İçi Bilimsel Denetim",
-            "madde:kanun_2547_m43": "Lisans Düzeyinde Öğretim ve Diploma Esasları",
-            "madde:kanun_2547_m44": "Eğitim-Öğretim Süreleri, Azami Süreler (44/c) ve Ek Sınav Hakları",
-            "madde:kanun_2547_m45": "Yükseköğretim Kurumlarına Giriş ve Yerleştirme",
-            "madde:kanun_2547_m46": "Cari Hizmet Maliyetine Öğrenci Katkısı ve Öğrenim Ücretleri",
-            "madde:kanun_2547_m47": "Sosyal Hizmetler, Rehberlik ve Öğrenci Sağlık İşleri",
-            "madde:kanun_2547_m48": "Ders Kitapları ve Eğitim Araçları",
-            "madde:kanun_2547_m49": "Yabancı Dil Hazırlık Eğitim-Öğretimi",
-            "madde:kanun_2547_m50": "Lisansüstü Öğretim",
-            "madde:kanun_2547_m54": "Öğrencilerin Disiplin İşlemleri",
-            "madde:kanun_2547_em1": "Kurum İçi ve Kurumlar Arası Yatay Geçiş Esasları",
-            "madde:kanun_2547_gm78": "7143 Sayılı Kanun Kapsamında Öğrenci Affı ve İntibak Esasları",
-            "madde:kanun_2547_gm83": "7417 Sayılı Kanun Kapsamında Öğrenci Affı ve İntibak Esasları",
-        }
-        allowed_ek_gecici = {
-            "madde:kanun_2547_em1",
-            "madde:kanun_2547_gm78",
-            "madde:kanun_2547_gm80",
-            "madde:kanun_2547_gm82",
-            "madde:kanun_2547_gm83",
-        }
-        filtered: List[MaddeItem] = []
-        seen_ids: set = set()
-        for m in maddeler:
-            if m.madde_id in seen_ids:
-                continue
-            if ("_em" in m.madde_id or "_gm" in m.madde_id) and m.madde_id not in allowed_ek_gecici:
-                continue
-            txt = m.tam_metin.strip()
-            if not txt or txt.startswith("(Mülga:") and len(txt) < 80:
-                continue
-            if m.madde_id in canonical_titles:
-                m.madde_basligi = canonical_titles[m.madde_id]
-            elif not m.madde_basligi:
-                m.madde_basligi = f"2547 Sayılı Kanun {m.madde_no} Hükmü"
-
-            # Madde 44 için öğrenci azami süre ve iki ek sınav hakkı hükmünü (44/c) ilk fıkrada netleştir
-            if m.madde_id == "madde:kanun_2547_m44":
-                core_44c = (
-                    "(c bendi) Öğrenim süresi iki yıl olan önlisans programlarını azami dört yıl, "
-                    "öğrenim süresi dört yıl olan lisans programlarını azami yedi yıl (14 yarıyıl) "
-                    "içinde başarı ile tamamlayamayan öğrencilere, başarısız oldukları bütün dersler için "
-                    "iki ek sınav hakkı verilir. Bu sınavlar sonunda başarısız ders sayısını beş derse "
-                    "indirenlere bu beş ders için üç yarıyıl, ek sınavları almadan beş derse kadar "
-                    "başarısız dersi olan öğrencilere dört yarıyıl (sınıf geçme esasına göre öğretim "
-                    "yapılan kurumlarda iki öğretim yılı); bir dersten başarısız olanlara ise öğrencilik "
-                    "hakkından yararlanmaksızın sınırsız, başarısız oldukları dersin sınavlarına girme "
-                    "hakkı tanınır. İzledikleri programdan mezun olmak için gerekli bütün derslerden "
-                    "geçer not aldıkları hâlde yönetmeliklerinde başarılı sayılabilmeleri için öngörülen "
-                    "not ortalamalarını sağlayamamaları sebebiyle ilişikleri kesilme durumuna gelen "
-                    "son dönem (sınıf geçme esasına göre öğretim yapılan kurumlarda son sınıf) "
-                    "öğrencilerine not ortalamalarını yükseltmek üzere diledikleri derslerden sınırsız "
-                    "sınav hakkı tanınır. Bunlardan uygulamalı, uygulaması olan ve daha önce alınmamış "
-                    "dersler dışındaki derslere devam şartı aranmaz. Açılacak sınavlara, üst üste veya "
-                    "aralıklı olarak toplam üç eğitim-öğretim yılı hiç girmeyen öğrenci, sınırsız sınav "
-                    "hakkından vazgeçmiş sayılır ve bu haktan yararlanamaz. Üniversite senatoları, "
-                    "uygulama esaslarını belirler."
-                )
-                m.fikralar.insert(0, FikraItem(fikra_no=1, metin=core_44c))
-                for idx_f, fk in enumerate(m.fikralar, start=1):
-                    fk.fikra_no = idx_f
-
-            seen_ids.add(m.madde_id)
-            filtered.append(m)
-        return filtered
-
 
 # ============================================================================
 # ADIM 4: TÜM PİLOT BELGELERİ İŞLEME VE DOĞRULAMA RAPORU
@@ -1214,21 +1321,25 @@ def parse_all_documents(
     print("MEVZUAT DURUM MAKİNESİ (STATE MACHINE) AYRIŞTIRICI BAŞLATILDI")
     print("=" * 80)
 
+    # Eski işlenmiş belge JSON'larını temizle (atıf grafı ve embedding dosyaları ayrı üretilir)
+    for old_json in processed_dir.glob("*.json"):
+        if old_json.name not in RESERVED_PROCESSED_FILES:
+            old_json.unlink()
+
+    from src.ingestion.grade_tables import GRADE_TABLE_SOURCES, build_grade_tables
+
     for file_path in raw_files:
+        if file_path.name in GRADE_TABLE_SOURCES:
+            continue  # not dönüşüm tabloları madde metni değil; grade_tables.py ile ayrıca işlenir
         meta = DOCUMENT_METADATA_CATALOG.get(file_path.name)
         if meta is None:
-            stem = file_path.stem.lower()
-            meta = {
-                "mevzuat_id": f"mevzuat:{stem}",
-                "madde_prefix": stem,
-                "output_stem": stem,
-                "ad": file_path.stem,
-                "norm_turu": "Mevzuat",
-                "norm_seviyesi": 3,
-                "yururluk_tarihi": None,
-            }
+            print(f"[UYARI] {file_path.name} katalogda tanımlı değil; atlandı. "
+                  "Belgeyi DOCUMENT_METADATA_CATALOG içine ekleyin.")
+            continue
+        meta = dict(meta)
+        meta["kaynak_dosya"] = file_path.name
 
-        raw_lines = read_raw_document(file_path)
+        raw_lines = read_raw_document(file_path, font_filter=not meta.get("ocr"))
         cleaned_lines = clean_raw_lines(raw_lines, doc_title=meta["ad"])
 
         parser = MevzuatStateMachineParser(meta)
@@ -1263,6 +1374,8 @@ def parse_all_documents(
         print(f"  • Toplam Fıkra    : {total_fikra} | Toplam Bent: {total_bent}")
 
         results.append(parsed_doc)
+
+    results.extend(build_grade_tables(raw_dir=raw_dir, processed_dir=processed_dir))
 
     print("\n" + "=" * 80)
     print(f"TÜM BELGELER ({len(results)} ADET) BAŞARIYLA AYRIŞTIRILDI VE KAYDEDİLDİ!")

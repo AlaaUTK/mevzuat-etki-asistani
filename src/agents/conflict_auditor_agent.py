@@ -21,6 +21,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from src.agents.llm_client import EvrenLLMClient
+from src.utils.grade_conversion import conversion_context
 from src.agents.schemas import (
     ConflictLevel,
     HierarchyConflictReport,
@@ -78,13 +79,6 @@ class ConflictAuditorAgent:
         "ilişiği kesilir",
     ]
 
-    MEVZUAT_NORM_LEVELS: Dict[str, int] = {
-        "kanun_2547": 1,
-        "yok_gecis": 2,
-        "odtu_lisans": 3,
-        "saglik_raporlari": 4,
-        "azami_sureler": 4,
-    }
 
     def __init__(self, llm_client: Optional[EvrenLLMClient] = None) -> None:
         self._owns_llm = llm_client is None
@@ -111,7 +105,9 @@ class ConflictAuditorAgent:
                 if m.get("madde_id") == intent_result.target_madde_id:
                     return int(m.get("norm_seviyesi") or 3)
         if intent_result.target_mevzuat:
-            return self.MEVZUAT_NORM_LEVELS.get(intent_result.target_mevzuat, 3)
+            from src.ingestion.document_context_loader import prefix_norm_levels
+
+            return prefix_norm_levels().get(intent_result.target_mevzuat, 3)
         return 3
 
     # ------------------------------------------------------------------------
@@ -233,6 +229,11 @@ class ConflictAuditorAgent:
                     f"Seviye {c_lvl} | {c.get('mevzuat_adi')} — {c.get('madde_no')} ({c.get('madde_basligi')})"
                 )
 
+        # 4'lük not içeren taleplerde üst normdaki 100'lük sınırlarla kesin karşılaştırma (tahmin değil)
+        conversion_note, _ = conversion_context(
+            [user_text, intent_result.degisiklik_ozeti or ""],
+            [str(c.get("tam_metin") or "") for c in context_maddeler if int(c.get("norm_seviyesi") or 3) <= target_lvl],
+        )
         user_prompt = (
             f"KULLANICI TALEBİ:\n\"{user_text.strip()}\"\n\n"
             f"AJAN 1 (NİYET ANALİZİ) ÖZETİ:\n"
@@ -247,6 +248,7 @@ class ConflictAuditorAgent:
             f"- Kural Tabanlı Çelişki Sinyalleri: {json.dumps(rule_report['numeric_contradiction_signals'], ensure_ascii=False)}\n\n"
             f"BAĞLAM MADDELERİ (NORMLAR HİYERARŞİSİ SIRASIYLA - SEVİYE 1 EN ÜST NORMDUR):\n"
             + "\n\n".join(context_blocks)
+            + (f"\n\n{conversion_note}" if conversion_note else "")
             + "\n\nYukarıdaki verileri Normlar Hiyerarşisi ilkelerine göre denetle ve "
             "HierarchyConflictReport JSON şemasına tam uyumlu kararını üret."
         )

@@ -1,9 +1,13 @@
 {
   "mevzuat_id": "mevzuat:azami_sureler_esaslari",
   "ad": "Azami Süreler Sonunda Mezuniyet Koşullarını Sağlayamayan Lisans Öğrencileri Hakkında Uygulama Usul ve Esasları",
+  "kisa_ad": "Azami Süreler Esasları",
+  "madde_prefix": "azami_sureler",
   "norm_turu": "Senato Esasları",
   "norm_seviyesi": 4,
+  "degistirilemez": false,
   "yururluk_tarihi": "2021-12-29",
+  "kaynak_dosya": "04_azami_sureler_esaslari.pdf",
   "maddeler": [
     {
       "madde_id": "madde:azami_sureler_m1",

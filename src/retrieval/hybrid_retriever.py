@@ -32,6 +32,13 @@ if hasattr(sys.stdout, "reconfigure"):
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.utils.text_excerpt import relevant_excerpt  # noqa: E402
+
+# Rerank'e madde başına gönderilen azami karakter (≈1.500 token; model sınırı 4096 token)
+RERANK_DOC_CHAR_LIMIT = 3500
 
 
 class HybridRetriever:
@@ -59,7 +66,141 @@ class HybridRetriever:
         # Senkron HTTP istemcisi
         self.client = httpx.Client(timeout=timeout)
         self.last_metrics: Dict[str, Any] = {}
-        self._ensure_surrealdb_ready()
+
+        # Arka uç: "local" (varsayılan) = data/processed altındaki embedding matrisi + atıf grafı
+        # bellekte aranır, Docker/SurrealDB gerekmez. "surrealdb" = eski SurrealDB sorguları.
+        self.backend = os.getenv("RETRIEVER_BACKEND", "local").strip().lower()
+        if self.backend == "surrealdb":
+            self._ensure_surrealdb_ready()
+        else:
+            self.backend = "local"
+            self._load_local_corpus()
+
+    # ------------------------------------------------------------------------
+    # YEREL (BELLEK İÇİ) ARKA UÇ
+    # ------------------------------------------------------------------------
+    def _load_local_corpus(self) -> None:
+        from src.ingestion.embedding_builder import load_documents, load_embeddings
+
+        processed = PROJECT_ROOT / "data" / "processed"
+        self._articles: Dict[str, Dict[str, Any]] = {}
+        for doc in load_documents(processed):
+            for m in doc["maddeler"]:
+                self._articles[m["madde_id"]] = {
+                    "madde_id": m["madde_id"],
+                    "madde_no": m.get("madde_no", ""),
+                    "madde_basligi": m.get("madde_basligi", ""),
+                    "bolum": m.get("bolum", ""),
+                    "tam_metin": m.get("tam_metin", ""),
+                    "mevzuat_id": doc["mevzuat_id"],
+                    "mevzuat_adi": doc.get("ad", ""),
+                    "norm_turu": doc.get("norm_turu", ""),
+                    "norm_seviyesi": int(doc.get("norm_seviyesi") or 4),
+                }
+        try:
+            self._emb_ids, self._emb_matrix, _ = load_embeddings(processed)
+        except Exception as exc:  # tutarsız dosya: vektör araması devre dışı, graf çalışır
+            print(f"[HybridRetriever] Embedding dosyaları okunamadı: {exc}")
+            self._emb_ids, self._emb_matrix = [], None
+        self._out_edges: Dict[str, List[Dict[str, Any]]] = {}
+        self._in_edges: Dict[str, List[Dict[str, Any]]] = {}
+        cpath = processed / "citations_graph.json"
+        if cpath.exists():
+            for e in json.loads(cpath.read_text(encoding="utf-8")).get("edges", []):
+                self._out_edges.setdefault(e["kaynak_madde_id"], []).append(e)
+                self._in_edges.setdefault(e["hedef_madde_id"], []).append(e)
+
+    def _local_node(self, madde_id: str, **extra: Any) -> Optional[Dict[str, Any]]:
+        art = self._articles.get(madde_id)
+        if not art:
+            return None
+        node = dict(art)
+        node.update(extra)
+        return node
+
+    def _vector_search_local(self, query_text: str, top_k: int) -> List[Dict[str, Any]]:
+        import numpy as np
+        from src.ingestion.embedding_builder import embed_texts, format_query
+
+        if self._emb_matrix is None or not self._emb_ids:
+            self.last_metrics["vector_backend"] = "yok (embedding dosyası bulunamadı)"
+            return []
+        t0 = time.perf_counter()
+        q = embed_texts([format_query(query_text)], client=self.client)[0]
+        t_emb = time.perf_counter() - t0
+        scores = self._emb_matrix @ q
+        order = np.argsort(-scores)[: int(top_k)]
+        self.last_metrics["embedding_latency_ms"] = round(t_emb * 1000, 2)
+        self.last_metrics["vector_backend"] = "local"
+        results: List[Dict[str, Any]] = []
+        for i in order:
+            node = self._local_node(
+                self._emb_ids[int(i)],
+                vektor_skoru=round(float(scores[int(i)]), 6),
+                taban_skor=round(float(scores[int(i)]), 6),
+                iliski_tipi="VEKTOR_BENZERLIGI",
+                graf_yonu="VEKTOR",
+                kaynak_katman="VEKTOR",
+            )
+            if node:
+                results.append(node)
+        return results
+
+    def _graph_traversal_local(self, target_madde_id: str) -> List[Dict[str, Any]]:
+        center = self._local_node(
+            target_madde_id, vektor_skoru=1.0, taban_skor=1.0, iliski_tipi="MERKEZ_HEDEF_MADDE",
+            graf_yonu="MERKEZ", kaynak_katman="GRAF",
+        )
+        if not center:
+            return []
+        nodes = [center]
+        for e in self._out_edges.get(target_madde_id, []):
+            n = self._local_node(
+                e["hedef_madde_id"], vektor_skoru=0.0, taban_skor=1.0, iliski_tipi=e.get("iliski_tipi", "DAYANAK_ALIR"),
+                graf_yonu="CIKAN_OK_UST_NORM", atif_metni=e.get("atif_metni", ""), kaynak_katman="GRAF",
+            )
+            if n:
+                nodes.append(n)
+        for e in self._in_edges.get(target_madde_id, []):
+            n = self._local_node(
+                e["kaynak_madde_id"], vektor_skoru=0.0, taban_skor=1.0, iliski_tipi=e.get("iliski_tipi", "DAYANAK_ALIR"),
+                graf_yonu="GELEN_OK_DOMINO_1", atif_metni=e.get("atif_metni", ""), kaynak_katman="GRAF",
+            )
+            if n:
+                nodes.append(n)
+            for e2 in self._in_edges.get(e["kaynak_madde_id"], []):
+                n2 = self._local_node(
+                    e2["kaynak_madde_id"], vektor_skoru=0.0, taban_skor=0.9, iliski_tipi=e2.get("iliski_tipi", "DAYANAK_ALIR"),
+                    graf_yonu="GELEN_OK_DOMINO_2", atif_metni=e2.get("atif_metni", ""), kaynak_katman="GRAF",
+                )
+                if n2:
+                    nodes.append(n2)
+        return nodes
+
+    def get_local_article(self, madde_id: str) -> Optional[Dict[str, Any]]:
+        """Yerel külliyattan maddenin kopyasını döndürür (yerel arka uç dışında None)."""
+        return self._local_node(madde_id) if self.backend == "local" else None
+
+    def article_relations(self, madde_id: str, limit: int = 6) -> Dict[str, List[Dict[str, Any]]]:
+        """
+        Atıf grafından bir maddenin
+          - dayandığı üst normları (madde → atıf yaptığı maddeler) ve
+          - değişirse etkilenebilecek maddeleri (bu maddeye atıf yapan 1. derece maddeler)
+        döndürür. Sohbet ajanının fikir danışma modunda kullanılır.
+        """
+        if self.backend != "local":
+            return {"ust_normlar": [], "etkilenenler": []}
+        ust: List[Dict[str, Any]] = []
+        for e in self._out_edges.get(madde_id, []):
+            n = self._local_node(e["hedef_madde_id"], iliski_tipi=e.get("iliski_tipi", ""), atif_metni=e.get("atif_metni", ""))
+            if n and all(x["madde_id"] != n["madde_id"] for x in ust):
+                ust.append(n)
+        etk: List[Dict[str, Any]] = []
+        for e in self._in_edges.get(madde_id, []):
+            n = self._local_node(e["kaynak_madde_id"], iliski_tipi=e.get("iliski_tipi", ""), atif_metni=e.get("atif_metni", ""))
+            if n and all(x["madde_id"] != n["madde_id"] for x in etk):
+                etk.append(n)
+        return {"ust_normlar": ust[:limit], "etkilenenler": etk[:limit]}
 
     def _ensure_surrealdb_ready(self) -> None:
         """SurrealDB 8000 portunda yanıt vermiyorsa (yalnızca Docker/konteyner kuruluysa) ayağa kaldırır."""
@@ -143,6 +284,8 @@ class HybridRetriever:
         /v1/embeddings üzerinden 4096 boyutlu vektör alır ve SurrealDB'de
         vector::similarity::cosine(embedding, $query_vector) ile ilk K=15 maddeyi çeker.
         """
+        if self.backend == "local":
+            return self._vector_search_local(query_text, top_k)
         t0 = time.perf_counter()
         formatted_query = (
             query_text if query_text.startswith("query: ") else f"query: {query_text}"
@@ -220,6 +363,8 @@ class HybridRetriever:
         ve içeri gelen 1. ve 2. derece bağımlı/domino maddelerini (<-atif_yapar<-)
         tek SurrealQL sorgusuyla çeker ve taban alaka puanı (1.0) atar.
         """
+        if self.backend == "local":
+            return self._graph_traversal_local(target_madde_id)
         t0 = time.perf_counter()
         surql = f"""
         SELECT
@@ -446,12 +591,15 @@ class HybridRetriever:
         if not candidates:
             return []
 
+        # Reranker (qwen3-reranker-8b) soru+madde çifti başına en fazla 4096 token kabul eder.
+        # 2547'nin 10-20 bin karakterlik maddeleri bu sınırı aşıp tüm isteği 400 ile düşürüyordu;
+        # uzun maddelerden yalnızca soruyla ilgili cümleler gönderilir.
         doc_texts: List[str] = []
         for c in candidates:
             doc_str = (
                 f"[{c.get('mevzuat_adi', '')} | {c.get('bolum', '')}] "
                 f"{c.get('madde_no', '')} - {c.get('madde_basligi', '')}: "
-                f"{c.get('tam_metin', '')}"
+                f"{relevant_excerpt(c.get('tam_metin', ''), query_text, RERANK_DOC_CHAR_LIMIT)}"
             )
             doc_texts.append(doc_str)
 
