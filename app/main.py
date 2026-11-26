@@ -11,15 +11,18 @@ Bu sunucu:
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
+import queue
 import sys
+import threading
 import time
 from typing import Any, Dict, Optional
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -286,7 +289,15 @@ def post_prepare_turn(req: TurnRequest, ws: UserWorkspace = Depends(current_ws))
         raise HTTPException(status_code=400, detail="Boş komut gönderilemez.")
     with ws.lock:
         prep = ws.orchestrator.prepare_turn_target(msg)
-        if not prep.get("is_fast_undo"):
+        if not prep.get("is_fast_undo") and not prep.get("target_madde_id"):
+            ws.pending_adaptation_madde_id = None
+            ws.last_turn_result = _simple_result(
+                ws,
+                "TARGET_SEARCHING",
+                "Komutun hangi maddeye ait olduğu belirlenemedi; aday maddeler aranıyor...",
+                with_view=False,
+            )
+        elif not prep.get("is_fast_undo"):
             target_id = prep.get("target_madde_id")
             ws.pending_adaptation_madde_id = target_id
             art = ws.session.doc_loader.get_article(target_id) if target_id else {}
@@ -381,6 +392,7 @@ def post_select_version(req: VersionSelectRequest, ws: UserWorkspace = Depends(c
         if req.version_index < 0 or req.version_index >= len(stack):
             raise HTTPException(status_code=400, detail="Geçersiz versiyon.")
         session.active_version_index[active_id] = req.version_index
+        session.invalidate_full_check()
         chosen = stack[req.version_index]
         ws.last_turn_result = _simple_result(
             ws, "VERSION_SELECTED", f"Görünüm '{chosen.version_label}' versiyonuna geçirildi."
@@ -494,8 +506,10 @@ def post_adapt_cascade_article(req: OpenArticleRequest, ws: UserWorkspace = Depe
                 ws.pending_adaptation_madde_id = None
             return ws.build_client_state()
         ws.adapting_cascade_ids.add(madde_id)
+        epoch = ws.session_epoch
 
     draft_out = None
+    cascade_report = None
     try:
         # Uzun LLM çağrısı kilit dışında yapılır; kullanıcı bu sırada ekranı kullanmaya devam edebilir
         draft_out = ws.orchestrator.drafter_agent.draft_incremental(
@@ -507,6 +521,8 @@ def post_adapt_cascade_article(req: OpenArticleRequest, ws: UserWorkspace = Depe
             context_maddeler=prep["ctx_bundle"]["context_articles"],
             impact_analysis=prep["ctx_bundle"]["impact_analysis"],
         )
+        # H2: intibak taslağı kaydedilmeden önce üst norm denetiminden geçer (bu da kilit dışında)
+        cascade_report = ws.orchestrator.audit_cascade_draft(prep, draft_out)
     finally:
         with ws.lock:
             ws.adapting_cascade_ids.discard(madde_id)
@@ -514,10 +530,16 @@ def post_adapt_cascade_article(req: OpenArticleRequest, ws: UserWorkspace = Depe
                 ws.pending_adaptation_madde_id = None
 
     with ws.lock:
+        if ws.session_epoch != epoch:
+            # H15: LLM çağrısı sürerken masa sıfırlandı / başka bir çalışma yüklendi:
+            # eski oturuma ait taslak yeni oturuma yazılmaz.
+            return ws.build_client_state()
         if madde_id in ws.session.package_decisions:
             # Kullanıcı öneri beklenirken bu madde için karar verdi (ör. orijinal metni korudu): sonuç yok sayılır
             return ws.build_client_state()
-        res = ws.orchestrator.finalize_cascade_adaptation(prep, draft_out, t_start)
+        res = ws.orchestrator.finalize_cascade_adaptation(
+            prep, draft_out, t_start, conflict_report=cascade_report
+        )
         ws.last_turn_result = res
         t_art = prep.get("target_art") or {}
         t_label = f"{t_art.get('mevzuat_adi', '')} — {t_art.get('madde_no', madde_id)}".strip(" —")
@@ -654,6 +676,65 @@ def post_chat_ask(req: ChatAskRequest, ws: UserWorkspace = Depends(current_ws)) 
     history.append(reply)
     ws.save_conversation(conv)
     return {"conversation": conv, "conversations": ws.list_conversations()}
+
+
+def _sse(event: str, data: Dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+
+
+@app.post("/api/chat/ask_stream")
+def post_chat_ask_stream(req: ChatAskRequest, ws: UserWorkspace = Depends(current_ws)) -> StreamingResponse:
+    """
+    /api/chat/ask'in akışlı (Server-Sent Events) hali. Olaylar:
+      status {stage, text}  → aşama bilgisi (plan / arama / dusunuyor / yaziyor)
+      delta  {text}         → cevap metninin yeni gelen parçası
+      done   {conversation, conversations} → doğrulanmış nihai mesaj kaydedildi
+      error  {detail}
+    Cevap, istemci bağlantıyı kopardığında da arka planda tamamlanıp sohbete kaydedilir.
+    """
+    msg = (req.message or "").strip()
+    if not msg:
+        raise HTTPException(status_code=400, detail="Boş mesaj gönderilemez.")
+    if len(msg) > 4000:
+        raise HTTPException(status_code=400, detail="Mesaj çok uzun (en fazla 4000 karakter).")
+    conv = ws.get_conversation(req.conversation_id) if req.conversation_id else None
+    if conv is None:
+        conv = ws.new_conversation(msg)
+    events: "queue.Queue[Optional[tuple]]" = queue.Queue()
+
+    def worker() -> None:
+        try:
+            history = conv["messages"]
+            reply = ws.chat_agent.answer(history, msg, emit=lambda kind, data: events.put((kind, data)))
+            history.append({"role": "user", "content": msg, "timestamp": reply.get("timestamp")})
+            history.append(reply)
+            ws.save_conversation(conv)
+            events.put(("done", {"conversation": conv, "conversations": ws.list_conversations()}))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Sohbet cevabı üretilemedi")
+            events.put(("error", {"detail": f"Cevap üretilemedi: {str(exc)[:300]}"}))
+        finally:
+            events.put(None)
+
+    threading.Thread(target=worker, name="chat-stream", daemon=True).start()
+
+    def stream():
+        yield _sse("status", {"stage": "basladi", "text": "Mesaj alındı"})
+        while True:
+            try:
+                item = events.get(timeout=15)
+            except queue.Empty:
+                yield ": canli\n\n"  # bağlantıyı açık tutan SSE yorumu
+                continue
+            if item is None:
+                break
+            yield _sse(*item)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/api/chat/start_draft")

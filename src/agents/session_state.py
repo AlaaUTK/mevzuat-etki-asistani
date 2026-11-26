@@ -18,6 +18,7 @@ from src.utils.docx_exporter import (
     export_full_modified_document_docx,
 )
 from src.utils.pdf_exporter import export_updated_original_pdf
+from src.utils.export_paths import new_export_tag, tagged_name
 
 
 class DraftVersion(BaseModel):
@@ -30,6 +31,13 @@ class DraftVersion(BaseModel):
     draft_text: str = Field(..., description="Bu versiyondaki tam madde metni.")
     rationale: str = Field(default="", description="Değişikliğin hukuki/idari gerekçesi.")
     conflict_level: str = Field(default="YOK", description="Hiyerarşi denetim durumu.")
+    audit_gerekce: str = Field(default="", description="Bu metni denetleyen Kırmızı Duvar gerekçesi.")
+    ihlal_edilen_ust_norm_id: Optional[str] = Field(
+        default=None, description="Denetim ihlal bulduysa ihlal edilen üst normun madde kimliği."
+    )
+    audited: bool = Field(
+        default=False, description="Bu metin (talimat değil, metnin kendisi) üst norm denetiminden geçti mi?"
+    )
     timestamp: str = Field(default_factory=lambda: datetime.now().strftime("%H:%M:%S"))
     diff_stats_from_original: Dict[str, int] = Field(default_factory=dict)
 
@@ -90,6 +98,16 @@ class DraftSessionManager:
         self.cascade_queue: List[CascadeQueueItem] = []
         self.cascade_active_pos: int = -1
 
+        # H19: bu çalışmanın Word/PDF dosya adlarına eklenen etiket (çalışmalar birbirini ezmez)
+        self.export_tag: str = new_export_tag()
+
+    def invalidate_full_check(self) -> None:
+        """Çalışma değişince eski "Bütün Mevzuat Kontrolü" raporu geçersizdir; kullanıcı kontrolü yeniden yapar."""
+        self.full_check_report = None
+
+    def export_filename(self, base: str, suffix: str) -> str:
+        return tagged_name(base, self.export_tag, suffix)
+
     def reset_session(self) -> None:
         """Oturum hafızasını sıfırlar."""
         self.active_madde_id = None
@@ -107,6 +125,7 @@ class DraftSessionManager:
         self.primary_approved = False
         self.cascade_queue.clear()
         self.cascade_active_pos = -1
+        self.export_tag = new_export_tag()
 
     def select_document(self, mevzuat_id: Optional[str]) -> Optional[Dict[str, Any]]:
         """
@@ -162,8 +181,8 @@ class DraftSessionManager:
         self.active_madde_id = madde_id
         self.preselected_madde_id = None
         self.selected_mevzuat_id = str(doc_bundle.get("mevzuat_id") or self.selected_mevzuat_id or "") or None
-        if self.primary_madde_id is None:
-            self.primary_madde_id = madde_id
+        # H12: Bir maddeye yalnızca göz atmak onu "ana madde" yapmaz; ana madde ilk gerçek
+        # düzenlemede belirlenir (bkz. apply_edit_for_article).
 
         target_article = doc_bundle["target_article"]
         original_text = str(target_article.get("tam_metin") or "")
@@ -212,12 +231,15 @@ class DraftSessionManager:
         new_draft_text: str,
         rationale: str = "",
         conflict_level: str = "YOK",
+        conflict_report: Optional[Any] = None,
     ) -> DraftVersion:
         """
         Belirtilen `madde_id` için (aktif ekrandaki maddeyi değiştirmeden arka planda da)
         yeni düzenlemeyi versiyon yığınına (`v1, v2, ...`) ekler.
         """
         self.ensure_article_stack_initialized(madde_id)
+        self._claim_primary_on_edit(madde_id)
+        self.invalidate_full_check()
         stack = self.version_stacks[madde_id]
         curr_idx = self.active_version_index.get(madde_id, len(stack) - 1)
 
@@ -234,7 +256,12 @@ class DraftSessionManager:
             user_instruction=user_instruction,
             draft_text=new_draft_text,
             rationale=rationale,
-            conflict_level=conflict_level,
+            conflict_level=(
+                conflict_report.conflict_level.value if conflict_report is not None else conflict_level
+            ),
+            audit_gerekce=str(getattr(conflict_report, "gerekce", "") or ""),
+            ihlal_edilen_ust_norm_id=getattr(conflict_report, "ihlal_edilen_ust_norm_id", None),
+            audited=conflict_report is not None,
             diff_stats_from_original=get_diff_statistics(original_text, new_draft_text),
         )
         stack.append(new_version)
@@ -247,12 +274,27 @@ class DraftSessionManager:
                     break
         return new_version
 
+    def _claim_primary_on_edit(self, madde_id: str) -> None:
+        """
+        H12: Ana madde, üzerinde ilk düzenleme yapılan maddedir. Ana madde henüz onaylanmadıysa ve
+        üzerinde etkin bir değişiklik kalmadıysa (hiç düzenlenmedi ya da v0'a geri dönüldü), başka bir
+        maddede yapılan düzenleme o maddeyi ana madde yapar. Domino kuyruğu başladıktan sonra değişmez.
+        """
+        if self.primary_approved or self.cascade_queue:
+            return
+        current = self.primary_madde_id
+        if current is None or (
+            current != madde_id and self.active_version_index.get(current, 0) == 0
+        ):
+            self.primary_madde_id = madde_id
+
     def apply_edit(
         self,
         user_instruction: str,
         new_draft_text: str,
         rationale: str = "",
         conflict_level: str = "YOK",
+        conflict_report: Optional[Any] = None,
     ) -> DraftVersion:
         """
         Aktif madde üzerinde yapılan yeni düzenlemeyi versiyon yığınına (`v1, v2, ...`) ekler.
@@ -265,6 +307,7 @@ class DraftSessionManager:
             new_draft_text=new_draft_text,
             rationale=rationale,
             conflict_level=conflict_level,
+            conflict_report=conflict_report,
         )
 
     def undo(self, steps: int = 1) -> Dict[str, Any]:
@@ -284,6 +327,7 @@ class DraftSessionManager:
                 "active_version": self.get_current_version(),
             }
 
+        self.invalidate_full_check()
         step_count = max(1, int(steps))
         target_idx = max(0, curr_idx - step_count)
         actual_jumped = curr_idx - target_idx
@@ -318,6 +362,7 @@ class DraftSessionManager:
             }
 
         self.active_version_index[m_id] = curr_idx + 1
+        self.invalidate_full_check()
         restored = self.get_current_version()
         return {
             "success": True,
@@ -515,6 +560,9 @@ class DraftSessionManager:
 
         m_id = self.active_madde_id
         is_primary = (m_id == self.primary_madde_id) or (self.primary_madde_id is None)
+        self.invalidate_full_check()
+        if is_primary and self.primary_madde_id is None:
+            self.primary_madde_id = m_id
 
         # SENARYO 1: Ana Maddede 'Orijinal Halini Koru (Onaylama)' seçildiyse
         if is_primary and decision == "ONAYLANMADI":
@@ -535,10 +583,24 @@ class DraftSessionManager:
         orig_ver = self.get_original_version(m_id)
         curr_ver = self.get_current_version(m_id)
 
-        # Eğer alt maddede v1 üretilmiş ama kullanıcı 'ONAYLANMADI' dediyse önerilen metni bilgi için sakla,
-        # aktif görünümü ise v0 (Orijinal) haline geri çek
+        # H2: Üst norm denetiminde Kırmızı Duvar'a takılmış bir metin (örn. aykırı bir domino intibak
+        # taslağı) pakete onaylanarak giremez. Kullanıcı metni düzeltmeli veya orijinali korumalıdır.
+        if decision == "ONAYLANDI" and curr_ver.conflict_level == "BLOKLAYICI_KIRMIZI_DUVAR":
+            raise ValueError(
+                f"{curr_ver.version_label} üst norm denetiminde Kırmızı Duvar'a takıldı"
+                + (f" ({curr_ver.ihlal_edilen_ust_norm_id})" if curr_ver.ihlal_edilen_ust_norm_id else "")
+                + "; bu metin onaylanamaz. Metni düzeltin, başka bir versiyonu seçin veya orijinal hâlini koruyun."
+            )
+
+        # H1: Pakete yazılan metin, kullanıcının ekranda gördüğü ve onayladığı AKTİF sürümdür.
+        # Kullanıcı v3'ten v1'e dönüp onaylarsa pakete v1 girer (yığının son elemanı değil).
+        # Yalnızca 'ONAYLANMADI' durumunda, bilgi amaçlı olarak en son önerilen metin saklanır;
+        # aktif görünüm ise v0 (Orijinal) haline geri çekilir.
         stack = self.version_stacks.get(m_id, [orig_ver])
-        latest_proposed_ver = stack[-1] if len(stack) > 1 else curr_ver
+        if decision == "ONAYLANDI":
+            latest_proposed_ver = curr_ver
+        else:
+            latest_proposed_ver = stack[-1] if len(stack) > 1 else curr_ver
 
         iliski_tipi = "ANA_MADDE"
         for q_item in self.cascade_queue:
@@ -567,6 +629,11 @@ class DraftSessionManager:
             "original_text": orig_ver.draft_text,
             "proposed_text": latest_proposed_ver.draft_text,
             "rationale": latest_proposed_ver.rationale,
+            # H5: pakete giren metnin gerçek denetim sonucu (Bütün Mevzuat Kontrolü bunu kullanır)
+            "conflict_level": latest_proposed_ver.conflict_level,
+            "audit_gerekce": latest_proposed_ver.audit_gerekce,
+            "ihlal_edilen_ust_norm_id": latest_proposed_ver.ihlal_edilen_ust_norm_id,
+            "audited": latest_proposed_ver.audited,
         }
 
         # Birleşik .docx belgesini oluştur / güncelle
@@ -644,7 +711,9 @@ class DraftSessionManager:
                 seen_keys.add(k)
         if ordered_items:
             self.consolidated_docx_path = export_consolidated_package_docx(
-                ordered_items, output_dir=self.exports_dir
+                ordered_items,
+                output_filename=self.export_filename("degisiklik_paketi", ".docx"),
+                output_dir=self.exports_dir,
             )
 
         # Üzerinde değişiklik ONAYLANAN her mevzuat belgesi için hem Tam Belge Word (.docx)
@@ -723,11 +792,16 @@ class DraftSessionManager:
                 "modified_count": mod_count,
                 "articles": merged_articles,
             }
+            doc_slug = mev_id.split(":")[-1]
             full_docx_path = export_full_modified_document_docx(
-                doc_preview_bundle, output_dir=self.exports_dir
+                doc_preview_bundle,
+                output_filename=self.export_filename(f"guncellenmis_tam_belge_{doc_slug}", ".docx"),
+                output_dir=self.exports_dir,
             )
             updated_pdf_path = export_updated_original_pdf(
-                doc_preview_bundle, output_dir=self.exports_dir
+                doc_preview_bundle,
+                output_filename=self.export_filename(f"guncellenmis_orijinal_{doc_slug}", ".pdf"),
+                output_dir=self.exports_dir,
             )
             exports_list.append(
                 {
@@ -806,6 +880,7 @@ class DraftSessionManager:
             "package_decisions": dict(self.package_decisions),
             "cascade_queue": [item.model_dump(mode="json") for item in self.cascade_queue],
             "full_check_report": self.full_check_report,
+            "export_tag": self.export_tag,
         }
 
     def load_session_snapshot(self, snapshot: Dict[str, Any]) -> None:
@@ -834,5 +909,7 @@ class DraftSessionManager:
             CascadeQueueItem(**item) for item in (snapshot.get("cascade_queue") or [])
         ]
         self.full_check_report = snapshot.get("full_check_report")
+        # H19: devam edilen çalışma kendi dosya adlarını korur (eski kayıtlarda etiket yoksa yeni etiket)
+        self.export_tag = str(snapshot.get("export_tag") or self.export_tag)
         if self.package_decisions:
             self._rebuild_consolidated_docx()

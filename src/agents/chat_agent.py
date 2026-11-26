@@ -21,7 +21,7 @@ from __future__ import annotations
 from datetime import datetime
 import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from src.agents.llm_client import EvrenLLMClient
 from src.agents.schemas import ChatAnswerOutput, ChatIntentType, ChatQueryPlan
@@ -43,6 +43,18 @@ PREVIOUS_SOURCE_LIMIT = 4   # önceki cevaptan taşınan kaynak sayısı
 RELATION_LIMIT = 4          # fikir danışmada aday başına eklenen üst norm / etkilenen madde sayısı
 MAX_SOURCES = 16
 SOURCE_TEXT_LIMIT = 2200    # prompta giren madde metninin azami uzunluğu (uzunsa soruyla ilgili cümleler seçilir)
+
+# Modelin düşünme (reasoning) aşaması: gecikmenin büyük kısmı buradan gelir (ölçüm 26.11.2026).
+# Soru planı basit bir yeniden yazma + sınıflandırma olduğu için düşünmesiz çalışır.
+# Cevap adımında niyete göre seçilir: fikir danışmada üst norm sınırı karşılaştırması için düşünme açık kalır.
+PLAN_THINKING = False
+ANSWER_THINKING = {
+    ChatIntentType.BILGI: False,
+    ChatIntentType.SOHBET: False,
+    ChatIntentType.DEGISIKLIK_FIKRI: True,
+}
+
+Emit = Callable[[str, Dict[str, Any]], None]
 
 _YES_RE = re.compile(
     r"^(evet|olur|tamam|tabii|tabi|elbette|dene|deneyelim|deneyin|başlat|başlatalım|yapalım|uygula|onaylıyorum|kabul)\b"
@@ -194,12 +206,21 @@ class MevzuatChatAgent:
     # ------------------------------------------------------------------
     # Ana akış
     # ------------------------------------------------------------------
-    def answer(self, history: List[Dict[str, Any]], message: str) -> Dict[str, Any]:
+    def answer(self, history: List[Dict[str, Any]], message: str, emit: Optional[Emit] = None) -> Dict[str, Any]:
         """
         `history`: bu mesajdan ÖNCEKİ sohbet mesajları (yerinde güncellenebilir: reddedilen önerinin durumu).
         Dönen sözlük, sohbete eklenecek asistan mesajıdır.
+        `emit(tur, veri)`: verilirse ara olaylar yayılır (akışlı arayüz için):
+          ("status", {"stage": "plan"|"arama"|"dusunuyor"|"yaziyor", "text": ...}) ve ("delta", {"text": ...}).
         """
         t0 = time.perf_counter()
+
+        def _emit(kind: str, **data: Any) -> None:
+            if emit is not None:
+                try:
+                    emit(kind, data)
+                except Exception:  # noqa: BLE001 — arayüz tarafındaki hata cevabı bozmasın
+                    pass
         text = (message or "").strip()
         last = self._last_assistant(history)
         pending = (last or {}).get("proposal") if last else None
@@ -230,7 +251,10 @@ class MevzuatChatAgent:
             f"BEKLEYEN ÖNERİ: {'var — ' + str(pending.get('label', '')) + ': ' + str(pending.get('talimat', '')) if pending_index is not None else 'yok'}\n\n"
             f"SON MESAJ: {text}"
         )
-        plan = self.llm.generate_structured_output(PLAN_SYSTEM_PROMPT, plan_prompt, ChatQueryPlan, temperature=0.0)
+        _emit("status", stage="plan", text="Soru çözümleniyor")
+        plan = self.llm.generate_structured_output(
+            PLAN_SYSTEM_PROMPT, plan_prompt, ChatQueryPlan, temperature=0.0, thinking=PLAN_THINKING
+        )
         plan_ms = float(self.llm.last_call_metrics.get("llm_latency_ms", 0.0))
 
         if plan.niyet == ChatIntentType.ONAY:
@@ -249,6 +273,7 @@ class MevzuatChatAgent:
             query = plan.bagimsiz_soru
             if plan.hedef_madde_ipucu and plan.hedef_madde_ipucu.lower() not in query.lower():
                 query = f"{query} ({plan.hedef_madde_ipucu})"
+            _emit("status", stage="arama", text="Mevzuat taranıyor")
             t_r = time.perf_counter()
             results = self.retriever.retrieve(query, top_n=RETRIEVE_TOP_N, vector_top_k=20)
             retrieval_ms = round((time.perf_counter() - t_r) * 1000, 2)
@@ -326,8 +351,33 @@ class MevzuatChatAgent:
                 if conversion_note else ""
             )
         )
-        out = self.llm.generate_structured_output(system, answer_prompt, ChatAnswerOutput, temperature=0.1)
-        answer_ms = float(self.llm.last_call_metrics.get("llm_latency_ms", 0.0))
+        answer_thinking = ANSWER_THINKING.get(plan.niyet, True)
+        if emit is None:
+            out = self.llm.generate_structured_output(
+                system, answer_prompt, ChatAnswerOutput, temperature=0.1, thinking=answer_thinking
+            )
+        else:
+            state = {"thinking_sent": False, "writing_sent": False}
+
+            def _on_reasoning() -> None:
+                if not state["thinking_sent"]:
+                    state["thinking_sent"] = True
+                    _emit("status", stage="dusunuyor", text="Kaynaklar değerlendiriliyor")
+
+            def _on_delta(piece: str) -> None:
+                if not state["writing_sent"]:
+                    state["writing_sent"] = True
+                    _emit("status", stage="yaziyor", text="Cevap yazılıyor")
+                _emit("delta", text=piece)
+
+            _emit("status", stage="dusunuyor" if answer_thinking else "yaziyor",
+                  text="Kaynaklar değerlendiriliyor" if answer_thinking else "Cevap hazırlanıyor")
+            out = self.llm.stream_structured_output(
+                system, answer_prompt, ChatAnswerOutput, stream_field="cevap",
+                on_delta=_on_delta, on_reasoning=_on_reasoning, temperature=0.1, thinking=answer_thinking,
+            )
+        answer_metrics = dict(self.llm.last_call_metrics)
+        answer_ms = float(answer_metrics.get("llm_latency_ms", 0.0))
 
         # 4. Doğrulama: yalnızca havuzdaki etiketler kalır
         content = out.cevap.strip()
@@ -371,6 +421,8 @@ class MevzuatChatAgent:
                 "plan_ms": round(plan_ms, 1),
                 "retrieval_ms": retrieval_ms,
                 "answer_ms": round(answer_ms, 1),
+                "answer_first_token_ms": answer_metrics.get("first_token_ms"),
+                "answer_thinking": answer_thinking,
                 "total_ms": round((time.perf_counter() - t0) * 1000, 1),
             },
         )

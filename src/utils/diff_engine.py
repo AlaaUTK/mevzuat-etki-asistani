@@ -94,49 +94,59 @@ def generate_split_diff_html(old_text: str, new_text: str) -> Dict[str, Any]:
       - `stats`      : Kelime bazlı fark istatistikleri.
     """
     preamble, core_new_text = _strip_framing_preamble(new_text)
-    old_words = old_text.strip().split()
-    new_words = core_new_text.strip().split()
+    # H22: Metin kelimelere bölünürken aradaki boşluklar da saklanır; fıkra ve satır sonları
+    # karşılaştırma görünümünde <br> olarak korunur (eskiden tek satıra yapışıyordu).
+    old_words, old_seps = _tokenize_keep_breaks(old_text)
+    new_words, new_seps = _tokenize_keep_breaks(core_new_text)
 
-    matcher = difflib.SequenceMatcher(None, old_words, new_words)
+    matcher = difflib.SequenceMatcher(None, old_words, new_words, autojunk=False)
     left_parts: List[str] = []
     right_parts: List[str] = []
 
+    def _segment(words: List[str], seps: List[str], i1: int, i2: int, style: str = "", cls: str = "") -> str:
+        inner = "".join(
+            html.escape(words[k]) + (_sep_html(seps[k]) if k < i2 - 1 else "") for k in range(i1, i2)
+        )
+        trailing = _sep_html(seps[i2 - 1])
+        if cls:
+            return f'<span class="{cls}" style="{style}">{inner}</span>{trailing}'
+        return inner + trailing
+
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
-            segment = html.escape(" ".join(old_words[i1:i2]))
-            if segment:
-                left_parts.append(segment)
-                right_parts.append(segment)
-        elif tag == "delete":
-            removed_segment = html.escape(" ".join(old_words[i1:i2]))
-            if removed_segment:
-                left_parts.append(
-                    f'<span class="diff-removed" style="{SPLIT_REMOVED_STYLE}">{removed_segment}</span>'
-                )
-        elif tag == "insert":
-            added_segment = html.escape(" ".join(new_words[j1:j2]))
-            if added_segment:
-                right_parts.append(
-                    f'<span class="diff-added" style="{SPLIT_ADDED_STYLE}">{added_segment}</span>'
-                )
-        elif tag == "replace":
-            removed_segment = html.escape(" ".join(old_words[i1:i2]))
-            added_segment = html.escape(" ".join(new_words[j1:j2]))
-            if removed_segment:
-                left_parts.append(
-                    f'<span class="diff-removed" style="{SPLIT_REMOVED_STYLE}">{removed_segment}</span>'
-                )
-            if added_segment:
-                right_parts.append(
-                    f'<span class="diff-added" style="{SPLIT_ADDED_STYLE}">{added_segment}</span>'
-                )
+            left_parts.append(_segment(old_words, old_seps, i1, i2))
+            right_parts.append(_segment(new_words, new_seps, j1, j2))
+            continue
+        if tag in ("delete", "replace") and i2 > i1:
+            left_parts.append(_segment(old_words, old_seps, i1, i2, SPLIT_REMOVED_STYLE, "diff-removed"))
+        if tag in ("insert", "replace") and j2 > j1:
+            right_parts.append(_segment(new_words, new_seps, j1, j2, SPLIT_ADDED_STYLE, "diff-added"))
 
     return {
-        "left_html": " ".join(left_parts),
-        "right_html": " ".join(right_parts),
+        "left_html": "".join(left_parts).strip(),
+        "right_html": "".join(right_parts).strip(),
         "preamble": preamble,
         "stats": get_diff_statistics(old_text, new_text),
     }
+
+
+def _tokenize_keep_breaks(text: str) -> tuple[List[str], List[str]]:
+    """Metni kelimelere ve her kelimeden SONRA gelen boşluk dizisine ayırır."""
+    cleaned = (text or "").replace(chr(13) + chr(10), chr(10)).replace(chr(13), chr(10)).strip()
+    if not cleaned:
+        return [], []
+    parts = re.split(r"(\s+)", cleaned)
+    words = parts[0::2]
+    seps = parts[1::2] + [""]
+    return words, seps
+
+
+def _sep_html(sep: str) -> str:
+    """Boşluk dizisini HTML'e çevirir: satır sonları <br> (en fazla 2), diğerleri tek boşluk."""
+    if not sep:
+        return ""
+    breaks = sep.count("\n")
+    return "<br>" * min(breaks, 2) if breaks else " "
 
 
 def get_diff_statistics(old_text: str, new_text: str) -> Dict[str, int]:

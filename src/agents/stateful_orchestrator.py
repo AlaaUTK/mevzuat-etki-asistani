@@ -20,8 +20,8 @@ Yönetilen Diyalog Akışları (`process_turn`):
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import json
+import re
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional
@@ -42,6 +42,23 @@ from src.utils.docx_exporter import (
     export_full_modified_document_docx,
 )
 from src.utils.pdf_exporter import export_updated_original_pdf
+
+
+_QUANTITY_RE = re.compile(
+    r"(?<![a-zçğıöşü0-9])(\d+|on beş|bir|iki|üç|dört|beş|altı|yedi|sekiz|dokuz|on|on beş|otuz)\s*"
+    r"(iş günü|gün|hafta|ay|yıl|yarıyıl|dönem|kredi|akts|ders|sınav|ek sınav)(?![a-zçğıöşü])",
+    re.IGNORECASE,
+)
+
+
+def _quantities(text: str) -> set:
+    """Metindeki "15 gün", "iki yarıyıl" gibi süre/sayı ifadelerini normalize küme olarak döndürür."""
+    return {f"{m.group(1).lower()} {m.group(2).lower()}" for m in _QUANTITY_RE.finditer(text or "")}
+
+
+def _changed_quantities(old_text: str, new_text: str) -> tuple:
+    old_q, new_q = _quantities(old_text), _quantities(new_text)
+    return old_q - new_q, new_q - old_q
 
 
 class StatefulMevzuatOrchestrator:
@@ -209,6 +226,138 @@ class StatefulMevzuatOrchestrator:
             for v in stack
             if v.version_no > 0
         ]
+
+    def _valid_target(self, madde_id: Optional[str]) -> Optional[str]:
+        """H6/H11: Yalnızca külliyatta gerçekten bulunan bir madde kimliğini hedef kabul eder."""
+        if madde_id and self.session.doc_loader.get_article(madde_id):
+            return madde_id
+        return None
+
+    def _target_needed_response(
+        self,
+        user_message: str,
+        turn_cls: Any,
+        t_start: float,
+        intent_latency_ms: float,
+    ) -> Dict[str, Any]:
+        """
+        H6: Komutun hangi maddeye ait olduğu belirlenemediğinde hiçbir madde açılmaz;
+        kullanıcıya hangi maddeyi kastettiği sorulur ve arama ile bulunan aday maddeler önerilir.
+        """
+        candidates: List[Dict[str, Any]] = []
+        try:
+            hits = self.retriever.retrieve(
+                query_text=turn_cls.kullanici_talimati_ozeti or user_message, top_n=5
+            )
+        except Exception:  # arama servisi erişilemezse soru yine de sorulur
+            hits = []
+        for h in hits:
+            m_id = h.get("madde_id")
+            art = self.session.doc_loader.get_article(m_id) if m_id else None
+            if not art or any(c["madde_id"] == m_id for c in candidates):
+                continue
+            candidates.append(
+                {
+                    "madde_id": m_id,
+                    "mevzuat_adi": art.get("mevzuat_adi", ""),
+                    "madde_no": art.get("madde_no", ""),
+                    "madde_basligi": art.get("madde_basligi", ""),
+                    "degistirilemez": is_locked_article(m_id),
+                }
+            )
+            if len(candidates) >= 3:
+                break
+
+        msg = (
+            "Komutunuzun hangi maddeye uygulanacağını belirleyemedim, bu yüzden hiçbir madde değiştirilmedi. "
+            "Lütfen belgeyi ve madde numarasını yazın (örn. \"ODTÜ Lisans Yönetmeliği madde 35\") "
+            "ya da Kütüphane'den maddeyi seçip komutu tekrar gönderin."
+        )
+        if candidates:
+            msg += " Kastettiğiniz madde şunlardan biri olabilir: " + "; ".join(
+                f"{c['mevzuat_adi']} — {c['madde_no']} ({c['madde_basligi']})" for c in candidates
+            ) + "."
+        total_ms = round((time.perf_counter() - t_start) * 1000, 2)
+        return {
+            "turn_action": "TARGET_NEEDED",
+            "turn_classification": turn_cls.model_dump(mode="json"),
+            "status_message": msg,
+            "target_candidates": candidates,
+            "comparison_view": (
+                self.session.get_active_comparison_view() if self.session.active_madde_id else None
+            ),
+            "impact_analysis": {},
+            "conflict_report": None,
+            "advisor_response": None,
+            "draft_output": None,
+            "docx_path": self.session.consolidated_docx_path,
+            "metrics": {
+                "intent_llm_latency_ms": intent_latency_ms,
+                "total_turn_latency_ms": total_ms,
+            },
+        }
+
+    def audit_cascade_draft(self, prep: Dict[str, Any], draft_out: Optional[Any]) -> Optional[Any]:
+        """
+        H2: Domino (intibak) taslağını kaydetmeden önce üst norm denetiminden geçirir.
+        Bağlam: alt maddenin kendi üst normları (graf) + onaylanan üst maddenin YENİ metni.
+        Denetim servisi hata verirse None döner; taslak "denetlenmedi" olarak işaretlenir.
+        """
+        if draft_out is None:
+            return None
+        cascade_target_id = prep["cascade_target_id"]
+        parent_id = prep["parent_id"]
+        context = [
+            c
+            for c in self._build_fast_local_context(target_madde_id=cascade_target_id)
+            if c.get("madde_id") != parent_id
+        ] + list(prep["ctx_bundle"].get("context_articles") or [])
+        try:
+            return self.conflict_auditor.audit_proposed_text(
+                target_madde_id=cascade_target_id,
+                target_mevzuat=None,
+                previous_text=prep["orig_text"],
+                proposed_text=draft_out.onerilen_metin,
+                context_maddeler=context,
+                user_instruction=prep["cascade_instruction"],
+            )
+        except Exception:
+            return None
+
+    @staticmethod
+    def _cascade_audit_note(report: Optional[Any]) -> str:
+        if report is None:
+            return "Uyarı: taslak üst norm denetiminden geçirilemedi; onaylamadan önce elle kontrol edin."
+        level = report.conflict_level.value
+        if level == ConflictLevel.BLOKLAYICI_KIRMIZI_DUVAR.value:
+            return (
+                f"DİKKAT: Üretilen uyum taslağı üst norm ({report.ihlal_edilen_ust_norm_id}) ile çelişiyor "
+                "(Kırmızı Duvar); bu hâliyle onaylanamaz. Metni düzeltin veya orijinal hâlini koruyun."
+            )
+        if level == ConflictLevel.UYARI_DUZENLEME_GEREKLI.value:
+            return f"Üst norm denetimi uyarı verdi: {report.gerekce}"
+        return "Taslak üst norm denetiminden geçti."
+
+    @staticmethod
+    def _uyum_durumu(dec: Dict[str, Any], ust_madde_id: Optional[str] = None) -> Dict[str, str]:
+        """
+        H5: Bir değişikliğin üst norm uyum durumu artık sabit "UYUMLU" değil, o metnin gerçekten
+        geçtiği Kırmızı Duvar denetiminin sonucudur. Orijinal metni korunan maddeler değişmediği
+        için uyumlu kabul edilir; hiç denetlenmemiş metinler açıkça "denetlenmedi" diye gösterilir.
+        """
+        if dec.get("decision") not in ("ONAYLANDI", "TASLAK_ACIK"):
+            return {"kod": "UYUMLU", "etiket": "Değişiklik yok (yürürlükteki metin korundu)"}
+        level = dec.get("conflict_level") or "YOK"
+        violated = dec.get("ihlal_edilen_ust_norm_id")
+        if level == "BLOKLAYICI_KIRMIZI_DUVAR":
+            if ust_madde_id and violated and violated != ust_madde_id:
+                return {"kod": "IHLAL_BASKA_NORM", "etiket": f"Bu üst normla ilgili ihlal yok; ihlal: {violated}"}
+            return {"kod": "IHLAL", "etiket": "İHLAL (Kırmızı Duvar denetimi aykırılık buldu)"}
+        if not dec.get("audited"):
+            return {"kod": "DENETLENMEDI", "etiket": "DENETLENMEDİ (bu metin üst norm denetiminden geçmedi)"}
+        if level == "UYARI_DUZENLEME_GEREKLI":
+            return {"kod": "UYARI", "etiket": "UYARI (denetim düzenleme önerdi)"}
+        return {"kod": "UYUMLU", "etiket": "UYUMLU (üst norm denetiminden geçti)"}
 
     def undo_step(self) -> Dict[str, Any]:
         """Toolbar veya sohbet üzerinden doğrudan bir önceki versiyona (Undo) döner."""
@@ -447,7 +596,9 @@ class StatefulMevzuatOrchestrator:
         self._prepared_turn_cache = (user_message.strip(), turn_cls, intent_latency_ms)
 
         is_fast_undo = turn_cls.turn_intent == SessionTurnIntentType.GERI_AL_UNDO
-        target_id = turn_cls.target_madde_id or effective_active_id or "madde:odtu_lisans_m35"
+        # H6: Hedef bulunamazsa artık varsayılan bir maddeye (eskiden ODTÜ Lisans m.35) düşülmez;
+        # process_turn kullanıcıya "hangi madde?" diye sorar ve aday maddeleri önerir.
+        target_id = self._valid_target(turn_cls.target_madde_id) or effective_active_id
 
         if not is_fast_undo and target_id:
             if self.session.active_madde_id != target_id:
@@ -630,10 +781,22 @@ class StatefulMevzuatOrchestrator:
                 context_maddeler=ctx_bundle["context_articles"],
                 impact_analysis=ctx_bundle["impact_analysis"],
             )
+            # H2: intibak taslağı da üst norm denetiminden geçer
+            cascade_report = self.audit_cascade_draft(
+                {
+                    "cascade_target_id": cascade_target_id,
+                    "parent_id": parent_id,
+                    "orig_text": orig_cascade_text,
+                    "cascade_instruction": cascade_instruction,
+                    "ctx_bundle": ctx_bundle,
+                },
+                draft_out,
+            )
             self.session.apply_edit(
                 user_instruction=f"[Domino İntibak - {parent_id}] Üst madde değişikliğine uyumlaştırıldı.",
                 new_draft_text=draft_out.onerilen_metin,
                 rationale=draft_out.degisiklik_gerekcesi,
+                conflict_report=cascade_report,
             )
             updated_comp = self.session.get_active_comparison_view()
             docx_path = self.session.consolidated_docx_path
@@ -644,12 +807,13 @@ class StatefulMevzuatOrchestrator:
                 "status_message": (
                     f"Ana madde ({parent_id}) onaylandı. Karşılaştırma ekranı etkilenen alt maddeye "
                     f"({cascade_target_id} — {next_cascade.mevzuat_adi} {next_cascade.madde_no}) geçirildi "
-                    f"ve uyumlu taslak (v1) oluşturuldu."
+                    f"ve uyum taslağı (v1) oluşturuldu. "
+                    + self._cascade_audit_note(cascade_report)
                 ),
                 "cascade_item": next_cascade.model_dump(mode="json"),
                 "comparison_view": updated_comp,
                 "impact_analysis": ctx_bundle["impact_analysis"],
-                "conflict_report": None,
+                "conflict_report": cascade_report.model_dump(mode="json") if cascade_report else None,
                 "advisor_response": None,
                 "draft_output": draft_out.model_dump(mode="json"),
                 "docx_path": docx_path,
@@ -665,7 +829,14 @@ class StatefulMevzuatOrchestrator:
         # ---------------------------------------------------------------------
         # DURUM 3: YENİ MADDE AÇMA VEYA AKTİF TASLAĞI REVİZE ETME
         # ---------------------------------------------------------------------
-        target_id = turn_cls.target_madde_id or active_id or "madde:odtu_lisans_m35"
+        target_id = self._valid_target(turn_cls.target_madde_id) or active_id
+        if not target_id:
+            return self._target_needed_response(
+                user_message=user_message,
+                turn_cls=turn_cls,
+                t_start=t_start,
+                intent_latency_ms=intent_latency_ms,
+            )
         ctx_bundle = self._ensure_article_and_context_loaded(
             target_madde_id=target_id,
             search_query=turn_cls.kullanici_talimati_ozeti or user_message,
@@ -674,18 +845,27 @@ class StatefulMevzuatOrchestrator:
         context_articles = ctx_bundle["context_articles"]
         impact_data = ctx_bundle["impact_analysis"]
 
-        # Eğer kullanıcı "bu düzenlemeyi geri al ve onun yerine şunu ekle" dediyse
-        # önce son adımı geri al (v_n -> v_{n-1}), ardından yeni talimatı v_{n-1} üzerine uygula
-        reverted_before_replace = False
-        if (
-            getattr(turn_cls, "undo_and_replace", False)
-            and self.session.active_version_index.get(target_id, 0) > 0
-        ):
-            self.session.undo(steps=1)
-            reverted_before_replace = True
-            recent_history = self._get_recent_instructions(target_id)
-
-        curr_ver = self.session.get_current_version(target_id)
+        # "Bu düzenlemeyi geri al ve onun yerine şunu ekle": yeni talimat v_{n-1} üzerine uygulanır.
+        # H4: Geri alma artık denetimden ÖNCE yapılmıyor. Taban sürüm (v_{n-1}) yalnızca okunur;
+        # yeni metin denetimden geçerse geri alma + yeni sürüm birlikte uygulanır. Kırmızı Duvar
+        # durumunda kullanıcının son düzenlemesi (v_n) ekranda olduğu gibi kalır.
+        replace_base_idx: Optional[int] = None
+        active_idx = self.session.active_version_index.get(target_id, 0)
+        if getattr(turn_cls, "undo_and_replace", False) and active_idx > 0:
+            replace_base_idx = active_idx - 1
+            stack_now = self.session.version_stacks[target_id]
+            recent_history = [
+                f"{v.version_label}: {v.user_instruction}"
+                for v in stack_now[: replace_base_idx + 1]
+                if v.version_no > 0
+            ]
+        reverted_before_replace = replace_base_idx is not None
+        shown_ver = self.session.get_current_version(target_id)
+        curr_ver = (
+            self.session.version_stacks[target_id][replace_base_idx]
+            if reverted_before_replace
+            else shown_ver
+        )
         comp_before = self.session.get_active_comparison_view()
         target_art_dict = dict(comp_before["document_bundle"]["target_article"])
         target_art_dict["mevzuat_adi"] = comp_before["document_bundle"]["mevzuat_adi"]
@@ -737,7 +917,12 @@ class StatefulMevzuatOrchestrator:
                 "metrics": {"total_turn_latency_ms": total_ms},
             }
 
-        # Hiyerarşi ve Kırmızı Duvar Denetimi (Ajan 2) + Taslak Yazımı (Ajan 4) Paralel Yürütme
+        # Hiyerarşi ve Kırmızı Duvar Denetimi (Ajan 2) + Taslak Yazımı (Ajan 4)
+        # H3: Denetim artık kullanıcının TALİMATINI değil, LLM'in ÜRETTİĞİ METNİ denetler.
+        #     Masum bir talimattan aykırı bir metin çıkarsa (halüsinasyon) metin kaydedilmez.
+        # H16: Paralel çalışan ve Kırmızı Duvar'da boşa giden taslak çağrısı kaldırıldı. Talimat
+        #     açıkça bilinen bir sınır ihlali içeriyorsa (örn. "ek sınavı üçe çıkar") önce yalnızca
+        #     talimat denetlenir ve taslak hiç yazdırılmaz; diğer durumlarda taslak -> metin denetimi.
         audit_instruction = (
             f"[Seçili Referans Metin: \"{selected_quote.strip()}\"] {user_message}"
             if (selected_quote and selected_quote.strip())
@@ -750,8 +935,10 @@ class StatefulMevzuatOrchestrator:
         )
 
         draft_out = None
+        conflict_report = None
+        blocked_stage = None  # "TALIMAT" | "URETILEN_METIN"
         if likely_redwall_signal:
-            conflict_report = self.conflict_auditor.audit_turn(
+            pre_report = self.conflict_auditor.audit_turn(
                 user_instruction=audit_instruction,
                 target_madde_id=target_id,
                 target_mevzuat=turn_cls.target_mevzuat,
@@ -759,48 +946,58 @@ class StatefulMevzuatOrchestrator:
                 context_maddeler=context_articles,
                 degisiklik_ozeti=turn_cls.kullanici_talimati_ozeti,
             )
-        else:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                fut_audit = pool.submit(
-                    self.conflict_auditor.audit_turn,
-                    user_instruction=audit_instruction,
-                    target_madde_id=target_id,
-                    target_mevzuat=turn_cls.target_mevzuat,
-                    current_draft_text=curr_ver.draft_text,
-                    context_maddeler=context_articles,
-                    degisiklik_ozeti=turn_cls.kullanici_talimati_ozeti,
-                )
-                fut_draft = pool.submit(
-                    self.drafter_agent.draft_incremental,
-                    user_instruction=user_message,
-                    target_madde=target_art_dict,
-                    current_draft_text=curr_ver.draft_text,
-                    current_version_label=curr_ver.version_label,
-                    previous_edit_history=recent_history,
-                    context_maddeler=context_articles,
-                    impact_analysis=impact_data,
-                    selected_quote=selected_quote,
-                )
-                conflict_report = fut_audit.result()
-                if conflict_report.conflict_level != ConflictLevel.BLOKLAYICI_KIRMIZI_DUVAR:
-                    draft_out = fut_draft.result()
+            if pre_report.conflict_level == ConflictLevel.BLOKLAYICI_KIRMIZI_DUVAR:
+                conflict_report = pre_report
+                blocked_stage = "TALIMAT"
 
-        # Kırmızı Duvar İhlali Varsa: Sağdaki aktif taslağı (`curr_ver`) BOZMA, uyarı ve tavsiye döndür!
-        if conflict_report.conflict_level == ConflictLevel.BLOKLAYICI_KIRMIZI_DUVAR:
+        if blocked_stage is None:
+            draft_out = self.drafter_agent.draft_incremental(
+                user_instruction=user_message,
+                target_madde=target_art_dict,
+                current_draft_text=curr_ver.draft_text,
+                current_version_label=curr_ver.version_label,
+                previous_edit_history=recent_history,
+                context_maddeler=context_articles,
+                impact_analysis=impact_data,
+                selected_quote=selected_quote,
+            )
+            conflict_report = self.conflict_auditor.audit_proposed_text(
+                target_madde_id=target_id,
+                target_mevzuat=turn_cls.target_mevzuat,
+                previous_text=curr_ver.draft_text,
+                proposed_text=draft_out.onerilen_metin,
+                context_maddeler=context_articles,
+                user_instruction=audit_instruction,
+            )
+            if conflict_report.conflict_level == ConflictLevel.BLOKLAYICI_KIRMIZI_DUVAR:
+                blocked_stage = "URETILEN_METIN"
+
+        # Kırmızı Duvar İhlali Varsa: Sağdaki aktif taslağı BOZMA, uyarı ve tavsiye döndür!
+        if blocked_stage is not None:
             advisor_resp = self.advisor_agent.advise(
                 user_text=audit_instruction,
                 conflict_report=conflict_report,
                 context_maddeler=context_articles,
             )
             total_ms = round((time.perf_counter() - t_start) * 1000, 2)
+            if blocked_stage == "TALIMAT":
+                red_msg = (
+                    f"UYARI (KIRMIZI DUVAR): İstediğiniz değişiklik üst norm olan "
+                    f"`{conflict_report.ihlal_edilen_ust_norm_id}` ile çeliştiği için uygulanamaz! "
+                    f"Mevcut geçerli taslağınız ({shown_ver.version_label}) bozulmadan korundu."
+                )
+            else:
+                red_msg = (
+                    f"UYARI (KIRMIZI DUVAR): Talimatınıza göre üretilen metin üst norm olan "
+                    f"`{conflict_report.ihlal_edilen_ust_norm_id}` ile çeliştiği için kaydedilmedi. "
+                    f"Mevcut geçerli taslağınız ({shown_ver.version_label}) bozulmadan korundu."
+                )
             return {
                 "turn_action": "RED_WALL_BLOCKED",
                 "turn_classification": turn_cls.model_dump(mode="json"),
-                "status_message": (
-                    f"UYARI (KIRMIZI DUVAR): İstediğiniz değişiklik üst norm olan "
-                    f"`{conflict_report.ihlal_edilen_ust_norm_id}` ile çeliştiği için uygulanamaz! "
-                    f"Mevcut geçerli taslağınız ({curr_ver.version_label}) bozulmadan korundu."
-                ),
+                "status_message": red_msg,
+                "blocked_stage": blocked_stage,
+                "rejected_proposed_text": draft_out.onerilen_metin if draft_out is not None else None,
                 "comparison_view": comp_before,
                 "impact_analysis": impact_data,
                 "conflict_report": conflict_report.model_dump(mode="json"),
@@ -816,36 +1013,27 @@ class StatefulMevzuatOrchestrator:
                 },
             }
 
-        # Hukuken Uygunsa: Paralel üretilen taslağı kullan (veya üretilmediyse şimdi üret)
-        if draft_out is None:
-            draft_out = self.drafter_agent.draft_incremental(
-                user_instruction=user_message,
-                target_madde=target_art_dict,
-                current_draft_text=curr_ver.draft_text,
-                current_version_label=curr_ver.version_label,
-                previous_edit_history=recent_history,
-                context_maddeler=context_articles,
-                impact_analysis=impact_data,
-                selected_quote=selected_quote,
-            )
         recorded_instruction = (
             f"[Seçili Alıntı: \"{selected_quote.strip()[:90]}\"] {user_message}"
             if (selected_quote and selected_quote.strip())
             else user_message
         )
+        if reverted_before_replace:
+            # H4: geri alma yalnızca yeni metin denetimden geçtikten sonra uygulanır
+            self.session.active_version_index[target_id] = replace_base_idx
         new_ver = self.session.apply_edit(
             user_instruction=recorded_instruction,
             new_draft_text=draft_out.onerilen_metin,
             rationale=draft_out.degisiklik_gerekcesi,
-            conflict_level=conflict_report.conflict_level.value,
+            conflict_report=conflict_report,
         )
         comp_after = self.session.get_active_comparison_view()
         total_ms = round((time.perf_counter() - t_start) * 1000, 2)
 
         if reverted_before_replace:
             status_msg = (
-                f"Önceki düzenleme geri alındı ({curr_ver.version_label}) ve yerine yeni talimatınız "
-                f"uygulandı ({new_ver.version_label})."
+                f"Önceki düzenleme ({shown_ver.version_label}) geri alındı ve yerine yeni talimatınız "
+                f"{curr_ver.version_label} üzerine uygulandı ({new_ver.version_label})."
             )
         else:
             status_msg = (
@@ -960,7 +1148,7 @@ class StatefulMevzuatOrchestrator:
             user_instruction=note_label,
             new_draft_text=cleaned_new,
             rationale="Kullanıcı tarafından sağ panel üzerinde manuel olarak düzenlendi ve üst norm denetiminden geçti.",
-            conflict_level=conflict_report.conflict_level.value,
+            conflict_report=conflict_report,
         )
         comp_after = self.session.get_active_comparison_view()
         total_ms = round((time.perf_counter() - t_start) * 1000, 2)
@@ -993,7 +1181,10 @@ class StatefulMevzuatOrchestrator:
         Alt madde intibak taslağı için gerekli bağlamı (<5 ms) hazırlar.
         `switch_active=False` olduğunda kullanıcının o an baktığı ekranı (`active_madde_id`) değiştirmez.
         """
-        parent_id = self.session.primary_madde_id or "madde:odtu_lisans_m35"
+        # H6: varsayılan madde yok; ana madde bilinmeden intibak taslağı üretilemez
+        parent_id = self.session.primary_madde_id
+        if not parent_id:
+            raise ValueError("Uyum taslağı için önce bir ana madde düzenlenip onaylanmalıdır.")
         parent_ver = (
             self.session.approved_articles.get(parent_id)
             or (
@@ -1084,6 +1275,7 @@ class StatefulMevzuatOrchestrator:
         prep: Dict[str, Any],
         draft_out: Optional[Any],
         t_start: float,
+        conflict_report: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Üretilen alt madde intibak taslağını (`v1`) kaydeder; kullanıcının o an baktığı
@@ -1100,6 +1292,7 @@ class StatefulMevzuatOrchestrator:
                 user_instruction=f"[Domino İntibak - {parent_id}] Üst madde değişikliğine uyumlaştırıldı.",
                 new_draft_text=draft_out.onerilen_metin,
                 rationale=draft_out.degisiklik_gerekcesi,
+                conflict_report=conflict_report,
             )
             draft_out_dict = draft_out.model_dump(mode="json")
 
@@ -1118,12 +1311,13 @@ class StatefulMevzuatOrchestrator:
         return {
             "turn_action": "CASCADE_TRANSITIONED",
             "status_message": (
-                f"Etkilenen alt madde ({t_label}) için onaylanan üst maddeye uyumlu "
-                f"intibak taslağı hazırlandı."
-            ),
+                f"Etkilenen alt madde ({t_label}) için onaylanan üst maddeye göre "
+                f"intibak taslağı hazırlandı. "
+                + (self._cascade_audit_note(conflict_report) if draft_out is not None else "")
+            ).strip(),
             "comparison_view": updated_comp,
             "impact_analysis": ctx_bundle["impact_analysis"],
-            "conflict_report": None,
+            "conflict_report": conflict_report.model_dump(mode="json") if conflict_report else None,
             "advisor_response": None,
             "draft_output": draft_out_dict,
             "docx_path": self.session.consolidated_docx_path,
@@ -1155,7 +1349,8 @@ class StatefulMevzuatOrchestrator:
                 context_maddeler=prep["ctx_bundle"]["context_articles"],
                 impact_analysis=prep["ctx_bundle"]["impact_analysis"],
             )
-        return self.finalize_cascade_adaptation(prep, draft_out, t_start)
+        report = self.audit_cascade_draft(prep, draft_out)
+        return self.finalize_cascade_adaptation(prep, draft_out, t_start, conflict_report=report)
 
     def run_full_legislation_check(self) -> Dict[str, Any]:
         """
@@ -1184,21 +1379,35 @@ class StatefulMevzuatOrchestrator:
                     "original_text": stack[0].draft_text,
                     "proposed_text": stack[curr_idx].draft_text,
                     "rationale": stack[curr_idx].rationale,
+                    "conflict_level": stack[curr_idx].conflict_level,
+                    "audit_gerekce": stack[curr_idx].audit_gerekce,
+                    "ihlal_edilen_ust_norm_id": stack[curr_idx].ihlal_edilen_ust_norm_id,
+                    "audited": stack[curr_idx].audited,
                 }
 
         comparison_items: List[Dict[str, Any]] = []
         upper_norm_relations: List[Dict[str, Any]] = []
         cross_check_warnings: List[Dict[str, Any]] = []
 
+        # H7: Onaylanmamış açık taslak artık "kabul edilen değişiklik" sayılmaz; ayrı sayılır.
         approved_count = 0
+        open_draft_count = 0
         rejected_count = 0
+        audit_problem_items: List[str] = []  # H5: ihlal/uyarı/denetlenmemiş değişiklikler
 
         for m_id, dec in decisions_map.items():
             decision_status = dec.get("decision", "ONAYLANDI")
-            if decision_status in ("ONAYLANDI", "TASLAK_ACIK"):
+            if decision_status == "ONAYLANDI":
                 approved_count += 1
+            elif decision_status == "TASLAK_ACIK":
+                open_draft_count += 1
             else:
                 rejected_count += 1
+            item_uyum = self._uyum_durumu(dec)
+            if decision_status in ("ONAYLANDI", "TASLAK_ACIK") and item_uyum["kod"] != "UYUMLU":
+                audit_problem_items.append(
+                    f"{dec.get('mevzuat_adi', '')} {dec.get('madde_no', '')}: {item_uyum['etiket']}"
+                )
 
             orig_txt = dec.get("original_text", "")
             final_txt = (
@@ -1224,7 +1433,8 @@ class StatefulMevzuatOrchestrator:
                         "ust_tam_metin": up_art.get("tam_metin", ""),
                         "ust_norm_seviyesi": up_art.get("norm_seviyesi", 1),
                         "iliski_tipi": e.get("iliski_tipi", "DAYANAK_ALIR"),
-                        "uyum_durumu": "UYUMLU (Üst Norm İhlali Tespit Edilmedi)",
+                        "uyum_durumu": self._uyum_durumu(dec, up_id)["etiket"],
+                        "uyum_kodu": self._uyum_durumu(dec, up_id)["kod"],
                     }
                     uppers_for_item.append(up_entry)
                     upper_norm_relations.append(
@@ -1324,6 +1534,9 @@ class StatefulMevzuatOrchestrator:
                     "removed_words": diff_stats["removed_words"],
                     "upper_norms": uppers_for_item,
                     "dependents": dependents_for_item,
+                    "uyum_durumu": self._uyum_durumu(dec)["etiket"],
+                    "uyum_kodu": self._uyum_durumu(dec)["kod"],
+                    "denetim_gerekcesi": dec.get("audit_gerekce", ""),
                 }
             )
 
@@ -1356,20 +1569,42 @@ class StatefulMevzuatOrchestrator:
                             f"alt maddede ({s_it['mevzuat_adi']} {s_it['madde_no']}) 'elektronik ortam' ifadesi yer almaktadır."
                         )
 
+            # H5: Ana maddede değiştirilen süre/sayı ifadeleri (örn. "15 gün" -> "30 gün") alt maddelerde
+            # eski değeriyle kalmışsa uyar. Bu, "elektronik ortam / yazılı dilekçe" dışındaki ilk genel kontrol.
+            removed_vals, added_vals = _changed_quantities(
+                primary_item["original_text"], primary_item["final_text"]
+            )
+            if removed_vals and added_vals:
+                for s_it in sub_items:
+                    stale = sorted(v for v in removed_vals if v in _quantities(s_it["final_text"]))
+                    if stale:
+                        consistency_status = "TERIM_FARKLILIGI_UYARISI"
+                        consistency_notes.append(
+                            f"Ana maddede ({primary_item['mevzuat_adi']} {primary_item['madde_no']}) "
+                            f"{', '.join(sorted(removed_vals))} ifadesi {', '.join(sorted(added_vals))} olarak değiştirildi; "
+                            f"alt maddede ({s_it['mevzuat_adi']} {s_it['madde_no']}) hâlâ {', '.join(stale)} geçiyor."
+                        )
+
         if not consistency_notes:
             if len(approved_items) >= 2:
                 consistency_notes.append(
-                    f"Kabul edilen {len(approved_items)} madde değişikliği kendi arasında terim, süre ve usul bakımından tam tutarlıdır."
+                    f"Kabul edilen {len(approved_items)} madde değişikliği arasında otomatik kontrollerde "
+                    "(süre/sayı ifadeleri ve başvuru usulü terimleri) bir farklılık bulunmadı. "
+                    "Bu kontrol hukuki incelemenin yerini tutmaz."
                 )
             elif len(approved_items) == 1:
+                one = approved_items[0]
                 consistency_notes.append(
-                    f"Kabul edilen '{approved_items[0]['mevzuat_adi']} — {approved_items[0]['madde_no']}' değişikliği üst normlarla tam uyumludur."
+                    f"'{one['mevzuat_adi']} — {one['madde_no']}' değişikliği için üst norm denetimi sonucu: "
+                    f"{one['uyum_durumu']}."
                 )
 
         # 3. Otomatik Geçici Madde (İntibak Hükmü) Önerisi Hazırla
         primary_id = self.session.primary_madde_id or (
-            comparison_items[0]["madde_id"] if comparison_items else "madde:odtu_lisans_m35"
+            comparison_items[0]["madde_id"] if comparison_items else None
         )
+        if not primary_id:
+            raise ValueError("Kontrol edilecek bir değişiklik yok. Önce masada bir madde düzenleyin.")
         primary_art_info = self.session.doc_loader.get_article(primary_id) or {}
         primary_mev_id = primary_art_info.get("mevzuat_id") or "mevzuat:odtu_lisans_yonetmeligi"
         primary_full_doc = self.session.doc_loader.get_full_document(primary_mev_id) or {}
@@ -1497,11 +1732,20 @@ class StatefulMevzuatOrchestrator:
                 "maddeler": merged_articles,
                 "articles": merged_articles,
             }
+            doc_slug = mev_id.split(":")[-1]
             full_docx_path = export_full_modified_document_docx(
-                doc_preview_entry, output_dir=self.session.exports_dir
+                doc_preview_entry,
+                output_filename=self.session.export_filename(
+                    f"kontrol_tam_belge_{doc_slug}", ".docx"
+                ),
+                output_dir=self.session.exports_dir,
             )
             updated_pdf_path = export_updated_original_pdf(
-                doc_preview_entry, output_dir=self.session.exports_dir
+                doc_preview_entry,
+                output_filename=self.session.export_filename(
+                    f"kontrol_guncellenmis_orijinal_{doc_slug}", ".pdf"
+                ),
+                output_dir=self.session.exports_dir,
             )
             doc_preview_entry["full_docx_filename"] = (
                 Path(full_docx_path).name if full_docx_path else None
@@ -1515,7 +1759,7 @@ class StatefulMevzuatOrchestrator:
         total_articles_in_db = len(self.session.doc_loader.article_index_map)
         overall_status = (
             "TAM_UYUMLU"
-            if (not cross_check_warnings and consistency_status == "TUTARLI")
+            if (not cross_check_warnings and consistency_status == "TUTARLI" and not audit_problem_items)
             else "INCELEME_ONERILEN_MADDELER_VAR"
         )
 
@@ -1555,7 +1799,9 @@ class StatefulMevzuatOrchestrator:
             "tarih": time.strftime("%d.%m.%Y"),
             "konu": (
                 f"{', '.join(mod_doc_names) if mod_doc_names else 'İlgili Üniversite Mevzuatı'} "
-                f"kapsamında hazırlanan {approved_count} maddelik değişiklik ve alt norm intibak paketi."
+                f"kapsamında hazırlanan {approved_count} maddelik değişiklik ve alt norm intibak paketi"
+                + (f" (ayrıca {open_draft_count} madde onaylanmamış taslak hâlindedir)" if open_draft_count else "")
+                + "."
             ),
             "dayanak_ust_normlar": unique_uppers,
             "degisen_belgeler": [
@@ -1570,9 +1816,23 @@ class StatefulMevzuatOrchestrator:
                 f"Üniversitemiz eğitim-öğretim ve idari süreçlerinin güncellenmesi ihtiyacı doğrultusunda; "
                 f"{', '.join(mod_doc_names) if mod_doc_names else 'ilgili mevzuat'} üzerinde toplam "
                 f"{approved_count} madde değişikliği kabul edilmiş, {rejected_count} alt maddede ise mevcut "
-                f"yürürlükteki metnin korunması kararlaştırılmıştır. Yapılan tüm düzenlemeler "
-                f"{'; '.join(unique_uppers)} hükümlerine uygunluk açısından denetlenmiş olup üst normların "
-                f"emredici sınırlarını aşan herhangi bir husus bulunmamaktadır. {gm_note}"
+                f"yürürlükteki metnin korunması kararlaştırılmıştır. "
+                + (
+                    f"{open_draft_count} madde üzerindeki taslak henüz onaylanmamış olup bu pakete dahil değildir. "
+                    if open_draft_count
+                    else ""
+                )
+                + (
+                    # H5: "aşan husus bulunmamaktadır" beyanı yalnızca her metin gerçekten denetlenip
+                    # uyumlu bulunduysa yazılır; aksi hâlde sorunlu maddeler açıkça belirtilir.
+                    f"Değişiklik metinleri {'; '.join(unique_uppers)} hükümlerine uygunluk açısından "
+                    f"otomatik üst norm denetiminden geçirilmiş ve emredici sınırları aşan bir husus tespit edilmemiştir. "
+                    if not audit_problem_items
+                    else "Otomatik üst norm denetiminde şu maddeler için inceleme gerekmektedir: "
+                    + "; ".join(audit_problem_items)
+                    + ". "
+                )
+                + gm_note
             ),
             "madde_kararlari": senate_articles_summary,
             "uyumluluk_durumu": overall_status,
@@ -1588,7 +1848,9 @@ class StatefulMevzuatOrchestrator:
             "total_graph_edges_scanned": len(self.local_graph_edges),
             "total_processed_articles": len(comparison_items),
             "approved_changes_count": approved_count,
+            "open_draft_count": open_draft_count,
             "rejected_changes_count": rejected_count,
+            "audit_problem_items": audit_problem_items,
             "internal_consistency_status": consistency_status,
             "internal_consistency_notes": consistency_notes,
             "comparison_items": comparison_items,

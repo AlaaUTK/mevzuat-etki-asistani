@@ -28,7 +28,11 @@ const ACTION_LABEL = {
   SUB_ONAYLANMADI: 'Bağlı maddede orijinal korundu', ALL_COMPLETED: 'Tüm kararlar verildi',
   FULL_LEGISLATION_CHECK_COMPLETED: 'Bütün mevzuat kontrolü', TRANSITIONAL_ARTICLE_APPROVED: 'Geçici madde onaylandı',
   MANUAL_EDIT_NO_CHANGE: 'Değişiklik yok', VERSION_SELECTED: 'Versiyon seçildi', WORKSPACE_LOADED: 'Çalışma yüklendi',
-  DRAFT_RESUMED: 'Taslağa devam edildi'
+  DRAFT_RESUMED: 'Taslağa devam edildi', TARGET_NEEDED: 'Madde belirsiz', TARGET_SEARCHING: 'Madde aranıyor'
+};
+const UYUM = {
+  UYUMLU: ['Üst norma uygun', 'green'], UYARI: ['Denetim uyarısı', 'amber'], IHLAL: ['Üst norma aykırı', 'red'],
+  IHLAL_BASKA_NORM: ['Üst norma aykırı', 'red'], DENETLENMEDI: ['Denetlenmedi', 'amber']
 };
 const PAGES = {
   dashboard: 'Genel Bakış', chat: 'Mevzuat Sohbeti', editor: 'Değişiklik Masası', impact: 'Etki Analizi',
@@ -417,7 +421,7 @@ function renderDashboard(v) {
 
   <div class="card" style="margin-top:16px"><div class="card-head"><h3>Kayıtlı çalışmalarım</h3>${saved.length ? '<button class="text-link" data-act="go" data-arg="history">Tümü →</button>' : ''}</div>
     ${saved.map((w) => `<div class="list-row"><div class="row-main"><strong>${esc(w.name)}</strong><small>${esc(w.saved_at)}</small></div><button class="btn btn-ghost btn-sm" data-act="loadWs" data-arg="${esc(w.workspace_id)}">Aç →</button></div>`).join('')
-      || '<div class="empty" style="padding:22px">Henüz kayıtlı çalışmanız yok. Bir çalışmayı "Kaydet" ile saklayabilirsiniz.</div>'}</div>
+      || '<div class="empty" style="padding:22px">Henüz kayıtlı çalışmanız yok. Kontrol ve Çıktılar sayfasında son kontrolden sonra "Çalışmayı kaydet" ile saklayabilirsiniz.</div>'}</div>
 
   <div class="steps-strip">
     <span><b>1</b>Maddeyi seçin</span><i>→</i><span><b>2</b>Değişikliği yazın</span><i>→</i><span><b>3</b>Kontrolü inceleyin</span><i>→</i><span><b>4</b>Onaylayıp indirin</span>
@@ -500,7 +504,7 @@ function renderChat(v) {
         <p>Bir değişiklik fikriniz varsa da sorabilirsiniz: üst normlara uygun olup olmadığını ve hangi maddeleri etkileyeceğini değerlendirip isterseniz Değişiklik Masası'nda deneriz.</p></div></div>`
     : msgs.map(chatMessageHTML).join('');
   const pendingUser = ui.chat.sending ? `<div class="msg user"><div class="bubble">${nl2br(ui.chat.pendingText)}</div></div>
-    <div class="msg"><div class="msg-avatar">✳</div><div class="bubble typing"><span class="spinner"></span> Mevzuat taranıyor ve cevap yazılıyor... <span id="chatSec"></span></div></div>` : '';
+    <div class="msg"><div class="msg-avatar">✳</div><div class="bubble" id="chatLive">${chatLiveHTML()}</div></div>` : '';
   const list = ui.chat.list || [];
   const prevScroll = $('#chatStream')?.scrollTop;
   v.innerHTML = `
@@ -527,17 +531,136 @@ function renderChat(v) {
   if (!ui.chat.sending) $('#chatInput')?.focus({ preventScroll: true });
 }
 
+// Akış sırasındaki geçici asistan balonu: cevap gelmeye başlayana kadar aşama bilgisi,
+// sonra gelen metin (nihai, doğrulanmış mesaj gelince sohbet yeniden çizilir).
+const TYPE_CARET = '⁣';  // görünmez işaret: imlecin metindeki yeri
+
+function chatLiveHTML() {
+  const live = ui.chat.live || { status: '', shown: '' };
+  const sec = `<span id="chatSec">${live.started ? `· ${Math.round((Date.now() - live.started) / 1000)} sn` : ''}</span>`;
+  if (!live.shown) return `<div class="typing"><span class="spinner"></span> ${esc(live.status || 'Hazırlanıyor')}... ${sec}</div>`;
+  // Yarım kalmış biçim parçaları bir an ham görünmesin: sondaki açık "**" ve "[K.." gizlenir
+  let t = live.shown.replace(/\s*\[K?\d*$/, '');
+  if (((t.match(/\*\*/g) || []).length) % 2 === 1) t = t.replace(/\*\*(?!.*\*\*)/s, '');
+  t = t.replace(/\*$/, '');
+  const body = chatTextHTML(t + TYPE_CARET).replace(TYPE_CARET, '<span class="type-caret"></span>');
+  return `${body}<div class="typing chat-live-status"><span class="spinner"></span> ${esc(live.status)} ${sec}</div>`;
+}
+
+// Daktilo tamponu: sunucudan düzensiz paketlerle gelen metin (live.target) ekrana kare kare,
+// harf harf (live.shown) yansıtılır. Hız tampondaki birikime göre ayarlanır; böylece ekran
+// gerçek akışın en fazla ~0,2 sn gerisinde kalır ve toplam süre değişmez.
+const TYPE_BASE_CPS = 35;     // birikim yokken saniyedeki harf
+const TYPE_CATCHUP = 5;       // birikimdeki her harf için ek hız (harf/sn)
+const TYPE_DRAIN_CATCHUP = 14; // akış bittiğinde kalan metni hızla tamamlamak için
+
+function chatTypeStep(ts) {
+  const live = ui.chat.live;
+  if (!live) return;
+  const dt = live.lastTs ? Math.min(ts - live.lastTs, 100) / 1000 : 0;
+  live.lastTs = ts;
+  const backlog = live.target.length - live.shown.length;
+  if (backlog > 0) {
+    const cps = TYPE_BASE_CPS + backlog * (live.draining ? TYPE_DRAIN_CATCHUP : TYPE_CATCHUP);
+    live.carry += cps * dt;
+    const n = Math.min(backlog, Math.floor(live.carry));
+    if (n > 0) {
+      live.carry -= n;
+      live.shown = live.target.slice(0, live.shown.length + n);
+      updateChatLive();
+    }
+  }
+  if (live.shown.length < live.target.length) live.raf = requestAnimationFrame(chatTypeStep);
+  else {
+    live.raf = null; live.lastTs = 0; live.carry = 0;
+    if (live.onDrained) { const f = live.onDrained; live.onDrained = null; f(); }
+  }
+}
+
+function chatTypeKick() {
+  const live = ui.chat.live;
+  if (live && !live.raf && live.shown.length < live.target.length) live.raf = requestAnimationFrame(chatTypeStep);
+}
+
+// Akış bitti: kalan metni hızla yaz, en geç 1,5 sn sonra devam et (sekme arka plandaysa rAF durur)
+function chatTypeDrain() {
+  const live = ui.chat.live;
+  if (!live || live.shown.length >= live.target.length) return Promise.resolve();
+  live.draining = true;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { live.onDrained = null; resolve(); }, 1500);
+    live.onDrained = () => { clearTimeout(timer); resolve(); };
+    chatTypeKick();
+  });
+}
+
+function chatTypeStop() {
+  const live = ui.chat.live;
+  if (live && live.raf) cancelAnimationFrame(live.raf);
+  if (live) { live.raf = null; live.onDrained = null; }
+}
+
+function updateChatLive() {
+  const el = $('#chatLive');
+  if (!el) return;
+  const st = $('#chatStream');
+  const nearBottom = st ? st.scrollHeight - st.scrollTop - st.clientHeight < 80 : false;
+  el.innerHTML = chatLiveHTML();
+  if (st && nearBottom) st.scrollTop = st.scrollHeight;
+}
+
+// /api/chat/ask_stream (SSE) yanıtını okur; her olay için onEvent(tür, veri) çağrılır, "done" verisi döner.
+async function chatAskStream(body, onEvent) {
+  let res;
+  try {
+    res = await fetch('/api/chat/ask_stream', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body) });
+  } catch (_) { throw new ApiError('Sunucuya ulaşılamadı. Sunucunun çalıştığından emin olun.'); }
+  if (res.status === 401) { showLogin('Oturumunuzun süresi doldu. Lütfen yeniden giriş yapın.'); throw new ApiError('Oturum kapandı.'); }
+  if (!res.ok || !res.body) {
+    let data = null; try { data = await res.json(); } catch (_) { /* yok */ }
+    throw new ApiError((data && typeof data.detail === 'string' && data.detail) || 'İşlem tamamlanamadı.');
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buf = '', done = null;
+  const handle = (block) => {
+    let ev = 'message'; const lines = [];
+    block.split('\n').forEach((l) => { if (l.startsWith('event:')) ev = l.slice(6).trim(); else if (l.startsWith('data:')) lines.push(l.slice(5).replace(/^ /, '')); });
+    if (!lines.length) return;  // ": canli" gibi yorum satırları
+    let data; try { data = JSON.parse(lines.join('\n')); } catch (_) { return; }
+    if (ev === 'error') throw new ApiError(data.detail || 'Cevap üretilemedi.');
+    if (ev === 'done') done = data; else onEvent(ev, data);
+  };
+  for (;;) {
+    const { value, done: end } = await reader.read();
+    if (value) buf += decoder.decode(value, { stream: true });
+    buf = buf.replace(/\r\n/g, '\n');
+    let i;
+    while ((i = buf.indexOf('\n\n')) !== -1) { const block = buf.slice(0, i); buf = buf.slice(i + 2); handle(block); }
+    if (end) break;
+  }
+  if (buf.trim()) handle(buf);
+  if (!done) throw new ApiError('Bağlantı cevap tamamlanmadan kesildi. Cevap birazdan sohbet geçmişinde görünebilir.');
+  return done;
+}
+
 async function chatSend(text) {
   const msg = (text || '').trim();
   if (!msg || ui.chat.sending) return;
   ui.chat.sending = true; ui.chat.pendingText = msg; ui.chat.draft = ''; ui.chat.focusIdx = null; ui.chat.scrollBottom = true;
+  ui.chat.live = { status: 'Mesaj gönderiliyor', target: '', shown: '', started: Date.now(), raf: null, lastTs: 0, carry: 0, draining: false, onDrained: null };
   render();
-  const started = Date.now();
-  const timer = setInterval(() => { const el = $('#chatSec'); if (el) el.textContent = `· ${Math.round((Date.now() - started) / 1000)} sn`; }, 1000);
+  const timer = setInterval(() => { const el = $('#chatSec'); if (el) el.textContent = `· ${Math.round((Date.now() - ui.chat.live.started) / 1000)} sn`; }, 1000);
   let res = null;
-  try { res = await api('/api/chat/ask', { message: msg, conversation_id: ui.chat.convId }); }
+  try {
+    res = await chatAskStream({ message: msg, conversation_id: ui.chat.convId }, (ev, data) => {
+      if (ev === 'status') { ui.chat.live.status = data.text || ui.chat.live.status; updateChatLive(); }
+      else if (ev === 'delta') { ui.chat.live.target += data.text || ''; chatTypeKick(); }
+    });
+    await chatTypeDrain();
+  }
   catch (err) { if (err.message !== 'Oturum kapandı.') toast(err.message, 'error'); ui.chat.draft = msg; }
-  finally { clearInterval(timer); ui.chat.sending = false; }
+  finally { clearInterval(timer); chatTypeStop(); ui.chat.sending = false; }
   if (res) {
     ui.chat.conv = res.conversation; ui.chat.convId = res.conversation.conversation_id; ui.chat.list = res.conversations || ui.chat.list;
   }
@@ -757,9 +880,14 @@ function editorCompare() {
 function decisionBarHTML(isCascade, idx, locked, adapting) {
   if (locked || S.all_cascade_completed) return '';
   if (!isCascade && S.primary_approved) return '';
-  const canApprove = isCascade ? !adapting : idx > 0;
+  // H2: Kırmızı Duvar'a takılmış metin onaylanamaz (sunucu da reddeder)
+  const curVer = S.comparison_view?.current_version || {};
+  const redWall = curVer.conflict_level === 'BLOKLAYICI_KIRMIZI_DUVAR';
+  const canApprove = (isCascade ? !adapting : idx > 0) && !redWall;
   const decided = isCascade ? S.package_decisions?.[S.active_madde_id]?.decision : null;
-  const sub = isCascade
+  const sub = redWall
+    ? `Bu metin üst norm denetiminde Kırmızı Duvar'a takıldı${curVer.ihlal_edilen_ust_norm_id ? ` (${esc(curVer.ihlal_edilen_ust_norm_id)})` : ''}; onaylanamaz. Metni düzeltin, başka bir versiyon seçin veya orijinal metni koruyun.`
+    : isCascade
     ? (decided ? `Kararınız: ${decided === 'ONAYLANDI' ? 'düzenleme onaylandı' : 'orijinal metin korundu'}. İsterseniz değiştirebilirsiniz.`
       : adapting ? 'Uyum önerisi hazırlanıyor. Bu maddede değişiklik gerekmiyorsa orijinal metni şimdi koruyabilirsiniz.'
         : 'Önerilen uyum metnini onaylayın ya da mevcut metni koruyun.')
@@ -820,6 +948,14 @@ function bannerHTML() {
       ${(a.onerilen_alternatifler || []).map((alt, i) => `<div class="alt-card"><div><div class="mini-label" style="margin-bottom:3px">Öneri ${i + 1}</div>${esc(alt)}</div>
         <button class="btn btn-outline btn-sm" data-act="useAlt" data-arg="${i}">Bunu kullan</button></div>`).join('')}
       ${a.hukuki_tavsiye ? `<details class="more"><summary>Hukuki tavsiye</summary><div>${esc(a.hukuki_tavsiye)}</div></details>` : ''}</div>`;
+  }
+  if (t.turn_action === 'TARGET_NEEDED') {
+    // H6: komutun hangi maddeye ait olduğu belirlenemedi; hiçbir madde değiştirilmedi
+    const cands = t.target_candidates || [];
+    return `<div class="banner amber">${close}<h4>Hangi maddeyi kastettiniz?</h4>
+      <div>Komutunuzun hangi maddeye uygulanacağı belirlenemedi, bu yüzden hiçbir madde değiştirilmedi. Belgeyi ve madde numarasını yazın (örn. "ODTÜ Lisans Yönetmeliği madde 35") ya da aşağıdan maddeyi açıp komutu tekrar gönderin.</div>
+      ${cands.map((c) => `<div class="alt-card"><div><strong>${esc(c.mevzuat_adi)} — ${esc(c.madde_no)}</strong> ${esc(c.madde_basligi || '')}${c.degistirilemez ? ' ' + pill('Üst norm · değiştirilemez', 'amber') : ''}</div>
+        ${c.degistirilemez ? '' : `<button class="btn btn-outline btn-sm" data-act="openArticleAnywhere" data-arg="${esc(c.madde_id)}">Bu maddeyi aç</button>`}</div>`).join('')}</div>`;
   }
   if (t.turn_action === 'DRAFT_UPDATED') {
     const c = t.conflict_report || {};
@@ -966,7 +1102,11 @@ function renderCheck(v) {
   v.innerHTML = `
   <div class="page-head"><div><div class="eyebrow">BÜTÜN MEVZUAT KONTROLÜ</div><h1>Kontrol ve Çıktılar</h1>
     <p>Son kontrolü yapın ve Word / PDF çıktılarını indirin.</p></div>
-    <div class="actions"><button class="btn btn-primary" data-act="runCheck">✓ ${r ? 'Kontrolü yenile' : 'Son kontrolü yap'}</button></div></div>
+    <div class="actions">${r
+      ? (S.work_saved
+        ? `<button class="btn btn-primary" disabled title="${esc(S.saved_workspace_name ? `Kayıt adı: ${S.saved_workspace_name}` : '')}">✓ Çalışma kayıtlı</button>`
+        : '<button class="btn btn-primary" data-act="saveWsModal">💾 Çalışmayı kaydet</button>')
+      : '<button class="btn btn-primary" data-act="runCheck">✓ Son kontrolü yap</button>'}</div></div>
 
   <div class="card" style="margin-bottom:16px"><div class="card-head"><div><h3>İndirilebilir belgeler</h3><div class="card-sub">Her onayınızda otomatik güncellenir.</div></div></div>
     ${S.docx_filename || exportsList.length ? `
@@ -992,7 +1132,7 @@ function checkReportHTML(r) {
       <button class="btn btn-outline btn-sm" data-act="openArticleAnywhere" data-arg="${esc(w.alt_madde_id)}">Maddeyi aç</button></div></div>`).join('') : '<div class="banner green">✓ Bağlı maddelerde eksik kalan bir şey görünmüyor.</div>'}
       <div class="section-title" style="margin-top:8px"><h2>Değişiklikleriniz</h2></div>
       ${items.map((it) => `<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="mini-label">${esc(it.mevzuat_adi)}</div><h3>${esc(it.madde_no)} — ${esc(it.madde_basligi)}</h3></div>
-        <div class="actions">${it.is_primary ? pill('Ana madde', 'red') : ''}${pill(it.decision === 'ONAYLANDI' ? 'Onaylandı' : it.decision === 'TASLAK_ACIK' ? 'Taslak (onaylanmadı)' : 'Orijinal korundu', it.decision === 'ONAYLANDI' ? 'green' : it.decision === 'TASLAK_ACIK' ? 'amber' : 'red')}</div></div>
+        <div class="actions">${it.is_primary ? pill('Ana madde', 'red') : ''}${it.uyum_kodu && it.decision !== 'ONAYLANMADI' ? pill((UYUM[it.uyum_kodu] || [it.uyum_kodu])[0], (UYUM[it.uyum_kodu] || [, ''])[1]) : ''}${pill(it.decision === 'ONAYLANDI' ? 'Onaylandı' : it.decision === 'TASLAK_ACIK' ? 'Taslak (onaylanmadı)' : 'Orijinal korundu', it.decision === 'ONAYLANDI' ? 'green' : it.decision === 'TASLAK_ACIK' ? 'amber' : 'red')}</div></div>
         <div class="compare"><div><div class="mini-label">Mevcut metin</div><div class="diff-text" style="font-size:13px">${it.left_diff_html || ''}</div></div><div><div class="mini-label">Yeni metin</div><div class="diff-text" style="font-size:13px">${it.right_diff_html || ''}</div></div></div>
         </div>`).join('') || '<div class="empty">Henüz onaylanmış bir değişiklik yok.</div>'}`;
   } else if (ui.checkTab === 'docs') {
@@ -1017,10 +1157,15 @@ function checkReportHTML(r) {
       <h4>Madde kararları</h4><div class="table-wrap"><table class="table"><thead><tr><th>Mevzuat</th><th>Madde</th><th>Karar</th><th>Gerekçe</th></tr></thead><tbody>
       ${(s.madde_kararlari || []).map((m) => `<tr><td>${esc(m.mevzuat_adi)}</td><td>${esc(m.madde_no)} — ${esc(m.madde_basligi)}</td><td>${esc(m.decision)}</td><td>${esc(m.rationale)}</td></tr>`).join('')}</tbody></table></div></div>`;
   }
-  const statusOk = warnings.length === 0;
+  const auditProblems = r.audit_problem_items || [];
+  const consistencyWarn = r.internal_consistency_status && r.internal_consistency_status !== 'TUTARLI';
+  const reviewCount = warnings.length + auditProblems.length + (consistencyWarn ? 1 : 0);
+  const statusOk = reviewCount === 0;
   return `
-  <div class="banner ${statusOk ? 'green' : 'amber'}"><h4>${statusOk ? '✓ Kontrol tamamlandı, açık konu yok' : `Kontrol tamamlandı, ${warnings.length} madde gözden geçirilmeli`}</h4>
-    ${r.approved_changes_count} değişiklik kabul edildi${r.rejected_changes_count ? `, ${r.rejected_changes_count} maddede mevcut metin korundu` : ''}. Bu kontrol otomatik bir ön incelemedir; hukuki inceleme yerine geçmez.</div>
+  <div class="banner ${statusOk ? 'green' : 'amber'}"><h4>${statusOk ? '✓ Kontrol tamamlandı, açık konu yok' : `Kontrol tamamlandı, ${reviewCount} konu gözden geçirilmeli`}</h4>
+    ${r.approved_changes_count} değişiklik onaylandı${r.open_draft_count ? `, ${r.open_draft_count} madde onaylanmamış taslak hâlinde` : ''}${r.rejected_changes_count ? `, ${r.rejected_changes_count} maddede mevcut metin korundu` : ''}. Bu kontrol otomatik bir ön incelemedir; hukuki inceleme yerine geçmez.
+    ${auditProblems.length ? `<ul style="margin:6px 0 0 18px">${auditProblems.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
+    ${consistencyWarn ? `<ul style="margin:6px 0 0 18px">${(r.internal_consistency_notes || []).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}</div>
   <div class="tabs">${tabs.map(([k, label, count]) => `<button class="tab ${ui.checkTab === k ? 'active' : ''}" data-act="checkTab" data-arg="${k}">${esc(label)}${count !== '' && count !== 0 ? `<span class="count">${esc(count)}</span>` : ''}</button>`).join('')}</div>
   ${body}`;
 }
@@ -1081,14 +1226,13 @@ function renderHistory(v) {
   const logs = S.audit_logs || [];
   v.innerHTML = `
   <div class="page-head"><div><div class="eyebrow">KAYITLI ÇALIŞMALAR VE İŞLEM GEÇMİŞİ</div><h1>Çalışmalarım</h1>
-    <p>Çalışmanızı kaydedin, daha sonra kaldığınız yerden devam edin.</p></div>
-    <button class="btn btn-primary" data-act="saveWsModal">💾 Mevcut çalışmayı kaydet</button></div>
+    <p>Kayıtlı çalışmalarınıza ve taslaklarınıza buradan devam edin.</p></div></div>
   <div class="card" style="margin-bottom:16px"><h3>Yarım kalan taslaklar</h3><div class="card-sub">En az bir değişiklik yazılmış çalışmalar otomatik olarak saklanır.</div>
     ${draftRowsHTML(S.drafts || []) || '<div class="empty">Yarım kalan taslağınız yok.</div>'}</div>
   <div class="card" style="margin-bottom:16px"><h3>Kayıtlı çalışmalar</h3><div class="card-sub">Yalnızca siz görebilirsiniz.</div>
     ${saved.map((w) => `<div class="list-row"><div class="row-main"><strong>${esc(w.name)}</strong><small>${esc(w.saved_at)} · ${esc(w.primary_label)}</small></div>
       <div class="actions"><button class="btn btn-outline btn-sm" data-act="loadWs" data-arg="${esc(w.workspace_id)}">Yükle</button><button class="btn btn-ghost btn-sm" data-act="deleteWs" data-arg="${esc(w.workspace_id)}" title="Sil">Sil</button></div></div>`).join('')
-      || '<div class="empty">Henüz kayıtlı çalışmanız yok.</div>'}</div>
+      || '<div class="empty">Henüz kayıtlı çalışmanız yok. Kontrol ve Çıktılar sayfasında son kontrolden sonra "Çalışmayı kaydet" ile saklayabilirsiniz.</div>'}</div>
   <div class="card"><div class="card-head"><div><h3>İşlem geçmişi</h3><div class="card-sub">Son yaptığınız işlemler</div></div>
     ${logs.length ? '<button class="btn btn-ghost btn-sm" data-act="clearLogs">Geçmişi temizle</button>' : ''}</div>
     ${logs.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Zaman</th><th>İşlem</th><th>Belge</th><th>Sonuç</th></tr></thead><tbody>
@@ -1355,7 +1499,7 @@ const ACTIONS = {
     if (r) { S = r; render(); }
   },
   clearLogs: async () => {
-    const yes = await confirmBox('İşlem geçmişi temizlensin mi?', 'Bu oturumdaki işlem kayıtları silinecek.', 'Temizle', true);
+    const yes = await confirmBox('İşlem geçmişi temizlensin mi?', 'Tüm işlem kayıtlarınız kalıcı olarak silinecek. Kayıtlı çalışmalarınız ve taslaklarınız etkilenmez.', 'Temizle', true);
     if (!yes) return;
     const r = await busy('Temizleniyor...', '', () => api('/api/clear_logs', {}));
     if (r) { S = r; render(); }

@@ -24,6 +24,7 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
 from src.agents.schemas import DraftOutput
+from src.utils.export_paths import save_with_fallback
 
 
 def _set_cell_background(cell: Any, fill_hex: str) -> None:
@@ -194,8 +195,7 @@ def export_comparison_table(
     else:
         p3.add_run("• Etkilenen alt düzenleme bulunmamaktadır.\n")
 
-    doc.save(str(output_file))
-    return str(output_file)
+    return str(save_with_fallback(doc.save, output_file))  # H19: kilitli dosyada düşmez
 
 
 def export_consolidated_package_docx(
@@ -340,8 +340,7 @@ def export_consolidated_package_docx(
                 "kalması uygun görülmüştür."
             )
 
-    doc.save(str(output_file))
-    return str(output_file)
+    return str(save_with_fallback(doc.save, output_file))  # H19: kilitli dosyada düşmez
 
 
 def export_full_modified_document_docx(
@@ -442,7 +441,6 @@ def export_full_modified_document_docx(
         if is_mod:
             body_run.font.color.rgb = RGBColor(0x14, 0x53, 0x2D)
 
-    doc.save(str(output_file))
-    return str(output_file)
+    return str(save_with_fallback(doc.save, output_file))  # H19: kilitli dosyada düşmez
 
 

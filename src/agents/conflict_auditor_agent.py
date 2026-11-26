@@ -329,3 +329,43 @@ class ConflictAuditorAgent:
             context_maddeler=context_maddeler,
         )
 
+    def audit_proposed_text(
+        self,
+        target_madde_id: str,
+        target_mevzuat: Optional[str],
+        previous_text: str,
+        proposed_text: str,
+        context_maddeler: List[Dict[str, Any]],
+        user_instruction: str = "",
+    ) -> HierarchyConflictReport:
+        """
+        H2/H3: LLM'in (Ajan 4) ÜRETTİĞİ metni denetler. Kullanıcının talimatı masum olsa bile
+        üretilen metin üst normu aşabilir (halüsinasyon); kaydedilen her taslak bu denetimden geçer.
+        Domino (intibak) taslakları da aynı yoldan denetlenir.
+        """
+        if not target_mevzuat and ":" in target_madde_id and "_" in target_madde_id:
+            target_mevzuat = target_madde_id.split(":", 1)[1].rsplit("_", 1)[0]
+        synthetic_intent = IntentExtractionResult(
+            intent_type=UserIntentType.MADDE_DEGISIKLIGI,
+            target_mevzuat=target_mevzuat,
+            target_madde_no=(
+                target_madde_id.rsplit("_m", 1)[1] if "_m" in target_madde_id else None
+            ),
+            target_madde_id=target_madde_id,
+            degisiklik_ozeti=user_instruction or "Taslak metnin üst norm uygunluk denetimi.",
+            arama_sorgusu=user_instruction or proposed_text[:200],
+            confidence_score=1.0,
+        )
+        combined_text = (
+            f"Değişiklikten önceki metin:\n{previous_text}\n\n"
+            f"Önerilen YENİ METİN (denetlenecek olan budur):\n{proposed_text}\n\n"
+            + (f"Bu metni doğuran talimat: {user_instruction}\n\n" if user_instruction else "")
+            + "Önerilen yeni metnin kendisi üst normlarla çelişiyor mu? Yalnızca metinde gerçekten "
+            "yazan hükümlere göre karar ver; talimatta istenip metne yansımamış şeyleri değerlendirme."
+        )
+        return self.audit(
+            user_text=combined_text,
+            intent_result=synthetic_intent,
+            context_maddeler=context_maddeler,
+        )
+

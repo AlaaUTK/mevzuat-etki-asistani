@@ -41,3 +41,6 @@ Thumbs.db
 # Çok kullanıcılı mod: kullanıcı hesapları (SQLite) ve kullanıcıya özel çalışma verileri
 data/app/
 data/users/
+
+# graphify bilgi grafiği çıktısı (yerel araç, repoya girmesin)
+graphify-out/

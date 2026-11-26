@@ -28,6 +28,45 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 
 
+# ---------------------------------------------------------------------------
+# Hızlı kurallar için kelime sınırlı eşleşme yardımcıları (H9, H10)
+# ---------------------------------------------------------------------------
+_WORD_CHARS = "a-z0-9çğıöşüâîû"
+
+
+def _has_phrase(low_text: str, phrase: str) -> bool:
+    """`phrase` metinde bağımsız kelime(ler) olarak geçiyor mu? ("geri al" ≠ "geri alma")."""
+    pattern = rf"(?<![{_WORD_CHARS}]){re.escape(phrase)}(?![{_WORD_CHARS}])"
+    return re.search(pattern, low_text) is not None
+
+
+# Açık bir metin değişikliği bildiren fiil kökleri (çekimli halleri de kapsar: "ekle", "eklensin", "eklenmeli")
+_EDIT_VERB_RE = re.compile(
+    rf"(?<![{_WORD_CHARS}])(?:"
+    r"ekle|çıkar|değiştir|sil|kaldır|düzenle|güncelle|art[ıt]?ır|azalt|indir|düşür|yükselt|uzat|kısalt|"
+    r"revize|düzelt|yeniden yaz|yaz|olsun|olmalı|yapılsın|yap|getir|dahil et|ifade et|belirt|"
+    r"sadeleştir|netleştir|birleştir|ayır|taşı|koru"
+    rf")[{_WORD_CHARS}]*"
+)
+
+# Soru ya da açıklama isteği işaretleri: bunlar varsa taslak değiştirilmez, karar LLM'e bırakılır
+_QUESTION_RE = re.compile(
+    rf"(?<![{_WORD_CHARS}])(?:"
+    r"nedir|nelerdir|ne(?:den|için)|niçin|nasıl|hangi|hangileri|kaç|kim|ne zaman|ne olur|"
+    r"m[ıiuü]|m[ıiuü]s[ıiuü]n|m[ıiuü]d[ıiuü]r|m[ıiuü]y[ıiuü]m|"
+    r"açıkla|anlat|özetle|göster|listele|karşılaştır|yorumla|değerlendir|söyle|etkisi|etkiler"
+    rf")(?![{_WORD_CHARS}])"
+)
+
+
+def _looks_like_question(low_text: str) -> bool:
+    return low_text.rstrip().endswith("?") or _QUESTION_RE.search(low_text) is not None
+
+
+def _has_edit_verb(low_text: str) -> bool:
+    return _EDIT_VERB_RE.search(low_text) is not None
+
+
 INTENT_LOCATOR_SYSTEM_PROMPT = """Sen Türk yükseköğretim mevzuatı ve normlar hiyerarşisi konusunda uzman bir "Niyet Analizi ve Madde Konumlandırıcı" (Intent & Article Locator) ajansın.
 
 GÖREVİN:
@@ -432,21 +471,45 @@ class IntentLocatorAgent:
             body = active_madde_id.split(":", 1)[1]
             mev_code, m_no = body.rsplit("_m", 1)
 
+        # H9: Geri alma kalıpları KELİME SINIRIYLA aranır. "geri al" ifadesi "geri alma hakkı",
+        # "iptal et" ifadesi "iptal etme süresi" içinde de geçtiği için alt-dize eşleşmesi yanlış
+        # pozitif üretiyordu. Kalıp yalnızca bir kelimenin parçası olarak geçiyorsa (örn. "geri alma",
+        # ama "geri alın" gibi çekimli emir kipi de olabilir) karar hızlı kurala bırakılmaz, LLM'e devredilir.
+        undo_words = (
+            "geri al",
+            "iptal et",
+            "önceki haline",
+            "eski haline",
+            "önceye git",
+            "öncesine git",
+            "öncesine dön",
+            "önceki düzenleme",
+        )
+        undo_phrases = (
+            "bir önceki haline",
+            "önceki haline",
+            "eski haline",
+            "geri al",
+            "son değişikliği iptal",
+            "son adımı geri",
+            "önceki versiyona",
+            "bir önceki versiyon",
+            "düzenleme öncesine",
+            "adım öncesine",
+            "aşama öncesine",
+            "önceye git",
+            "öncesine git",
+            "öncesine dön",
+            "ilk haline",
+            "orijinal haline",
+        )
+        if any(p in low and not _has_phrase(low, p) for p in ("geri al", "iptal et")):
+            # Belirsiz kullanım (örn. "geri alma hakkı ekle"): hızlı kurallar karar vermez
+            return None
+
         # 1. "Geri al ve onun yerine şunu ekle" (Undo + Replace) veya
         #    "X ile ilgili eklediğini geri al / şu değişiklik kalsın ama şunu geri al" (Seçici/Cerrahi Geri Alma)
-        has_undo_word = any(
-            w in low
-            for w in (
-                "geri al",
-                "iptal et",
-                "önceki haline",
-                "eski haline",
-                "önceye git",
-                "öncesine git",
-                "öncesine dön",
-                "önceki düzenleme",
-            )
-        )
+        has_undo_word = any(_has_phrase(low, w) for w in undo_words)
         has_replace_marker = any(
             r in low
             for r in (
@@ -491,25 +554,7 @@ class IntentLocatorAgent:
             )
 
         # 2. Saf Geri Alma (1 Adım, N Adım veya Orijinal Haline Dönme)
-        undo_phrases = (
-            "bir önceki haline",
-            "önceki haline",
-            "eski haline",
-            "geri al",
-            "son değişikliği iptal",
-            "son adımı geri",
-            "önceki versiyona",
-            "bir önceki versiyon",
-            "düzenleme öncesine",
-            "adım öncesine",
-            "aşama öncesine",
-            "önceye git",
-            "öncesine git",
-            "öncesine dön",
-            "ilk haline",
-            "orijinal haline",
-        )
-        if any(p in low for p in undo_phrases):
+        if any(_has_phrase(low, p) for p in undo_phrases):
             steps = 1
             if any(k in low for k in ("ilk haline", "orijinal haline", "en başa", "baştaki haline")):
                 steps = 99
@@ -597,11 +642,11 @@ class IntentLocatorAgent:
                         confidence_score=1.0,
                     )
 
-        # 4. Aktif madde zaten açıkken doğrudan düzenleme/ekleme/değiştirme komutu gelmişse 0 ms'de AKTIF_TASLAGI_REVIZE_ET döndür
-        is_question = low.endswith("?") or any(
-            q in low for q in ("nedir", "nelerdir", "hangi maddeler", "etkisi nedir")
-        )
-        if not is_question and not explicit_doc_prefix:
+        # 4. Aktif madde zaten açıkken doğrudan düzenleme/ekleme/değiştirme komutu gelmişse 0 ms'de AKTIF_TASLAGI_REVIZE_ET döndür.
+        # H10: Eskiden "?" ile bitmeyen her cümle düzenleme sayılıyordu ("Bu maddenin etkisini açıkla"
+        # taslağı değiştiriyordu). Artık hızlı yol yalnızca cümlede açık bir düzenleme fiili varsa ve
+        # soru/açıklama isteği işareti yoksa kullanılır; emin olunamayan her durumda LLM karar verir.
+        if not _looks_like_question(low) and _has_edit_verb(low) and not explicit_doc_prefix:
             self.last_diagnostics = {
                 "llm_latency_ms": 0.0,
                 "fast_path": "deterministic_active_draft_revision",
@@ -688,6 +733,23 @@ class IntentLocatorAgent:
                 result.target_madde_id = f"madde:{result.target_mevzuat}_m{result.target_madde_no}"
             if result.target_madde_id and not result.target_madde_id.startswith("madde:"):
                 result.target_madde_id = f"madde:{result.target_madde_id.strip()}"
+            # H11: LLM'in ürettiği kimlik külliyatta yoksa (uydurma / yanlış biçim) None'a çekilir.
+            # Orkestratör hedefi olmayan komutta kullanıcıya "hangi madde?" diye sorar (H6);
+            # eskiden geçersiz kimlik open_article'da ValueError -> HTTP 500 üretiyordu.
+            if (
+                result.target_madde_id
+                and self.valid_madde_ids
+                and result.target_madde_id not in self.valid_madde_ids
+            ):
+                fallback_id = None
+                if result.target_mevzuat and result.target_madde_no:
+                    m_no = str(result.target_madde_no).strip().lower()
+                    for kind in ("m", "gm", "em"):
+                        cand = f"madde:{result.target_mevzuat}_{kind}{m_no}"
+                        if cand in self.valid_madde_ids:
+                            fallback_id = cand
+                            break
+                result.target_madde_id = fallback_id
         elif result.turn_intent in {
             SessionTurnIntentType.AKTIF_TASLAGI_REVIZE_ET,
             SessionTurnIntentType.GERI_AL_UNDO,

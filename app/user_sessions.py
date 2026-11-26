@@ -18,6 +18,7 @@ Bu modülde:
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -43,6 +44,10 @@ logger = logging.getLogger("mevzuat.workspace")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 USERS_DATA_DIR = PROJECT_ROOT / "data" / "users"
+# Tek kullanıcılı eski sürümün kayıtlı çalışmaları (çok kullanıcılı sisteme bir kez taşınır)
+LEGACY_SAVED_DIR = PROJECT_ROOT / "data" / "processed" / "saved_sessions"
+# Ekranda gösterilen ve bellekte tutulan en fazla işlem kaydı (dosyada tamamı durur)
+MAX_LOGS_IN_MEMORY = 500
 
 _TR_ASCII = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
 
@@ -76,6 +81,9 @@ class UserWorkspace:
         self.drafts_dir = self.base_dir / "drafts"
         self.chats_dir = self.base_dir / "chats"
         self.legacy_autosave_path = self.base_dir / "autosave.json"
+        # İşlem geçmişi kullanıcıya aittir ve diskte tutulur (sunucu yeniden başlasa da silinmez).
+        # Her satır bir JSON kaydıdır; yeni kayıt dosyanın sonuna eklenir.
+        self.logs_path = self.base_dir / "islem_gecmisi.jsonl"
         for d in (self.exports_dir, self.saved_dir, self.drafts_dir, self.chats_dir):
             d.mkdir(parents=True, exist_ok=True)
 
@@ -95,10 +103,90 @@ class UserWorkspace:
         self.last_turn_result: Optional[Dict[str, Any]] = None
         self.pending_adaptation_madde_id: Optional[str] = None
         self.adapting_cascade_ids: set[str] = set()
+        # H15: masadaki oturum her değiştiğinde (taslağa devam, kayıt yükleme, sıfırlama) artar.
+        # Kilit dışında süren LLM çağrısının sonucu, bu sayı değiştiyse yeni oturuma yazılmaz.
+        self.session_epoch: int = 0
         # Açık çalışmanın yazıldığı taslak (eşik geçilene kadar None) ve çalışmanın kaynağı
         self.current_draft_id: Optional[str] = None
         self.draft_origin: str = "Masadan"
+        # Masadaki çalışma kayıtlı mı? Kaydedildiği / yüklendiği andaki içeriğin parmak izi tutulur;
+        # içerik değişmedikçe "Çalışmayı kaydet" düğmesi pasif kalır ve "Çalışma kayıtlı" yazar.
+        self.saved_fingerprint: Optional[str] = None
+        self.saved_workspace_name: Optional[str] = None
+        self.audit_logs = self._load_logs()
         self._migrate_legacy_autosave()
+
+    # ------------------------------------------------------------------
+    # İşlem geçmişi (kalıcı, kullanıcıya özel)
+    # ------------------------------------------------------------------
+    def _load_logs(self) -> List[Dict[str, Any]]:
+        """Diskteki işlem geçmişini yükler; en yeni kayıt en başta olacak şekilde döndürür."""
+        if not self.logs_path.exists():
+            return []
+        logs: List[Dict[str, Any]] = []
+        try:
+            for line in self.logs_path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    logs.append(json.loads(line))
+                except json.JSONDecodeError:
+                    logger.warning("İşlem geçmişinde bozuk satır atlandı (kullanıcı %s)", self.user.get("id"))
+        except OSError:
+            logger.exception("İşlem geçmişi okunamadı (kullanıcı %s)", self.user.get("id"))
+        logs.reverse()
+        return logs[:MAX_LOGS_IN_MEMORY]
+
+    def _append_logs(self, entries: List[Dict[str, Any]]) -> None:
+        """Kayıtları dosyanın sonuna ekler (eskiden yeniye sırayla)."""
+        if not entries:
+            return
+        try:
+            with self.logs_path.open("a", encoding="utf-8") as fh:
+                for entry in entries:
+                    fh.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+        except OSError:  # Kayıt yazılamasa da kullanıcının işlemi kesilmemeli
+            logger.exception("İşlem geçmişi yazılamadı (kullanıcı %s)", self.user.get("id"))
+
+    def import_legacy_saved_workspaces(self) -> int:
+        """
+        Tek kullanıcılı eski sürümde `data/processed/saved_sessions/` altına kaydedilmiş çalışmaları
+        bu kullanıcının kayıt klasörüne KOPYALAR (asıllar yerinde kalır) ve içlerindeki işlem
+        kayıtlarını kalıcı geçmişe ekler. Bir kez yapılır; işaret dosyası tekrarını önler.
+        """
+        marker = self.base_dir / ".eski_kayitlar_tasindi"
+        if marker.exists() or not LEGACY_SAVED_DIR.exists():
+            return 0
+        copied = 0
+        imported_logs: List[Dict[str, Any]] = []
+        for src in sorted(LEGACY_SAVED_DIR.glob("*.json")):
+            dst = self.saved_dir / src.name
+            try:
+                raw = json.loads(src.read_text(encoding="utf-8"))
+            except Exception:
+                logger.warning("Eski kayıt okunamadı, atlandı: %s", src.name)
+                continue
+            if not dst.exists():
+                dst.write_text(json.dumps(raw, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+                copied += 1
+            imported_logs.extend(reversed(list(raw.get("audit_logs") or [])))  # dosyada eskiden yeniye
+        if imported_logs:
+            next_id = (max((log.get("id", 0) for log in self.audit_logs), default=0)) + 1
+            for entry in imported_logs:
+                entry = dict(entry)
+                entry["id"] = next_id
+                entry.setdefault("kaynak", "Eski sürümden aktarıldı")
+                next_id += 1
+                self._append_logs([entry])
+            self.audit_logs = self._load_logs()
+        try:
+            marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+        except OSError:
+            pass
+        logger.info("Eski kayıtlar aktarıldı (kullanıcı %s): %d çalışma, %d işlem kaydı",
+                    self.user.get("id"), copied, len(imported_logs))
+        return copied
 
     @property
     def session(self) -> DraftSessionManager:
@@ -111,8 +199,10 @@ class UserWorkspace:
         return {
             "snapshot": self.session.export_session_snapshot(),
             "chat_history": self.chat_history,
-            "audit_logs": self.audit_logs,
             "last_turn_result": self.serialize_turn_result(self.last_turn_result),
+            # kayıtlı bir çalışmanın taslağına devam edilince "kayıtlı" bilgisi korunsun
+            "saved_fingerprint": self.saved_fingerprint,
+            "saved_workspace_name": self.saved_workspace_name,
         }
 
     def work_stage(self) -> int:
@@ -185,7 +275,6 @@ class UserWorkspace:
             raw = json.loads(self.legacy_autosave_path.read_text(encoding="utf-8"))
             self.session.load_session_snapshot(raw.get("snapshot") or {})
             self.chat_history = list(raw.get("chat_history") or [])
-            self.audit_logs = list(raw.get("audit_logs") or [])
             self.autosave()
         except Exception:
             logger.exception("Eski otomatik kayıt taslağa dönüştürülemedi (kullanıcı %s)", self.user.get("id"))
@@ -229,11 +318,14 @@ class UserWorkspace:
         self.autosave()  # açık çalışma varsa son hali kendi taslağına yazılsın
         self.session.load_session_snapshot(raw.get("snapshot") or {})
         self.chat_history = list(raw.get("chat_history") or [])
-        self.audit_logs = list(raw.get("audit_logs") or [])
+        # İşlem geçmişi kullanıcıya aittir; çalışma değişince değiştirilmez (kalıcı dosyadan gelir)
         self.pending_adaptation_madde_id = None
         self.adapting_cascade_ids.clear()
+        self.session_epoch += 1
         self.current_draft_id = fpath.stem
         self.draft_origin = raw.get("origin", "Masadan")
+        self.saved_fingerprint = raw.get("saved_fingerprint")
+        self.saved_workspace_name = raw.get("saved_workspace_name")
         self.last_turn_result = {
             "turn_action": "DRAFT_RESUMED",
             "status_message": f"'{raw.get('name', fpath.stem)}' taslağına kaldığınız yerden devam ediyorsunuz.",
@@ -295,6 +387,7 @@ class UserWorkspace:
         (self.saved_dir / f"{workspace_id}.json").write_text(
             json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
         )
+        self._mark_saved(clean_name)
         return {"workspace_id": workspace_id, "name": clean_name}
 
     def _saved_path(self, workspace_id: str) -> Path:
@@ -309,12 +402,14 @@ class UserWorkspace:
         self.autosave()  # açık çalışma varsa son hali kendi taslağına yazılsın
         self.session.load_session_snapshot(raw.get("snapshot") or {})
         self.chat_history = list(raw.get("chat_history") or [])
-        self.audit_logs = list(raw.get("audit_logs") or [])
+        # İşlem geçmişi kullanıcıya aittir; çalışma değişince değiştirilmez (kalıcı dosyadan gelir)
         self.pending_adaptation_madde_id = None
         self.adapting_cascade_ids.clear()
+        self.session_epoch += 1
         # Kayıtlı çalışmanın çalışma kopyası; aynı kayıt tekrar yüklenirse aynı taslak güncellenir
         self.current_draft_id = f"kayit_{fpath.stem}"[:120]
         self.draft_origin = "Kayıtlı çalışmadan"
+        self._mark_saved(raw.get("name", fpath.stem))
         self.last_turn_result = {
             "turn_action": "WORKSPACE_LOADED",
             "status_message": f"'{raw.get('name', fpath.stem)}' çalışması tüm versiyon geçmişi ve kararlarıyla geri yüklendi.",
@@ -390,6 +485,43 @@ class UserWorkspace:
     # ------------------------------------------------------------------
     # Oturum sıfırlama ve kayıtlar
     # ------------------------------------------------------------------
+    def _work_fingerprint(self) -> str:
+        """Çalışmanın kaydedilen içeriğinin özeti (önbellek, kontrol raporu ve dosya etiketi hariç)."""
+        # Yalnızca içerik: düzenlenmiş sürümler, seçili sürüm, kararlar ve kuyruk. Hangi maddenin açık
+        # olduğu, göz atılan maddelerin boş (yalnız v0) yığınları ve kontrol raporu gezinmedir, sayılmaz.
+        snap = self.session.export_session_snapshot()
+        stacks = {k: v for k, v in (snap.get("version_stacks") or {}).items() if len(v) > 1}
+        for stack in stacks.values():
+            for ver in stack:
+                ver.pop("timestamp", None)
+        content = {
+            "primary_madde_id": snap.get("primary_madde_id"),
+            "primary_approved": snap.get("primary_approved"),
+            "version_stacks": stacks,
+            "active_version_index": {
+                k: v for k, v in (snap.get("active_version_index") or {}).items() if k in stacks
+            },
+            "approved_articles": snap.get("approved_articles"),
+            "package_decisions": snap.get("package_decisions"),
+            "cascade_queue": [
+                {**item, "status": "BEKLIYOR" if item.get("status") == "DUZENLENIYOR" else item.get("status")}
+                for item in (snap.get("cascade_queue") or [])
+            ],
+        }
+        raw = json.dumps(content, ensure_ascii=False, sort_keys=True, default=str)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _mark_saved(self, name: str) -> None:
+        self.saved_fingerprint = self._work_fingerprint()
+        self.saved_workspace_name = name
+
+    def _mark_unsaved(self) -> None:
+        self.saved_fingerprint = None
+        self.saved_workspace_name = None
+
+    def is_work_saved(self) -> bool:
+        return self.saved_fingerprint is not None and self.saved_fingerprint == self._work_fingerprint()
+
     def reset(self) -> None:
         """Masayı boşaltır. Eşiği geçmiş çalışma zaten taslaklarda durduğu için silinmez."""
         self.session.reset_session()
@@ -397,11 +529,17 @@ class UserWorkspace:
         self.last_turn_result = None
         self.pending_adaptation_madde_id = None
         self.adapting_cascade_ids.clear()
+        self.session_epoch += 1
         self.current_draft_id = None
         self.draft_origin = "Masadan"
+        self._mark_unsaved()
 
     def clear_logs(self) -> None:
         self.audit_logs.clear()
+        try:
+            self.logs_path.write_text("", encoding="utf-8")
+        except OSError:
+            logger.exception("İşlem geçmişi temizlenemedi (kullanıcı %s)", self.user.get("id"))
 
     @staticmethod
     def serialize_turn_result(res: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -454,9 +592,7 @@ class UserWorkspace:
         doc_bundle = comp.get("document_bundle") or {}
         total_ms = float((res.get("metrics") or {}).get("total_turn_latency_ms", 0.0))
         next_id = (max((log.get("id", 0) for log in self.audit_logs), default=0)) + 1
-        self.audit_logs.insert(
-            0,
-            {
+        log_entry = {
                 "id": next_id,
                 "timestamp": now_str,
                 "user_email": self.user.get("email"),
@@ -472,8 +608,10 @@ class UserWorkspace:
                 "risk_level": impact.get("risk_level", "DUSUK"),
                 "docx_filename": docx_name,
                 "total_sec": round(total_ms / 1000.0, 2),
-            },
-        )
+        }
+        self.audit_logs.insert(0, log_entry)
+        del self.audit_logs[MAX_LOGS_IN_MEMORY:]
+        self._append_logs([log_entry])  # kalıcı geçmiş: sunucu yeniden başlasa da kaybolmaz
 
     # ------------------------------------------------------------------
     # Ön yüze gönderilen durum paketi
@@ -581,6 +719,8 @@ class UserWorkspace:
             "preselected_article": preselected_info,
             "selected_document_view": selected_doc_view,
             "full_check_report": session.full_check_report,
+            "work_saved": self.is_work_saved(),
+            "saved_workspace_name": self.saved_workspace_name if self.is_work_saved() else None,
             "active_version_index": active_ver_idx,
             "versions": versions_list,
             "comparison_view": comp_serialized,
@@ -631,6 +771,12 @@ class WorkspaceRegistry:
                     doc_index=self.doc_index,
                 )
                 self._workspaces[uid] = ws
+                if user.get("role") == "yonetici":
+                    # Tek kullanıcılı eski sürümün kayıtlı çalışmaları yönetici hesabına bir kez aktarılır
+                    try:
+                        ws.import_legacy_saved_workspaces()
+                    except Exception:
+                        logger.exception("Eski kayıtlı çalışmalar aktarılamadı")
             else:
                 ws.user = user
             return ws

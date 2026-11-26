@@ -318,7 +318,8 @@ table.table{width:100%;border-collapse:collapse;font-size:12.5px}
 .bubble p{margin:0 0 8px}.bubble p:last-child{margin:0}
 .bubble ul{margin:4px 0 10px;padding-left:20px}.bubble li{margin:3px 0}
 .bubble .chips{display:flex;flex-wrap:wrap;gap:6px}
-.bubble.typing{display:flex;align-items:center;gap:9px;color:var(--muted)}
+.bubble.typing,.bubble .typing{display:flex;align-items:center;gap:9px;color:var(--muted)}
+.bubble .chat-live-status{margin-top:8px;font-size:12px}
 .cite{display:inline-block;border:1px solid #e3b9c0;background:#fff;color:var(--red);border-radius:5px;padding:0 5px;margin:0 1px;font-size:10.5px;font-weight:800;line-height:17px;vertical-align:1px;cursor:pointer}
 .cite:hover{background:var(--red);color:#fff;border-color:var(--red)}
 .cite.static{cursor:default}.cite.static:hover{background:#fff;color:var(--red);border-color:#e3b9c0}
@@ -391,3 +392,7 @@ table.table{width:100%;border-collapse:collapse;font-size:12.5px}
   .pdf-page{padding:24px 18px 34px}.viewer-scroll{padding:12px 8px}.focus-card{margin:16px -6px 20px}
   .top-actions .status-text{display:none}
 }
+/* Sohbet akışı: daktilo imleci */
+.type-caret{display:inline-block;width:2px;height:1.05em;margin-left:1px;vertical-align:-2px;background:var(--red);animation:caretBlink 1s steps(1) infinite}
+@keyframes caretBlink{50%{opacity:0}}
+@media (prefers-reduced-motion: reduce){.type-caret{animation:none}}

@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pymupdf as fitz  # PyMuPDF
 
 from src.ingestion.document_parser import DOCUMENT_METADATA_CATALOG
+from src.utils.export_paths import save_with_fallback
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RAW_DATA_DIR = PROJECT_ROOT / "data" / "raw"
@@ -43,16 +44,36 @@ def _find_raw_pdf_path(mevzuat_id: str) -> Optional[Path]:
 
 
 def _get_turkish_fonts() -> Tuple[fitz.Font, fitz.Font]:
-    """Windows sistemindeki Türkçe karakter uyumlu TrueType yazı tiplerini yükler."""
+    """
+    Türkçe karakter uyumlu TrueType yazı tiplerini yükler (H20).
+    Windows, Linux ve macOS'taki yaygın yollar denenir; seçilen yazı tipinin ş, ğ, ı, İ gliflerini
+    gerçekten içerdiği doğrulanır. Hiçbiri yoksa PyMuPDF'in gömülü Helvetica (Nimbus Sans) yazı tipi
+    kullanılır; TextWriter ile gömüldüğünde Türkçe karakterleri doğru basar (1.27 ile doğrulandı).
+    """
     candidates = [
         ("C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"),
         ("C:/Windows/Fonts/calibri.ttf", "C:/Windows/Fonts/calibrib.ttf"),
         ("C:/Windows/Fonts/times.ttf", "C:/Windows/Fonts/timesbd.ttf"),
+        ("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+        ("/Library/Fonts/Arial.ttf", "/Library/Fonts/Arial Bold.ttf"),
+        ("/usr/share/fonts/truetype/msttcorefonts/Arial.ttf", "/usr/share/fonts/truetype/msttcorefonts/Arial_Bold.ttf"),
+        ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+        ("/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf", "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf"),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        ("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf"),
     ]
     for reg_path, bold_path in candidates:
         if Path(reg_path).exists() and Path(bold_path).exists():
-            return fitz.Font(fontfile=reg_path), fitz.Font(fontfile=bold_path)
+            try:
+                reg, bold = fitz.Font(fontfile=reg_path), fitz.Font(fontfile=bold_path)
+            except Exception:
+                continue
+            if all(f.has_glyph(ord(ch)) for f in (reg, bold) for ch in _TURKISH_CHARS):
+                return reg, bold
     return fitz.Font("helv"), fitz.Font("hebo")
+
+
+_TURKISH_CHARS = "şŞğĞıİçÇöÖüÜ"
 
 
 def _clean_search_prefix(text: str, word_count: int = 6) -> str:
@@ -491,7 +512,8 @@ def export_updated_original_pdf(
                 tw.write_text(last_page, color=text_color)
                 y_cursor += line_height
 
-    out_doc.save(str(output_file), garbage=3, deflate=True)
+    # H19: hedef PDF açıksa (kilitli) saat damgalı yeni adla kaydedilir, işlem düşmez
+    saved = save_with_fallback(lambda path: out_doc.save(path, garbage=3, deflate=True), output_file)
     out_doc.close()
     src_doc.close()
-    return str(output_file)
+    return str(saved)
