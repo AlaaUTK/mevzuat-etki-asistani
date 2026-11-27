@@ -84,6 +84,16 @@ class UserWorkspace:
         # İşlem geçmişi kullanıcıya aittir ve diskte tutulur (sunucu yeniden başlasa da silinmez).
         # Her satır bir JSON kaydıdır; yeni kayıt dosyanın sonuna eklenir.
         self.logs_path = self.base_dir / "islem_gecmisi.jsonl"
+        # T6: "Geçmişi temizle" kayıtları silmez; bu kimliğe kadar olan kayıtlar yalnızca ekrandan gizlenir
+        self.logs_hidden_path = self.base_dir / "islem_gecmisi_gizleme.json"
+        # İşlem kaydı ekleme kilidi: masa (ws.lock) dışında çalışan sohbet de kayıt yazar
+        self.log_lock = threading.Lock()
+        self._next_log_id = 1
+        self._logs_hidden_up_to = 0
+        # T3: cevabı beklenen sohbetler; aynı sohbete ikinci mesaj, ilki bitmeden kabul edilmez
+        self.chats_in_progress: set[str] = set()
+        # T1: yeni giriş masa meşgulken geldiyse, masa ilk boşaldığında sıfırlanır
+        self.fresh_pending = False
         for d in (self.exports_dir, self.saved_dir, self.drafts_dir, self.chats_dir):
             d.mkdir(parents=True, exist_ok=True)
 
@@ -120,8 +130,21 @@ class UserWorkspace:
     # İşlem geçmişi (kalıcı, kullanıcıya özel)
     # ------------------------------------------------------------------
     def _load_logs(self) -> List[Dict[str, Any]]:
-        """Diskteki işlem geçmişini yükler; en yeni kayıt en başta olacak şekilde döndürür."""
+        """
+        Diskteki işlem geçmişini yükler; en yeni kayıt en başta olacak şekilde döndürür.
+        Ekrandan gizlenmiş kayıtlar (T6) dosyada kalır ama listeye alınmaz. Kayıt kimlik sayacı
+        dosyadaki TÜM kayıtlardan hesaplanır; böylece gizlemeden sonra kimlikler baştan başlamaz.
+        """
+        self._logs_hidden_up_to = 0
+        if self.logs_hidden_path.exists():
+            try:
+                self._logs_hidden_up_to = int(
+                    json.loads(self.logs_hidden_path.read_text(encoding="utf-8")).get("hidden_up_to_id", 0)
+                )
+            except (OSError, ValueError, json.JSONDecodeError):
+                logger.warning("Geçmiş gizleme dosyası okunamadı (kullanıcı %s)", self.user.get("id"))
         if not self.logs_path.exists():
+            self._next_log_id = max(1, self._logs_hidden_up_to + 1)
             return []
         logs: List[Dict[str, Any]] = []
         try:
@@ -135,8 +158,21 @@ class UserWorkspace:
                     logger.warning("İşlem geçmişinde bozuk satır atlandı (kullanıcı %s)", self.user.get("id"))
         except OSError:
             logger.exception("İşlem geçmişi okunamadı (kullanıcı %s)", self.user.get("id"))
+        max_id = max((int(log.get("id", 0) or 0) for log in logs), default=0)
+        self._next_log_id = max(max_id, self._logs_hidden_up_to) + 1
+        logs = [log for log in logs if int(log.get("id", 0) or 0) > self._logs_hidden_up_to]
         logs.reverse()
         return logs[:MAX_LOGS_IN_MEMORY]
+
+    def add_log(self, entry: Dict[str, Any]) -> Dict[str, Any]:
+        """Kayda kimlik verir, bellekteki listeye ve kalıcı dosyaya ekler (iş parçacığı güvenli)."""
+        with self.log_lock:
+            entry = {"id": self._next_log_id, **entry}
+            self._next_log_id += 1
+            self.audit_logs.insert(0, entry)
+            del self.audit_logs[MAX_LOGS_IN_MEMORY:]
+            self._append_logs([entry])  # kalıcı geçmiş: sunucu yeniden başlasa da kaybolmaz
+        return entry
 
     def _append_logs(self, entries: List[Dict[str, Any]]) -> None:
         """Kayıtları dosyanın sonuna ekler (eskiden yeniye sırayla)."""
@@ -172,13 +208,11 @@ class UserWorkspace:
                 copied += 1
             imported_logs.extend(reversed(list(raw.get("audit_logs") or [])))  # dosyada eskiden yeniye
         if imported_logs:
-            next_id = (max((log.get("id", 0) for log in self.audit_logs), default=0)) + 1
             for entry in imported_logs:
                 entry = dict(entry)
-                entry["id"] = next_id
+                entry.pop("id", None)
                 entry.setdefault("kaynak", "Eski sürümden aktarıldı")
-                next_id += 1
-                self._append_logs([entry])
+                self.add_log(entry)
             self.audit_logs = self._load_logs()
         try:
             marker.write_text(datetime.now().isoformat(), encoding="utf-8")
@@ -535,11 +569,110 @@ class UserWorkspace:
         self._mark_unsaved()
 
     def clear_logs(self) -> None:
-        self.audit_logs.clear()
-        try:
-            self.logs_path.write_text("", encoding="utf-8")
-        except OSError:
-            logger.exception("İşlem geçmişi temizlenemedi (kullanıcı %s)", self.user.get("id"))
+        """
+        T6: İşlem geçmişi denetim izidir, silinmez. Kayıtlar dosyada kalır; yalnızca o ana kadarki
+        kayıtlar ekrandan gizlenir. Gizleme işleminin kendisi de geçmişe yazılır.
+        """
+        marker = self.add_log(
+            {
+                "timestamp": datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
+                "user_email": self.user.get("email"),
+                "user_query": "[Geçmiş ekrandan gizlendi]",
+                "turn_action": "LOGS_HIDDEN",
+                "target_madde_id": "-",
+                "target_mevzuat": "-",
+                "gerekce": "Kullanıcı işlem geçmişini ekrandan temizledi; kayıtlar dosyada saklanmaya devam ediyor.",
+            }
+        )
+        with self.log_lock:
+            self._logs_hidden_up_to = int(marker["id"])
+            try:
+                self.logs_hidden_path.write_text(
+                    json.dumps(
+                        {"hidden_up_to_id": self._logs_hidden_up_to, "hidden_at": datetime.now().isoformat(timespec="seconds")}
+                    ),
+                    encoding="utf-8",
+                )
+            except OSError:
+                logger.exception("Geçmiş gizleme bilgisi yazılamadı (kullanıcı %s)", self.user.get("id"))
+            self.audit_logs.clear()
+
+    def record_chat(self, question: str, reply: Dict[str, Any], conversation_id: str) -> None:
+        """T5: Mevzuat Sohbeti soruları da kullanıcının işlem geçmişine yazılır."""
+        sources = reply.get("kaynaklar") or []
+        self.add_log(
+            {
+                "timestamp": datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
+                "user_email": self.user.get("email"),
+                "user_query": f"[Sohbet] {question[:500]}",
+                "turn_action": f"CHAT_{reply.get('niyet') or 'CEVAP'}",
+                "target_madde_id": "-",
+                "target_mevzuat": "-",
+                "version_label": "-",
+                "conflict_level": "UYUMLU",
+                "ihlal_edilen_ust_norm": "Yok",
+                "gerekce": (reply.get("content") or "")[:300],
+                "impact_score": 0,
+                "risk_level": "DUSUK",
+                "docx_filename": None,
+                "total_sec": round(float((reply.get("metrics") or {}).get("total_ms", 0.0)) / 1000.0, 2),
+                "conversation_id": conversation_id,
+                "source_count": len(sources),
+            }
+        )
+
+    # ------------------------------------------------------------------
+    # T3: sohbet mesajlarının güvenli eklenmesi
+    # ------------------------------------------------------------------
+    def begin_chat(self, conversation_id: str) -> bool:
+        """Sohbet için cevap üretimi başlatır; aynı sohbette süren bir cevap varsa False döner."""
+        with self.chat_lock:
+            if conversation_id in self.chats_in_progress:
+                return False
+            self.chats_in_progress.add(conversation_id)
+            return True
+
+    def end_chat(self, conversation_id: str) -> None:
+        with self.chat_lock:
+            self.chats_in_progress.discard(conversation_id)
+
+    def append_chat_messages(self, base_conv: Dict[str, Any], new_messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Mesajları sohbetin DİSKTEKİ son haline ekleyip kaydeder (okuma-ekleme-yazma tek kilit altında).
+        Eskiden cevap beklenirken okunan eski kopya kaydediliyordu; arada eklenen mesajlar kayboluyordu.
+        """
+        fpath = self._chat_path(base_conv["conversation_id"])
+        with self.chat_lock:
+            conv = base_conv
+            if fpath.exists():
+                try:
+                    conv = json.loads(fpath.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    logger.warning("Sohbet dosyası okunamadı, bellekteki kopya kullanılıyor: %s", fpath.name)
+            conv.setdefault("messages", []).extend(new_messages)
+            conv["updated_at"] = datetime.now().strftime("%d.%m.%Y %H:%M")
+            tmp = fpath.with_suffix(".tmp")
+            tmp.write_text(json.dumps(conv, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+            tmp.replace(fpath)
+        return conv
+
+    def update_chat_message(self, conversation_id: str, message_index: int, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Sohbetin diskteki son halinde tek bir mesajın alanlarını günceller (ör. öneri durumu)."""
+        fpath = self._chat_path(conversation_id)
+        with self.chat_lock:
+            if not fpath.exists():
+                return None
+            conv = json.loads(fpath.read_text(encoding="utf-8"))
+            msgs = conv.get("messages") or []
+            if 0 <= message_index < len(msgs):
+                target = msgs[message_index].get("proposal")
+                if isinstance(target, dict):
+                    target.update(fields)
+            conv["updated_at"] = datetime.now().strftime("%d.%m.%Y %H:%M")
+            tmp = fpath.with_suffix(".tmp")
+            tmp.write_text(json.dumps(conv, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+            tmp.replace(fpath)
+        return conv
 
     @staticmethod
     def serialize_turn_result(res: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -591,9 +724,7 @@ class UserWorkspace:
         )
         doc_bundle = comp.get("document_bundle") or {}
         total_ms = float((res.get("metrics") or {}).get("total_turn_latency_ms", 0.0))
-        next_id = (max((log.get("id", 0) for log in self.audit_logs), default=0)) + 1
         log_entry = {
-                "id": next_id,
                 "timestamp": now_str,
                 "user_email": self.user.get("email"),
                 "user_query": user_text,
@@ -609,9 +740,7 @@ class UserWorkspace:
                 "docx_filename": docx_name,
                 "total_sec": round(total_ms / 1000.0, 2),
         }
-        self.audit_logs.insert(0, log_entry)
-        del self.audit_logs[MAX_LOGS_IN_MEMORY:]
-        self._append_logs([log_entry])  # kalıcı geçmiş: sunucu yeniden başlasa da kaybolmaz
+        self.add_log(log_entry)
 
     # ------------------------------------------------------------------
     # Ön yüze gönderilen durum paketi

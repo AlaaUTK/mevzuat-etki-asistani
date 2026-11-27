@@ -1,127 +1,370 @@
-# Mevzuat Copilot v2.1 — Mevzuat Etki Analizi ve Düzenleme Asistanı
+# Mevzuat Etki Analizi ve Düzenleme Asistanı (Mevzuat Copilot)
 
-**Mevzuat Copilot v2.0**, Türk yükseköğretim mevzuatı ve **Normlar Hiyerarşisi** (2547 Sayılı Kanun $\rightarrow$ YÖK Çerçeve Yönetmeliği $\rightarrow$ Üniversite Yönetmelikleri $\rightarrow$ Senato Yönerge ve Esasları) çerçevesinde mevzuat değişikliklerini denetleyen, üst norm ihlallerini (**Kırmızı Duvar**) engelleyen, alt yönergelerdeki zincirleme (**Domino**) etkiyi otomatik uyarlayan ve resmi Word (`.docx`) / yerinde güncellenmiş PDF (`.pdf`) çıktıları üreten yapay zeka destekli Web IDE platformudur.
+ODTÜ'nün eğitim-öğretim mevzuatında değişiklik hazırlamak için yapay zekâ destekli bir çalışma alanı. Kullanıcı bir maddede yapmak istediği değişikliği günlük dille yazar. Sistem:
 
----
+- resmi mevzuat diliyle taslağı hazırlar,
+- taslağı 2547 sayılı Kanun ve YÖK düzenlemeleriyle karşılaştırır, üst norma aykırıysa engeller,
+- değişiklikten etkilenen bağlı maddeleri bulur ve onlar için uyum taslağı önerir,
+- sonucu Word ve PDF olarak verir.
 
-## v2.1 ile Gelenler (23.11.2026)
+Ayrıca mevzuat hakkında kaynak gösterimli soru-cevap yapılabilen bir **Mevzuat Sohbeti** vardır.
 
-- **Kullanıcı girişi ve çok kullanıcılı çalışma:** Her kullanıcı kendi hesabıyla giriş yapar; taslakları, kararları, kayıtlı çalışmaları ve Word/PDF çıktıları yalnızca kendisine aittir (`data/users/<kullanıcı_id>/`). Bir kullanıcının uzun süren yapay zekâ işlemi diğer kullanıcıları bekletmez.
-- **Yeni kurumsal arayüz:** Giriş ekranı, sol menü ve sayfalar: Genel Bakış, Mevzuat Sohbeti, Değişiklik Masası (6 adımlı rehberli akış), Etki Analizi, Kontrol ve Çıktılar, Mevzuat Kütüphanesi, Çalışmalarım.
-
-## v2.2 ile Gelenler (24.11.2026)
-
-- **Mevzuat Sohbeti:** ODTÜ ve YÖK mevzuatı hakkında kaynak gösterimli soru-cevap (`src/agents/chat_agent.py`).
-  - Takip soruları ("peki lisansüstünde?") sohbet geçmişiyle birlikte tek başına anlaşılır bir soruya çevrilir; önceki cevabın kaynakları bağlamda tutulur.
-  - Cevaplardaki her iddia `[K1]` gibi bir etiketle kaynak maddeye bağlanır; etikete tıklayınca maddenin tam metni açılır. Arama sonuçlarında olmayan etiketler cevaptan atılır.
-  - **Fikir danışma:** "Şu maddeyi şöyle değiştirsek ne olur?" sorularında maddenin kilit durumu, dayandığı üst normlar ve ona atıf yapan (etkilenebilecek) maddeler değerlendirilir; sonuç *Yapılabilir / Dikkat / Uygun değil* olarak verilir. Kullanıcı "evet" derse ya da düğmeye basarsa değişiklik **Değişiklik Masası'nda yeni bir çalışma** olarak başlatılır ve ilk taslak üretilir. Kanun / YÖK maddeleri için bu öneri çıkmaz.
-  - Sohbetler kullanıcıya özeldir (`data/users/<id>/chats/`).
-  - Değerlendirme seti: `python -m src.agents.test_chat_agent` (arama isabeti), `--tam` ile LLM senaryoları.
-- **Taslak sistemi:** En az bir değişiklik yazılmış (3. aşamayı tamamlamış) her çalışma otomatik olarak *taslak* olarak saklanır (`data/users/<id>/drafts/`). Sunucu açılışında ve her girişte masa boş başlar; **Yarım kalan taslaklarınız** listesinden kaldığınız yerden devam edebilir ya da yeni bir değişiklik başlatabilirsiniz. Elle "Kaydet" ile oluşturulan adlandırılmış kayıtlar ayrıca durur.
-- **Belge seçim ekranı:** Komut kutusu üste, belgeyi elle seçme alanı alta alındı.
-- **Not dönüşüm tabloları:** YÖK ve ODTÜ 4'lük → 100'lük tabloları külliyata eklendi; not içeren sorularda ve değişikliklerde karşılık tablodan kesin hesaplanır (ayrıntı: *Mevzuat Külliyatı* bölümü).
-- **Rerank düzeltmesi:** 2547'nin çok uzun maddeleri reranker'ın 4096 token sınırını aşıp aramayı 400 hatasıyla düşürüyordu; uzun maddelerden artık yalnızca soruyla ilgili cümleler gönderiliyor (`src/utils/text_excerpt.py`).
-
-### Hesap yönetimi
-
-- `.env` içinde `ALLOW_REGISTRATION=true` ise giriş ekranındaki **Hesap oluştur** sekmesiyle kayıt olunabilir. Sistemde açılan **ilk hesap otomatik olarak yönetici** olur.
-- Komut satırından: `python -m app.manage_users olustur --email ad@metu.edu.tr --ad "Ad Soyad" [--yonetici]`, `python -m app.manage_users listele`, `python -m app.manage_users sifre --email ...`
-- Şifreler `scrypt` ile özetlenerek `data/app/app.db` (SQLite) içinde saklanır; oturum çerezi HttpOnly ve SameSite=Strict'tir.
-
-## Temel Özellikler
-
-- **4 Ajanlı Yapay Zeka Mimarisi:**
-  1. **Niyet ve Madde Konumlandırıcı (`IntentLocatorAgent`):** Doğal dil talimatından hedef mevzuat, madde numarası, geri alma (undo) ve etki analizi niyetini çözer.
-  2. **Hiyerarşi Denetçisi — "Kırmızı Duvar" (`ConflictAuditorAgent`):** Değişiklik talebini Kanun ve YÖK Yönetmeliğindeki emredici süre, sayı ve hak sınırlarıyla karşılaştırır; üst norm ihlali varsa mevcut taslağı bozmadan işlemi durdurur.
-  3. **Etkileşimli Hukuki Müzakereci (`InteractiveAdvisorAgent`):** Kırmızı Duvar engeli durumunda üst normlara uygun 2–3 somut alternatif öneri sunar.
-  4. **Resmi Mevzuat Yazarı (`LegalDrafterAgent`):** Türk mevzuat yazım tekniğine uygun artımlı madde taslakları ve alt norm intibak önerileri üretir.
-- **Yan Yana PDF Mizanpaj Önizleme ve Manuel Düzenleme:** Solda yürürlükteki orijinal metin (`v0`), sağda versiyonlu taslak (`v1, v2...`) kelime bazlı fark vurgularıyla sunulur; sağ metin doğrudan klavyeyle düzenlenip üst norm denetiminden geçirilebilir.
-- **Domino Etkisi ve Arka Plan Uyumlaştırma Kuyruğu:** Ana madde onaylandığında bağlı alt yönerge maddeleri otomatik listelenir ve arka planda paralel olarak uyumlaştırılır.
-- **Canlı Mevzuat İlişki Grafı:** 36 mevzuat belgesi arasındaki 211 atıf bağlantısını norm seviyelerine göre renklendirilmiş etkileşimli ağ haritası olarak görüntüler; düğüme tıklayarak doğrudan ilgili madde açılabilir.
-- **4 Sekmeli Bütün Mevzuat Kontrolü:**
-  1. *Çapraz Mevzuat ve Hiyerarşi Denetimi* (yan yana alt-üst norm uyumsuzluk tespiti ve tek tıkla uyumlaştırma)
-  2. *Değişikliklerin İşlendiği Tam Belge Son Hali* (A4 tam belge önizlemesi)
-  3. *Geçici Madde (İntibak Hükmü) Önerisi* (kazanılmış hakların korunması)
-  4. *Resmi Senato Sunum Özeti ve Genel Gerekçe*
-- **Resmi Çıktılar ve Çalışma Kaydetme:**
-  - 3 sütunlu Resmi Karşılaştırma Cetveli (`.docx`)
-  - Değişiklikler işlenmiş Tam Belge Word (`.docx`)
-  - Orijinal PDF mizanpajını koruyarak yerinde güncellenmiş PDF (`.pdf` - Beta)
-  - Oturum çalışmalarını isim vererek kaydetme ve kaldığınız yerden geri yükleme.
+Sistem çok kullanıcılıdır. Her kullanıcı kendi hesabıyla girer. Taslakları, sohbetleri, kayıtları ve çıktıları yalnızca kendisine aittir.
 
 ---
 
-## Mevzuat Külliyatı (36 Belge / 900 Madde / 211 Atıf Bağlantısı)
+## İçindekiler
 
-`data/raw/` altında orijinal PDF belgeleri, `data/processed/` altında bunlardan üretilen işlenmiş veri seti bulunur:
-belge başına bir JSON, `citations_graph.json` (atıf grafı ve belge hiyerarşisi), `embeddings.npy` + `embeddings_index.json` (madde vektörleri).
+1. [Kurulum ve çalıştırma](#kurulum-ve-çalıştırma)
+2. [Arayüz](#arayüz)
+3. [Değişiklik akışı](#değişiklik-akışı)
+4. [Mevzuat Sohbeti](#mevzuat-sohbeti)
+5. [Mevzuat külliyatı](#mevzuat-külliyatı)
+6. [Mimari](#mimari)
+7. [Hesaplar ve güvenlik](#hesaplar-ve-güvenlik)
+8. [Verilerin tutulduğu yerler](#verilerin-tutulduğu-yerler)
+9. [Testler](#testler)
+10. [Bilinen sınırlamalar](#bilinen-sınırlamalar)
+11. [Dizin yapısı](#dizin-yapısı)
 
-| Seviye | Tür | Belgeler | Sistemde |
+---
+
+## Kurulum ve çalıştırma
+
+**Gereksinimler**
+- Python 3.14 (sistem bu sürümle test edilmiştir)
+- İnternet erişimi:
+  - Yapay zekâ modelleri Evren API üzerinden uzakta çalışır. Bilgisayara model indirmek ya da GPU gerekmez.
+  - Bağlantı grafı kütüphanesi (vis-network) unpkg.com'dan yüklenir.
+
+Veritabanı sunucusu ya da Docker gerekmez. Arama, atıf grafı ve kullanıcı verileri yerel dosyalarda tutulur.
+
+### Windows (tek tık)
+
+**`run.bat`** dosyasına çift tıklayın.
+
+- İlk çalıştırmada `venv` sanal ortamı oluşturulur. Kütüphaneler `requirements.lock` içindeki test edilmiş sürümleriyle kurulur.
+- `.env` yoksa `.env.example`'dan oluşturulur.
+- 8501 portunda kalmış eski bir sunucu varsa kapatılır.
+- Sunucu başlar ve tarayıcıda `http://127.0.0.1:8501` açılır.
+
+Kapatmak için terminal penceresinde `Ctrl+C` tuşlarına basın ya da pencereyi kapatın.
+
+### Manuel kurulum (Linux / macOS / terminal)
+
+```bash
+python -m venv venv
+source venv/bin/activate            # Windows: venv\Scripts\activate
+pip install -r requirements.txt -c requirements.lock
+cp .env.example .env                # EVREN_API_KEY değerini girin
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8501
+```
+
+> Sunucu **tek süreçle** çalışmalıdır; `--workers` vermeyin. Kullanıcı çalışma alanları, kilitler ve giriş sayaçları bellekte tutulur.
+>
+> `--reload` yalnızca geliştirme içindir. Her yeniden başlatma, süren işlemleri ve sayaçları sıfırlar.
+
+### İlk çalıştırma
+
+1. **`.env` dosyasını doldurun.** En az `EVREN_API_KEY` girilmelidir.
+2. **İlk hesabı açın.** Sistemde açılan ilk hesap otomatik olarak **yönetici** olur. İki yol var:
+   - giriş ekranındaki **Hesap oluştur** sekmesi (`ALLOW_REGISTRATION=true` iken),
+   - komut satırı: `python -m app.manage_users olustur --email ad@metu.edu.tr --ad "Ad Soyad" --yonetici`
+3. **Kaydı kapatın (önerilir).** Hesapları yalnızca yönetici açsın istiyorsanız `.env` içinde `ALLOW_REGISTRATION=false` yapıp sunucuyu yeniden başlatın. Diğer hesapları `manage_users olustur` ile açın.
+4. **Çalıştığını doğrulayın.** `http://127.0.0.1:8501/health` adresi `{"durum": "ok", ...}` döndürmelidir.
+
+### `.env` ayarları
+
+| Ayar | Varsayılan | Açıklama |
+|---|---|---|
+| `EVREN_API_KEY` | — | Evren API anahtarı (zorunlu) |
+| `EVREN_BASE_URL` | `https://evren-llmapi.ssyz.org.tr/v1` | API adresi |
+| `MODEL_LLM` | `gemma-4-31b` | Taslak, denetim ve sohbet modeli |
+| `MODEL_EMBEDDING` | `qwen3-embedding-8b` | Madde vektörleri (4096 boyut) |
+| `MODEL_RERANKER` | `qwen3-reranker-8b` | Arama sonuçlarını yeniden sıralama |
+| `ALLOW_REGISTRATION` | `true` | Giriş ekranından kendi kendine kayıt. `false` iken hesaplar yalnızca `manage_users` ile açılır |
+| `SESSION_TTL_HOURS` | `12` | Girişten sonra oturumun açık kalacağı süre (saat) |
+| `COOKIE_SECURE` | `false` | Sunucu HTTPS arkasındaysa `true` yapın: çerez yalnızca şifreli bağlantıda gider, HSTS başlığı eklenir |
+| `ENABLE_API_DOCS` | `false` | `/docs`, `/redoc` ve `/openapi.json` sayfalarını açar; yalnızca geliştirmede kullanın |
+| `SURREALDB_*` | — | Opsiyonel SurrealDB modu için; varsayılan yerel modda kullanılmaz |
+
+Ayar değişikliği, sunucu yeniden başlatılınca geçerli olur.
+
+### Sağlık kontrolü
+
+`GET /health` giriş gerektirmez.
+- Veritabanı okunabiliyor ve külliyat yüklüyse `200` döner, değilse `503` döner.
+- LLM'i çağırmaz ve kullanıcı bilgisi döndürmez.
+
+---
+
+## Arayüz
+
+| Sayfa | İçerik |
+|---|---|
+| **Genel Bakış** | Devam eden çalışma ve hangi adımda kaldığı, son kayıtlı çalışmalar, hızlı başlangıç |
+| **Mevzuat Sohbeti** | Mevzuat hakkında kaynak gösterimli soru-cevap ve değişiklik fikri danışma |
+| **Değişiklik Masası** | 6 adımlı rehberli değişiklik akışı (aşağıda) |
+| **Etki Analizi** | Açık maddenin dayandığı üst normlar, ona doğrudan ve dolaylı bağlı maddeler, etkileşimli atıf grafı |
+| **Kontrol ve Çıktılar** | Son kontrol raporu: sonuç, değişen belgeler, geçiş hükmü, Senato özeti; Word/PDF indirme |
+| **Mevzuat Kütüphanesi** | 36 belgenin tam metni, madde madde |
+| **Çalışmalarım** | Yarım kalan taslaklar, adlandırılmış kayıtlı çalışmalar, işlem geçmişi |
+
+---
+
+## Değişiklik akışı
+
+Değişiklik Masası altı adımdan oluşur:
+
+1. **Mevzuat seç**
+   - Değişikliği doğrudan yazabilirsiniz ("Lisans yönetmeliğinin 35. maddesine ... ekle"). Belge ve madde metinden çözülür.
+   - Ya da belgeyi elle seçebilirsiniz.
+2. **Madde seç**
+   - Hedef belirsizse sistem madde açmaz. "Hangi maddeyi kastettiniz?" diye sorar ve aramayla bulunan 3 aday önerir.
+3. **Değişikliği yaz**
+   - Talimat günlük dille yazılır; LLM resmi mevzuat diliyle taslak üretir.
+   - Taslak kaydedilmeden önce **üretilen metnin kendisi** üst normlarla karşılaştırılır.
+   - Her düzenleme yeni bir sürüm oluşturur (v1, v2, ...). Sürümler arasında geçilebilir, geri alınabilir, ileri alınabilir.
+   - Taslak doğrudan klavyeyle de düzenlenebilir. Elle yapılan düzenleme de denetimden geçer.
+   - Metinden bir parça seçilerek yalnızca o kısım için talimat verilebilir.
+   - Solda yürürlükteki metin, sağda taslak durur; farklar kelime düzeyinde vurgulanır.
+4. **Taslağı onayla**
+   - Ana madde onaylanır ya da orijinal hali korunur.
+5. **Bağlı maddeler**
+   - Onaylanan maddeye atıf yapan maddeler listelenir.
+   - Her biri için arka planda uyum taslağı hazırlanır (aynı anda en fazla 2 madde). Bu taslaklar da denetimden geçer.
+   - Kullanıcı her öneriyi onaylar ya da reddeder.
+6. **Kontrol ve çıktı**
+   - **Bütün Mevzuat Kontrolü** onaylanan her metni gerçek denetim sonucuna göre işaretler: *Uyumlu / Uyarı / İhlal / Denetlenmedi*.
+   - Ana maddede değişen süre ve sayıların alt maddelerde eski değeriyle kalıp kalmadığına da bakar.
+   - Gerekirse kazanılmış hakları koruyan bir **geçici madde** önerilir.
+   - Senato'ya sunulacak özet ve gerekçe hazırlanır.
+
+### Kırmızı Duvar
+
+Talimat ya da üretilen metin, Kanun veya YÖK düzenlemesindeki emredici bir sınırı aşıyorsa işlem durdurulur (örnek: ek sınav hakkını üçe çıkarmak, 2547 m.44). Mevcut taslak bozulmaz ve kullanıcıya üst norma uygun alternatifler önerilir. Açık bir sınır ihlali içeren talimatlarda taslak hiç yazdırılmaz.
+
+Kanun ve YÖK belgeleri (seviye 1–2) kilitlidir. ODTÜ bunları değiştiremez; bu kural hem sunucuda hem arayüzde uygulanır.
+
+### Taslaklar ve kayıtlar
+
+- En az bir değişiklik yazılmış her çalışma otomatik olarak **taslak** olarak saklanır.
+- Her girişte masa boş açılır. Kullanıcı **Yarım kalan taslaklar** listesinden kaldığı yerden devam eder ya da yeni bir değişikliğe başlar.
+- **Çalışmayı kaydet** ile adlandırılmış kayıt oluşturulur. Çalışma son kayıttan beri değişmediyse düğme "✓ Çalışma kayıtlı" gösterir.
+- İşlem geçmişi kullanıcıya özeldir ve kalıcıdır. "Geçmişi temizle" kayıtları silmez, yalnızca ekranda gizler.
+
+### Çıktılar
+
+| Dosya | Ne zaman | İçerik |
+|---|---|---|
+| `degisiklik_paketi_*.docx` | Her karardan sonra güncellenir | Onaylanan bütün maddelerin 3 sütunlu karşılaştırma cetveli (mevcut metin, önerilen metin, gerekçe) |
+| `guncellenmis_tam_belge_<belge>_*.docx` | Her karardan sonra güncellenir | Değişikliklerin işlendiği tam belge |
+| `guncellenmis_orijinal_<belge>_*.pdf` | Her karardan sonra güncellenir | Orijinal PDF'in değişen maddeleri güncellenmiş hali (beta) |
+| `kontrol_*` | Bütün Mevzuat Kontrolü'nde | Kontrol anındaki tam belge Word ve PDF'i |
+
+Dosya adlarında çalışmaya özgü bir etiket bulunur. Aynı adlı dosya Word'de açık olduğu için yazılamazsa, saat damgalı yeni bir adla kaydedilir.
+
+---
+
+## Mevzuat Sohbeti
+
+ODTÜ ve YÖK mevzuatı hakkında soru-cevap.
+
+- **Kaynak gösterimi:** Cevaptaki her iddia `[K1]` gibi bir etiketle kaynak maddeye bağlanır. Etikete tıklayınca maddenin tam metni açılır. Arama sonuçlarında olmayan etiketler cevaptan atılır.
+- **Takip soruları:** "Peki lisansüstünde?" gibi takip soruları, sohbet geçmişiyle birlikte tek başına anlaşılır bir soruya çevrilir. Önceki cevabın kaynakları bağlamda tutulur.
+- **Akışlı cevap:** Cevap tamamı beklenmeden, yazıldıkça ekrana gelir (Server-Sent Events).
+- **Fikir danışma:**
+  - "Şu maddeyi şöyle değiştirsek ne olur?" sorularında sistem şunlara bakar: maddenin kilit durumu, dayandığı üst normlar, ona atıf yapan maddeler.
+  - Sonuç *Yapılabilir / Dikkat / Uygun değil* olarak verilir.
+  - Kullanıcı onaylarsa değişiklik Değişiklik Masası'nda yeni bir çalışma olarak başlatılır ve ilk taslak üretilir.
+- **Not dönüşümü:** Soruda 4'lük not geçerse 100'lük karşılığı YÖK ya da ODTÜ tablosundan kesin olarak hesaplanır. YÖK Geçiş Yönetmeliği m.7(6) gereği geçiş, çift ana dal ve yan dal sınırlarında YÖK tablosu kullanılır.
+- **Eşzamanlılık:** Bir kullanıcı aynı anda en fazla 2 soruya cevap ürettirebilir. Aynı sohbette cevap beklenirken yeni soru gönderilemez.
+
+---
+
+## Mevzuat külliyatı
+
+36 belge, 900 madde, 211 atıf bağlantısı.
+
+| Seviye | Tür | Belgeler | Durum |
 |---|---|---|---|
-| 1 | Kanun | 2547 Sayılı Yükseköğretim Kanunu (199 yürürlükteki madde; ek ve geçici maddeler dahil) | Kilitli |
-| 2 | Cumhurbaşkanlığı / YÖK düzenlemesi | Mevzuat Hazırlama Usul ve Esasları Yönetmeliği; YÖK Geçiş, Lisansüstü, Yabancı Dil, Farabi ve Yurt Dışı Ortak Programlar yönetmelikleri; YÖK 7143 ve 7417 uygulama esasları; YÖK 4'lük → 100'lük not dönüşüm tablosu | Kilitli |
+| 1 | Kanun | 2547 sayılı Yükseköğretim Kanunu (ek ve geçici maddeler dahil) | Kilitli |
+| 2 | Cumhurbaşkanlığı / YÖK düzenlemesi | Mevzuat Hazırlama Usul ve Esasları Yönetmeliği; YÖK Geçiş, Lisansüstü, Yabancı Dil, Farabi ve Yurt Dışı Ortak Programlar yönetmelikleri; YÖK 7143 ve 7417 uygulama esasları; YÖK not dönüşüm tablosu | Kilitli |
 | 3 | ODTÜ yönetmeliği | Lisans, Lisansüstü, Temel İngilizce Birimi, Meslek Yüksekokulu | Düzenlenebilir |
-| 4 | ODTÜ yönerge / esas / Senato kararı | 22 belge (ODTÜ not dönüşüm tablosu dahil; yatay ve dikey geçiş, çift ana dal, yan dal, değişim, yaz okulu, bütünleme, özel öğrenci, başarı sıralamaları, yurt dışından öğrenci kabulü, af uygulama esasları vb.) | Düzenlenebilir |
+| 4 | ODTÜ yönerge, esas ve Senato kararı | 22 belge: yatay ve dikey geçiş, çift ana dal, yan dal, değişim, yaz okulu, bütünleme, özel öğrenci, başarı sıralamaları, yurt dışından öğrenci kabulü, af uygulama esasları, ODTÜ not dönüşüm tablosu vb. | Düzenlenebilir |
 
-Seviye 1–2 belgeler ODTÜ tarafından değiştirilemez; bu kilit belge JSON'undaki `degistirilemez` alanından okunur ve hem sunucuda hem arayüzde uygulanır.
+- **Kaynak PDF'ler:** `data/raw/`
+- **İşlenmiş veri:** `data/processed/`
+  - belge başına bir JSON
+  - `citations_graph.json`: atıf grafı ve belge hiyerarşisi
+  - `embeddings.npy` ve `embeddings_index.json`: madde vektörleri
+- **Kilit bilgisi:** belge JSON'undaki `degistirilemez` alanından okunur.
 
 ### Veri setini yeniden üretme
 
 ```bash
 python -m src.ingestion.build_corpus            # ayrıştırma + atıf grafı + embedding (değişmeyen maddeler yeniden hesaplanmaz)
-python -m src.ingestion.build_corpus --force    # tüm embedding'leri sıfırdan üret
+python -m src.ingestion.build_corpus --force    # bütün embedding'leri sıfırdan üret
 ```
 
-Yeni bir belge eklemek için PDF'i `data/raw/` altına koyun ve `src/ingestion/document_parser.py` içindeki `DOCUMENT_METADATA_CATALOG` sözlüğüne bir satır ekleyin (kimlik, ad, norm türü ve seviyesi). Katalogda olmayan dosyalar uyarıyla atlanır.
+**Yeni belge eklemek için:**
+1. PDF'i `data/raw/` altına koyun.
+2. `src/ingestion/document_parser.py` içindeki `DOCUMENT_METADATA_CATALOG` sözlüğüne bir satır ekleyin: kimlik, ad, norm türü ve seviyesi.
 
-**Not dönüşüm tabloları** (`35_odtu_not_donusum_tablosu.pdf`, `36_yok_not_donusum_tablosu.pdf`) madde metni olmadığı için `src/ingestion/grade_tables.py` ile ayrıca işlenir: PDF'teki karışık sütunlardan (4'lük, 100'lük) çiftleri çıkarılır, eksiksiz ve artan olduğu doğrulanır (doğrulama geçmezse derleme durur), 0,50'lik aralıklar halinde aranabilir belge ve `data/reference/not_donusum_tablolari.json` sayısal tablo olarak yazılır. Sohbet ajanı ve Kırmızı Duvar denetçisi, metinde 4'lük not geçtiğinde karşılığı bu tablodan **kesin** hesaplar (`src/utils/grade_conversion.py`); YÖK Geçiş Yönetmeliği m.7(6) gereği geçiş, çift anadal ve yan dal sınırları YÖK tablosuyla değerlendirilir.
+Katalogda olmayan dosyalar uyarıyla atlanır.
+
+**Not dönüşüm tabloları** madde metni içermediği için `src/ingestion/grade_tables.py` ile ayrıca işlenir:
+- 4'lük ve 100'lük çiftler PDF'ten çıkarılır.
+- Tablonun eksiksiz ve artan olduğu doğrulanır. Doğrulama geçmezse derleme durur.
+- Sayısal tablo `data/reference/not_donusum_tablolari.json` dosyasına yazılır.
 
 ---
 
-## Kurulum ve Çalıştırma (Windows — Tek Tık)
+## Mimari
 
-> **Not:** Tüm yapay zeka modelleri (`gemma-4-31b`, `qwen3-embedding-8b`, `qwen3-reranker-8b`) Evren API üzerinden uzaktan çalıştığı için bilgisayarınıza herhangi bir büyük model indirmenize veya GPU sahibi olmanıza gerek yoktur. Docker/SurrealDB kurulu olmasa dahi sistem yerel hafıza modunda tam kapasiteyle çalışır.
-
-1. Depoyu indirin ve **`run.bat`** dosyasına çift tıklayın.
-   - İlk çalıştırmada sanal ortam (`venv`) ve hafif Python kütüphaneleri (~20–30 sn) otomatik olarak kurulur, ardından sunucu başlatılır ve tarayıcıda `http://127.0.0.1:8501` açılır. İlk açılışta giriş ekranındaki **Hesap oluştur** sekmesinden hesabınızı açın.
-   - Kapatmak için terminal penceresinde `Ctrl+C` tuşlarına basmanız veya pencereyi kapatmanız yeterlidir.
-
-### Manuel Kurulum (Linux / macOS / Terminal)
-```bash
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env      # EVREN_API_KEY değerini girin
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8501 --reload
+```text
+Tarayıcı (app/static: tek sayfa arayüz)
+   │  HTTP + SSE, oturum çerezi
+   ▼
+FastAPI sunucusu (app/main.py)
+   ├── auth.py            hesaplar, oturumlar, oturum günlüğü (SQLite)
+   ├── user_sessions.py   kullanıcı başına çalışma alanı, taslaklar, sohbetler, işlem geçmişi
+   ▼
+StatefulOrchestrator (src/agents/stateful_orchestrator.py)
+   ├── IntentLocatorAgent        talimattan niyeti ve hedef maddeyi çözer
+   ├── LegalDrafterAgent         resmi dilde artımlı taslak ve uyum taslağı yazar
+   ├── ConflictAuditorAgent      talimatı ve üretilen metni üst normlarla karşılaştırır (Kırmızı Duvar)
+   ├── InteractiveAdvisorAgent   Kırmızı Duvar'da üst norma uygun alternatif önerir
+   └── SessionState              sürümler, kararlar, bağlı madde kuyruğu, Word/PDF çıktıları
+ChatAgent (src/agents/chat_agent.py)       Mevzuat Sohbeti
+HybridRetriever (src/retrieval)            vektör arama + atıf grafı + rerank
+ImpactScorer (src/retrieval)               bağlı madde ve etki hesabı
+Evren API                                  gemma-4-31b, qwen3-embedding-8b, qwen3-reranker-8b
 ```
+
+**Arama:**
+- Madde vektörleri bellekteki matristen aranır.
+- Atıf grafındaki üst ve alt normlar eklenir.
+- Sonuçlar reranker ile yeniden sıralanır.
+- Çok uzun maddelerden reranker'a yalnızca soruyla ilgili cümleler gönderilir.
+
+**Eşzamanlılık:**
+- Bir kullanıcının uzun süren LLM işlemi diğer kullanıcıları bekletmez.
+- Aynı kullanıcının işlemi sürerken gelen yeni istek en fazla 1,5 sn bekler. Kilit hâlâ alınamazsa "Önceki işleminiz hâlâ sürüyor" (HTTP 409) döner. Arayüz okuma isteklerini kendiliğinden yeniden dener.
 
 ---
 
-## Proje Dizin Yapısı
+## Hesaplar ve güvenlik
+
+**Hesaplar ve oturumlar**
+- Şifreler `scrypt` ile özetlenerek `data/app/app.db` (SQLite) içinde saklanır.
+- Şifre kuralları: 8–128 karakter, en az bir harf ve bir rakam. Yaygın şifreler ve e-posta adını içeren şifreler kabul edilmez.
+- Oturum çerezi HttpOnly ve SameSite=Strict'tir; sunucuda yalnızca özeti tutulur.
+- Her kullanıcının **tek açık oturumu** olur. Başka bir cihazdan giriş yapılınca eski oturum kapanır ve eski cihazda nedeni gösterilir.
+
+**Kötüye kullanıma karşı sınırlar**
+- Hatalı giriş: aynı IP'den aynı hesaba 5 dakikada 5, o IP'den toplam 20 hatalı denemeden sonra o IP 5 dakika bekletilir.
+- Kayıt: aynı IP'den saatte en fazla 10.
+- Kayıtlı olmayan e-postada da şifre hesaplanır. Böylece cevap süresi, e-postanın kayıtlı olup olmadığını ele vermez.
+- Alan uzunlukları sınırlıdır: komut 4000, madde metni 50.000, ad 100 karakter. 2 MB'tan büyük istekler okunmadan reddedilir.
+
+**Diğer önlemler**
+- Kullanıcılar birbirinin dosyalarına erişemez. Dosya adları ve kimlikler dizin dışına çıkmaya karşı denetlenir.
+- Kullanıcıya yalnızca bilinçli hata mesajları gösterilir. İç hata ayrıntıları sunucu günlüğüne yazılır.
+- Güvenlik başlıkları: CSP, X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy. API cevapları önbelleğe alınmaz.
+
+**Kayıtlar**
+- Giriş, başarısız giriş, engellenen giriş, çıkış, kayıt, kapatılan oturum ve yönetici işlemleri `auth_events` tablosuna yazılır: zaman, IP ve tarayıcı bilgisiyle.
+- Sunucu hataları `data/app/logs/sunucu.log` dosyasına yazılır (2 MB × 5 dosya).
+
+### Komut satırından hesap yönetimi
+
+Proje klasöründe, `venv` etkinken:
+
+| Komut | Ne yapar |
+|---|---|
+| `python -m app.manage_users olustur --email ... --ad "Ad Soyad" [--yonetici]` | Yeni hesap açar (şifre ekranda görünmeden sorulur) |
+| `python -m app.manage_users listele` | Hesapları rol, aktif/pasif durumu ve son girişle listeler |
+| `python -m app.manage_users sifre --email ...` | Şifreyi değiştirir; kullanıcının açık oturumu kapanır |
+| `python -m app.manage_users pasif --email ...` | Hesabı devre dışı bırakır; açık oturum hemen kapanır |
+| `python -m app.manage_users aktif --email ...` | Devre dışı hesabı yeniden açar |
+| `python -m app.manage_users oturum-kapat --email ...` | Hesabı kapatmadan açık oturumunu sonlandırır |
+| `python -m app.manage_users acik-oturumlar` | Şu an açık oturumları listeler |
+| `python -m app.manage_users oturumlar [--email ...] [--adet 50]` | Oturum günlüğünü gösterir |
+
+---
+
+## Verilerin tutulduğu yerler
+
+| Yer | İçerik | Git'e girer mi |
+|---|---|---|
+| `data/raw/`, `data/processed/`, `data/reference/` | Külliyat ve işlenmiş veri | Evet |
+| `data/app/app.db` | Hesaplar, oturumlar, oturum günlüğü | Hayır |
+| `data/app/logs/` | Sunucu hata günlüğü | Hayır |
+| `data/users/<id>/drafts/` | Otomatik saklanan taslaklar | Hayır |
+| `data/users/<id>/saved_sessions/` | Adlandırılmış kayıtlı çalışmalar | Hayır |
+| `data/users/<id>/chats/` | Sohbetler | Hayır |
+| `data/users/<id>/exports/` | Word ve PDF çıktıları | Hayır |
+| `data/users/<id>/islem_gecmisi.jsonl` | İşlem geçmişi | Hayır |
+
+Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer veriler depoda durur. Yedeği sunucu kapalıyken alın.
+
+---
+
+## Testler
+
+| Komut | Kapsam | LLM gerekir mi |
+|---|---|---|
+| `python -m src.agents.test_bulgu_duzeltmeleri` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar (32 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
+| `python -m src.agents.test_phase1_foundation` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
+| `python -m src.agents.test_chat_agent` | Sohbet araması: beklenen maddenin ilk sonuçlarda gelmesi | Yalnızca embedding ve rerank |
+| `python -m src.agents.test_chat_agent --tam` | Sohbet senaryoları: takip sorusu, fikir danışma, kilitli üst norm, not dönüşümü | Evet |
+
+`src/agents/` ve `src/retrieval/` altındaki diğer `test_*.py` betikleri tek tek bileşenleri canlı LLM ile dener. `src/database/` altındakiler yalnızca opsiyonel SurrealDB modu içindir.
+
+---
+
+## Bilinen sınırlamalar
+
+- **Hız:** Süre büyük ölçüde Evren sunucusunun anlık yüküne bağlıdır.
+  - Bir düzenleme turu (taslak ve denetim) genellikle 1–2 dakika sürer.
+  - Bilgi soruları 15–30 sn, fikir danışma 1–2 dakika sürer.
+- **PDF çıktısı (beta):** Değişen madde orijinal PDF'in içine yazılır. Orijinal yazı tipleri yeniden kullanılamadığı için yeni metin farklı görünebilir. PDF'in, Word çıktısıyla aynı veriden baştan dizilmesi planlanıyor.
+- **İnternet:** Bağlantı grafı kütüphanesi unpkg.com'dan yüklenir; internet yoksa graf görünmez.
+- **Kayıt ekranı:** "Bu e-posta zaten kayıtlı" mesajı, e-postanın sistemde olup olmadığını gösterir. Kayıt sınırı bu taramayı yavaşlatır.
+- **Ağ:** Giriş sınırı IP'ye bağlıdır. Sistem bir ön sunucunun (proxy) arkasına alınırsa uvicorn'a `--proxy-headers` verilmelidir. Verilmezse bütün istekler tek IP'den geliyor görünür.
+- **Tek süreç:** Çalışma alanları bellekte tutulduğu için sunucu tek süreçle çalışır.
+
+---
+
+## Dizin yapısı
 
 ```text
 mevzuat-etki-asistani/
 ├── app/
-│   ├── main.py                     # FastAPI sunucusu: giriş + kullanıcıya özel API uç noktaları
-│   ├── auth.py                     # Kullanıcı hesapları, scrypt şifre özeti, oturum çerezi (SQLite)
-│   ├── user_sessions.py            # Kullanıcı başına çalışma alanı (UserWorkspace) ve paylaşılan bileşenler
-│   ├── manage_users.py             # Komut satırından kullanıcı oluşturma / listeleme / şifre değiştirme
+│   ├── main.py                  # FastAPI sunucusu: giriş, API uç noktaları, güvenlik başlıkları, /health
+│   ├── auth.py                  # Hesaplar, oturumlar, giriş sınırları, oturum günlüğü (SQLite)
+│   ├── user_sessions.py         # Kullanıcı başına çalışma alanı, taslaklar, sohbetler, işlem geçmişi
+│   ├── manage_users.py          # Komut satırından hesap yönetimi
 │   ├── components/
-│   │   ├── graph_view.py           # vis-network bilgi grafı veri üreticisi (odak ve tam ağ)
-│   │   └── pdf_diff_viewer.py      # Split-Diff serileştirici
-│   └── static/                     # index.html + css/app.css + js/app.js (kurumsal tek sayfa arayüz)
+│   │   ├── graph_view.py        # Atıf grafı verisi (odak ve tam ağ)
+│   │   └── pdf_diff_viewer.py   # Yan yana karşılaştırma görünümü verisi
+│   └── static/                  # index.html, css/app.css, js/app.js
 ├── src/
-│   ├── agents/                     # 4 yapay zeka ajanı, sohbet ajanı (chat_agent.py), LLM istemcisi, oturum yöneticisi ve orkestratör
-│   ├── ingestion/                  # PDF ayrıştırıcı, atıf grafı çıkarıcı ve belge yükleyici
-│   ├── retrieval/                  # Hibrit arama ve Domino etki puanlayıcı
-│   └── utils/                      # Kelime diff motoru, Word/PDF üreticileri, uzun maddeden ilgili kısım seçici
+│   ├── agents/                  # Orkestratör, ajanlar, sohbet ajanı, LLM istemcisi, oturum durumu, testler
+│   ├── ingestion/               # PDF ayrıştırma, atıf çıkarma, embedding, külliyat derleme
+│   ├── retrieval/               # Hibrit arama, etki puanlama
+│   ├── utils/                   # Kelime farkı, Word/PDF üretimi, not dönüşümü, uzun madde özeti
+│   └── database/                # Opsiyonel SurrealDB şeması ve testleri
 ├── data/
-│   ├── raw/                        # 36 orijinal mevzuat PDF belgesi
-│   ├── processed/                  # 36 belge JSON'u (900 madde), citations_graph.json (211 kenar), embeddings.npy
-│   ├── app/                        # app.db: kullanıcı hesapları ve oturumlar (git'e eklenmez)
-│   └── users/                      # Kullanıcıya özel taslaklar, sohbetler, kayıtlı çalışmalar ve çıktılar (git'e eklenmez)
-├── arsiv/                          # Eski (v2.0) arayüzün yedeği
-├── run.bat                       # Tek tıkla otomatik kurulum ve sunucu başlatıcı (Windows)
-├── .env.example                  # Çevre değişkenleri şablonu
-└── requirements.txt              # Python bağımlılıkları
+│   ├── raw/                     # 36 kaynak PDF
+│   ├── processed/               # Belge JSON'ları, atıf grafı, embedding'ler
+│   ├── reference/               # Not dönüşüm tabloları
+│   ├── app/                     # app.db ve sunucu günlüğü (git'e girmez)
+│   └── users/                   # Kullanıcı verileri (git'e girmez)
+├── run.bat                      # Windows: kurulum ve başlatma
+├── docker-compose.yml           # Opsiyonel SurrealDB konteyneri
+├── .env.example                 # Ayar şablonu
+├── requirements.txt             # Doğrudan kullanılan paketler (sabit sürüm)
+└── requirements.lock            # Alt bağımlılıklar dahil test edilmiş tam liste
 ```

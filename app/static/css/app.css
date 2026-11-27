@@ -37,6 +37,7 @@ a{color:var(--red)}
 /* ---------- Form ve butonlar ---------- */
 .field{display:grid;gap:7px;margin:15px 0}
 .field label{font-weight:650;font-size:13px}
+.field-hint{display:block;margin-top:5px;color:var(--muted,#6b6b6b);font-size:12px}
 .input,.field input,.field textarea,.field select{width:100%;border:1px solid var(--line);border-radius:9px;padding:11px 13px;background:#fff;outline:none}
 .input:focus,.field input:focus,.field textarea:focus,.field select:focus{border-color:var(--red);box-shadow:0 0 0 3px #9d1d3214}
 textarea.input{resize:vertical;line-height:1.6}

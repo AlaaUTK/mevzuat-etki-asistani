@@ -1,18 +1,18 @@
+# Sürümler, sistemin test edildiği sürümlere sabitlenmiştir (Python 3.14).
+# Alt bağımlılıklar dahil tam liste: requirements.lock  ->  pip install -r requirements.txt -c requirements.lock
+
 # Web IDE Sunucusu (FastAPI & Uvicorn)
-fastapi>=0.110.0
-uvicorn>=0.29.0
+fastapi==0.162.5
+uvicorn==0.54.0
 
 # HTTP İstemcisi, Doğrulama ve Ortam Değişkenleri
-httpx>=0.27.0
-pydantic>=2.6.0
-python-dotenv>=1.0.0
+httpx==0.28.1
+pydantic==2.14.1
+python-dotenv==1.2.4
 
 # Belge Okuma, Yerinde PDF Güncelleme ve Word (.docx) Üretimi
-pymupdf>=1.24.0
-python-docx>=1.1.0
+pymupdf==2.0
+python-docx==1.2.0
 
 # Bellek içi vektör araması (madde embedding matrisi)
-numpy>=1.26.0
-
-# Opsiyonel Grafik Veritabanı İstemcisi (SurrealDB)
-surrealdb>=0.3.2
+numpy==2.5.4

@@ -11,10 +11,14 @@ Bu sunucu:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
+import linecache
 import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import queue
+import os
 import sys
 import threading
 import time
@@ -24,26 +28,55 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+# `.env` en başta yüklenir: app.auth içindeki SESSION_TTL_HOURS gibi ayarlar modül yüklenirken okunur
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(PROJECT_ROOT / ".env")
+
 from app.auth import (  # noqa: E402
+    APP_DATA_DIR,
+    REVOKED_BY_ADMIN,
+    REVOKED_DEACTIVATED,
+    REVOKED_OTHER_LOGIN,
+    REVOKED_PASSWORD_CHANGE,
     SESSION_COOKIE_NAME,
     SESSION_TTL_HOURS,
     AuthError,
     AuthStore,
+    RateLimitedError,
     registration_allowed,
 )
 from app.user_sessions import UserWorkspace, WorkspaceRegistry  # noqa: E402
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-)
+_LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
+logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
+# T5: sunucu günlüğü konsolun yanında dosyaya da yazılır (pencere kapansa da kaybolmaz).
+# Dosya 2 MB'ı geçince döndürülür; en fazla 5 eski dosya tutulur.
+LOGS_DIR = APP_DATA_DIR / "logs"
+LOGS_DIR.mkdir(parents=True, exist_ok=True)
+if not any(isinstance(h, RotatingFileHandler) for h in logging.getLogger().handlers):
+    _file_handler = RotatingFileHandler(
+        LOGS_DIR / "sunucu.log", maxBytes=2 * 1024 * 1024, backupCount=5, encoding="utf-8"
+    )
+    _file_handler.setFormatter(logging.Formatter(_LOG_FORMAT))
+    _file_handler.setLevel(logging.INFO)
+    logging.getLogger().addHandler(_file_handler)
 logger = logging.getLogger("mevzuat.api")
+
+# T2: masa kilidi en fazla bu kadar beklenir; uzun bir işlem sürüyorsa istek bekletilmeden
+# "işlem sürüyor" yanıtı (409) alır.
+LOCK_WAIT_SEC = 1.5
+
+
+class WorkspaceBusy(Exception):
+    """Kullanıcının masasında başka bir işlem sürüyor."""
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -51,70 +84,83 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 # ----------------------------------------------------------------------
 # İstek modelleri
 # ----------------------------------------------------------------------
+# T9: Her metin alanının bir üst sınırı vardır; aşırı uzun girdi LLM'e gönderilmeden reddedilir.
+MAX_COMMAND_CHARS = 4000
+MAX_ARTICLE_CHARS = 50_000
+
+
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=1024)
 
 
 class RegisterRequest(BaseModel):
-    email: str
-    full_name: str
-    password: str
+    email: str = Field(max_length=254)
+    full_name: str = Field(max_length=200)
+    password: str = Field(max_length=1024)
 
 
 class TurnRequest(BaseModel):
-    message: str
-    selected_quote: Optional[str] = None
+    message: str = Field(max_length=MAX_COMMAND_CHARS)
+    selected_quote: Optional[str] = Field(default=None, max_length=5000)
 
 
 class ManualEditRequest(BaseModel):
-    new_text: str
-    note: Optional[str] = ""
+    new_text: str = Field(max_length=MAX_ARTICLE_CHARS)
+    note: Optional[str] = Field(default="", max_length=1000)
 
 
 class VersionSelectRequest(BaseModel):
-    version_index: int
+    version_index: int = Field(ge=0, le=100_000)
 
 
 class OpenArticleRequest(BaseModel):
-    madde_id: str
+    madde_id: str = Field(max_length=200)
 
 
 class ArticleDecisionRequest(BaseModel):
-    decision: str  # "ONAYLANDI" | "ONAYLANMADI"
+    decision: str = Field(max_length=20)  # "ONAYLANDI" | "ONAYLANMADI"
 
 
 class SelectDocumentRequest(BaseModel):
-    mevzuat_id: Optional[str] = None
+    mevzuat_id: Optional[str] = Field(default=None, max_length=200)
 
 
 class TransitionalApproveRequest(BaseModel):
-    mevzuat_id: str
-    gecici_madde_no: str
-    gecici_madde_text: str
-    rationale: Optional[str] = ""
+    mevzuat_id: str = Field(max_length=200)
+    gecici_madde_no: str = Field(max_length=100)
+    gecici_madde_text: str = Field(max_length=MAX_ARTICLE_CHARS)
+    rationale: Optional[str] = Field(default="", max_length=5000)
 
 
 class SaveWorkspaceRequest(BaseModel):
-    name: str
+    name: str = Field(max_length=120)
 
 
 class WorkspaceIdRequest(BaseModel):
-    workspace_id: str
+    workspace_id: str = Field(max_length=200)
 
 
 class DraftIdRequest(BaseModel):
-    draft_id: str
+    draft_id: str = Field(max_length=200)
 
 
 class ChatAskRequest(BaseModel):
-    message: str
-    conversation_id: Optional[str] = None
+    message: str = Field(max_length=20_000)  # 4000 sınırı aşağıda Türkçe mesajla denetlenir
+    conversation_id: Optional[str] = Field(default=None, max_length=200)
 
 
 class ChatStartDraftRequest(BaseModel):
-    conversation_id: str
-    message_index: int
+    conversation_id: str = Field(max_length=200)
+    message_index: int = Field(ge=0, le=100_000)
+
+
+_FIELD_LABELS = {
+    "email": "E-posta", "password": "Şifre", "full_name": "Ad soyad", "message": "Komut / mesaj",
+    "selected_quote": "Seçili alıntı", "new_text": "Madde metni", "note": "Not", "name": "Çalışma adı",
+    "gecici_madde_text": "Geçici madde metni", "gecici_madde_no": "Geçici madde numarası",
+    "rationale": "Gerekçe", "version_index": "Versiyon", "message_index": "Mesaj",
+}
 
 
 # ----------------------------------------------------------------------
@@ -123,7 +169,56 @@ class ChatStartDraftRequest(BaseModel):
 auth_store = AuthStore()
 registry = WorkspaceRegistry()
 
-app = FastAPI(title="Mevzuat Copilot v2.1 — Çok Kullanıcılı Mevzuat Çalışma Alanı", version="2.1.0")
+def _env_flag(name: str, default: str = "false") -> bool:
+    return os.getenv(name, default).strip().lower() in ("1", "true", "evet", "yes")
+
+
+# T14: Otomatik API belgeleri (/docs, /redoc, /openapi.json) varsayılan olarak kapalıdır;
+# geliştirme sırasında `.env` içinde ENABLE_API_DOCS=true ile açılabilir.
+_API_DOCS = _env_flag("ENABLE_API_DOCS")
+# T15: HTTPS arkasında çalışırken `.env` içinde COOKIE_SECURE=true yapılmalı (çerez yalnızca HTTPS'te gider)
+COOKIE_SECURE = _env_flag("COOKIE_SECURE")
+MAX_BODY_BYTES = 2 * 1024 * 1024  # T9: istek gövdesi üst sınırı
+MAX_CHATS_PER_USER = 2  # T11: kullanıcı başına aynı anda cevap üretilen en fazla sohbet
+
+app = FastAPI(
+    title="Mevzuat Copilot v2.1 — Çok Kullanıcılı Mevzuat Çalışma Alanı",
+    version="2.1.0",
+    docs_url="/docs" if _API_DOCS else None,
+    redoc_url="/redoc" if _API_DOCS else None,
+    openapi_url="/openapi.json" if _API_DOCS else None,
+)
+
+# T15: Tarayıcı güvenlik başlıkları. Graf kütüphanesi (vis-network) unpkg.com'dan yüklenir;
+# arayüz şablonları satır içi stil kullandığı için style-src'de 'unsafe-inline' gereklidir.
+_CSP = (
+    "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; "
+    "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+_SECURITY_HEADERS = {
+    "Content-Security-Policy": _CSP,
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+
+
+@app.middleware("http")
+async def _security_middleware(request: Request, call_next):
+    # T9: Çok büyük istek gövdeleri okunmadan reddedilir
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
+        return JSONResponse(status_code=413, content={"detail": "Gönderilen veri çok büyük."})
+    response = await call_next(request)
+    for key, value in _SECURITY_HEADERS.items():
+        response.headers.setdefault(key, value)
+    if COOKIE_SECURE:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 # Not: Arayüz aynı adresten sunulduğu için CORS'a gerek yoktur. Eski sürümdeki
 # allow_origins=["*"] ayarı, herhangi bir sitenin yerel API'yi kullanabilmesine yol açıyordu (G2).
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -134,9 +229,70 @@ async def _auth_error_handler(_: Request, exc: AuthError) -> JSONResponse:
     return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 
+@app.exception_handler(WorkspaceBusy)
+async def _busy_handler(_: Request, exc: WorkspaceBusy) -> JSONResponse:
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": "Önceki işleminiz hâlâ sürüyor (ör. yapay zekâ taslak hazırlıyor). Bitince tekrar deneyin.",
+            "busy": True,
+        },
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """T9: Doğrulama hataları kullanıcıya Türkçe ve anlaşılır biçimde döner."""
+    msgs = []
+    for err in exc.errors()[:3]:
+        field = str((err.get("loc") or ["", ""])[-1])
+        label = _FIELD_LABELS.get(field, field or "Alan")
+        ctx = err.get("ctx") or {}
+        if err.get("type") == "string_too_long":
+            msgs.append(f"{label} çok uzun (en fazla {ctx.get('max_length')} karakter).")
+        elif err.get("type") == "missing":
+            msgs.append(f"{label} alanı eksik.")
+        else:
+            msgs.append(f"{label} alanı geçersiz.")
+    return JSONResponse(status_code=422, content={"detail": " ".join(msgs) or "Gönderilen bilgiler geçersiz."})
+
+
+_PROJECT_CODE_DIRS = (str(PROJECT_ROOT / "app"), str(PROJECT_ROOT / "src"))
+
+
+def _user_facing_message(exc: Exception) -> Optional[str]:
+    """
+    T12: Hata mesajı yalnızca BİZİM kodumuzun bilerek fırlattığı bir hataysa kullanıcıya gösterilir.
+    Kütüphane / Python iç hataları (ör. "invalid literal for int()", dosya yolları, servis adresleri)
+    kullanıcıya gitmez; ayrıntı sunucu günlüğüne yazılır.
+    """
+    tb = exc.__traceback__
+    last = None
+    while tb is not None:
+        last = tb
+        tb = tb.tb_next
+    filename = last.tb_frame.f_code.co_filename if last else ""
+    if not filename.startswith(_PROJECT_CODE_DIRS):
+        return None
+    # Kodumuzdaki int("abc") gibi bir çağrı da son çerçeveyi bizim dosyamızda bırakır; bu yüzden
+    # hatanın fırlatıldığı satırın gerçekten bir `raise` satırı olması da aranır.
+    if not linecache.getline(filename, last.tb_lineno).lstrip().startswith("raise"):
+        return None
+    msg = str(exc).strip()
+    if not msg or "http://" in msg or "https://" in msg or "Traceback" in msg:
+        return None
+    return msg[:400]
+
+
+def _internal_error(exc: Exception, status: int = 400) -> JSONResponse:
+    logger.warning("İşlem hatası (%s): %s", type(exc).__name__, exc, exc_info=exc)
+    return JSONResponse(status_code=status, content={"detail": "İşlem tamamlanamadı. Ayrıntı sunucu günlüğüne yazıldı."})
+
+
 @app.exception_handler(ValueError)
 async def _value_error_handler(_: Request, exc: ValueError) -> JSONResponse:
-    return JSONResponse(status_code=400, content={"detail": str(exc)})
+    msg = _user_facing_message(exc)
+    return JSONResponse(status_code=400, content={"detail": msg}) if msg else _internal_error(exc)
 
 
 @app.exception_handler(httpx.HTTPError)
@@ -157,7 +313,8 @@ async def _runtime_error_handler(_: Request, exc: RuntimeError) -> JSONResponse:
             status_code=502,
             content={"detail": "Yapay zekâ modeli geçerli bir yanıt üretemedi. Komutu biraz daha açık yazıp tekrar deneyin."},
         )
-    return JSONResponse(status_code=400, content={"detail": msg})
+    safe = _user_facing_message(exc)
+    return JSONResponse(status_code=400, content={"detail": safe}) if safe else _internal_error(exc)
 
 
 @app.exception_handler(Exception)
@@ -169,15 +326,54 @@ async def _unexpected_error_handler(_: Request, exc: Exception) -> JSONResponse:
     )
 
 
+def _client_info(request: Request) -> Dict[str, Optional[str]]:
+    return {
+        "ip": request.client.host if request.client else None,
+        "user_agent": request.headers.get("user-agent"),
+    }
+
+
+_REVOKED_MESSAGES = {
+    REVOKED_OTHER_LOGIN: "Hesabınıza başka bir cihaz veya tarayıcıdan giriş yapıldığı için bu oturum kapatıldı.",
+    REVOKED_PASSWORD_CHANGE: "Şifreniz değiştirildiği için oturumunuz kapatıldı. Lütfen yeni şifrenizle giriş yapın.",
+    REVOKED_DEACTIVATED: "Hesabınız sistem yöneticisi tarafından devre dışı bırakıldı.",
+    REVOKED_BY_ADMIN: "Oturumunuz sistem yöneticisi tarafından kapatıldı. Lütfen yeniden giriş yapın.",
+}
+
+
 def current_user(request: Request) -> Dict[str, Any]:
-    user = auth_store.get_user_by_token(request.cookies.get(SESSION_COOKIE_NAME))
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    user = auth_store.get_user_by_token(token)
     if not user:
-        raise HTTPException(status_code=401, detail="Oturumunuzun süresi doldu veya giriş yapılmadı.")
+        reason = auth_store.revoked_reason(token)
+        raise HTTPException(
+            status_code=401,
+            detail=_REVOKED_MESSAGES.get(reason or "", "Oturumunuzun süresi doldu veya giriş yapılmadı."),
+        )
     return user
 
 
 def current_ws(user: Dict[str, Any] = Depends(current_user)) -> UserWorkspace:
     return registry.get(user)
+
+
+@contextmanager
+def ws_locked(ws: UserWorkspace, wait: float = LOCK_WAIT_SEC):
+    """
+    T2: Masa kilidini en fazla `wait` saniye bekler; alınamazsa WorkspaceBusy (409) fırlatır.
+    Eskiden uzun bir LLM işlemi sürerken aynı kullanıcının bütün istekleri (ekran yenileme dahil)
+    işlem bitene kadar askıda kalıyordu. Kilit alındığında, bekleyen bir "yeni giriş" sıfırlaması
+    varsa (T1) önce o uygulanır.
+    """
+    if not ws.lock.acquire(timeout=wait):
+        raise WorkspaceBusy()
+    try:
+        if ws.fresh_pending:
+            ws.fresh_pending = False
+            ws.start_fresh()
+        yield
+    finally:
+        ws.lock.release()
 
 
 def _finish(ws: UserWorkspace) -> Dict[str, Any]:
@@ -208,44 +404,113 @@ def serve_index() -> HTMLResponse:
     return HTMLResponse(content=index_path.read_text(encoding="utf-8"))
 
 
+_STARTED_AT = time.time()
+
+
+@app.get("/health")
+def health() -> JSONResponse:
+    """İzleme sistemleri için sağlık kontrolü (girişsiz). Kullanıcı verisi veya ayar bilgisi döndürmez.
+
+    Veritabanı okunamıyor ya da mevzuat külliyatı yüklenmemişse 503 döner. LLM servisi çağrılmaz;
+    böylece kontrol hızlı ve ücretsizdir.
+    """
+    checks: Dict[str, bool] = {}
+    try:
+        with auth_store._connect() as conn:
+            conn.execute("SELECT 1").fetchone()
+        checks["veritabani"] = True
+    except Exception:  # noqa: BLE001
+        logger.exception("Sağlık kontrolü: veritabanına erişilemedi")
+        checks["veritabani"] = False
+    checks["kulliyat"] = len(registry.doc_index) > 0
+    healthy = all(checks.values())
+    return JSONResponse(
+        status_code=200 if healthy else 503,
+        content={
+            "durum": "ok" if healthy else "sorunlu",
+            "kontroller": checks,
+            "calisma_suresi_sn": int(time.time() - _STARTED_AT),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/api/auth/config")
 def auth_config() -> Dict[str, Any]:
     return {"registration_allowed": registration_allowed()}
 
 
 @app.post("/api/auth/register")
-def auth_register(req: RegisterRequest) -> Dict[str, Any]:
+def auth_register(req: RegisterRequest, request: Request) -> Dict[str, Any]:
+    info = _client_info(request)
     if not registration_allowed():
+        auth_store.log_event("KAYIT_REDDEDILDI", email=req.email, detail="kayıt kapalı", **info)
         raise HTTPException(status_code=403, detail="Yeni hesap oluşturma kapalı. Lütfen sistem yöneticisine başvurun.")
-    # Sistemdeki ilk hesap otomatik olarak yönetici olur
-    role = "yonetici" if auth_store.user_count() == 0 else "kullanici"
-    user = auth_store.create_user(req.email, req.full_name, req.password, role=role)
-    logger.info("Yeni kullanıcı kaydı: %s (%s)", user["email"], role)
+    # Sistemdeki ilk hesap otomatik olarak yönetici olur ("auto": karar veritabanı işlemi içinde verilir, T4)
+    try:
+        auth_store.check_register_limit(info["ip"])  # T7/T8: IP başına kayıt sınırı
+        user = auth_store.create_user(req.email, req.full_name, req.password, role="auto")
+        auth_store.note_registration(info["ip"])
+    except AuthError as exc:
+        auth_store.log_event("KAYIT_BASARISIZ", email=req.email, detail=exc.reason or str(exc), **info)
+        raise
+    auth_store.log_event("KAYIT", email=user["email"], user_id=user["id"], detail=f"rol: {user['role']}", **info)
+    logger.info("Yeni kullanıcı kaydı: %s (%s) ip=%s", user["email"], user["role"], info["ip"])
     return {"user": user}
 
 
 @app.post("/api/auth/login")
-def auth_login(req: LoginRequest, response: Response) -> Dict[str, Any]:
-    user, token = auth_store.authenticate(req.email, req.password)
+def auth_login(req: LoginRequest, request: Request, response: Response) -> Dict[str, Any]:
+    info = _client_info(request)
+    try:
+        user, token, revoked = auth_store.authenticate(req.email, req.password, ip=info["ip"])
+    except RateLimitedError as exc:
+        auth_store.log_event("GIRIS_ENGELLENDI", email=req.email, detail=exc.reason, **info)
+        logger.warning("Giriş engellendi (çok sayıda hatalı deneme): %s ip=%s", req.email, info["ip"])
+        raise
+    except AuthError as exc:
+        auth_store.log_event("GIRIS_BASARISIZ", email=req.email, detail=exc.reason, **info)
+        logger.info("Başarısız giriş: %s (%s) ip=%s", req.email, exc.reason, info["ip"])
+        raise
+    auth_store.log_event("GIRIS", email=user["email"], user_id=user["id"], **info)
+    if revoked:
+        auth_store.log_event(
+            "OTURUM_KAPATILDI",
+            email=user["email"],
+            user_id=user["id"],
+            detail=f"yeni giriş nedeniyle {revoked} eski oturum kapatıldı",
+            **info,
+        )
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
         max_age=SESSION_TTL_HOURS * 3600,
         httponly=True,  # JavaScript çereze erişemez
+        secure=COOKIE_SECURE,  # T15: HTTPS'te yalnızca şifreli bağlantıda gönderilir
         samesite="strict",  # Başka sitelerden gelen isteklerde çerez gönderilmez (CSRF koruması)
         path="/",
     )
-    # Her girişte masa boş açılır; açık çalışma (eşiği geçtiyse) taslaklarda bekler
+    # Her girişte masa boş açılır; açık çalışma (eşiği geçtiyse) taslaklarda bekler.
+    # Eski oturumun uzun bir işlemi sürüyorsa giriş bekletilmez: sıfırlama, masa boşalınca yapılır.
     ws = registry.get(user)
-    with ws.lock:
-        ws.start_fresh()
-    logger.info("Giriş: %s", user["email"])
+    if ws.lock.acquire(timeout=LOCK_WAIT_SEC):
+        try:
+            ws.fresh_pending = False
+            ws.start_fresh()
+        finally:
+            ws.lock.release()
+    else:
+        ws.fresh_pending = True
+    logger.info("Giriş: %s ip=%s (kapatılan eski oturum: %d)", user["email"], info["ip"], revoked)
     return {"user": user}
 
 
 @app.post("/api/auth/logout")
 def auth_logout(request: Request, response: Response) -> Dict[str, Any]:
-    auth_store.logout(request.cookies.get(SESSION_COOKIE_NAME))
+    user = auth_store.logout(request.cookies.get(SESSION_COOKIE_NAME))
+    if user:
+        auth_store.log_event("CIKIS", email=user["email"], user_id=user["id"], **_client_info(request))
+        logger.info("Çıkış: %s", user["email"])
     response.delete_cookie(SESSION_COOKIE_NAME, path="/")
     return {"ok": True}
 
@@ -278,7 +543,7 @@ def get_library_document(mevzuat_id: str, _: Dict[str, Any] = Depends(current_us
 # ----------------------------------------------------------------------
 @app.get("/api/state")
 def get_state(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         return ws.build_client_state()
 
 
@@ -287,7 +552,7 @@ def post_prepare_turn(req: TurnRequest, ws: UserWorkspace = Depends(current_ws))
     msg = (req.message or "").strip()
     if not msg:
         raise HTTPException(status_code=400, detail="Boş komut gönderilemez.")
-    with ws.lock:
+    with ws_locked(ws):
         prep = ws.orchestrator.prepare_turn_target(msg)
         if not prep.get("is_fast_undo") and not prep.get("target_madde_id"):
             ws.pending_adaptation_madde_id = None
@@ -315,7 +580,7 @@ def post_prepare_turn(req: TurnRequest, ws: UserWorkspace = Depends(current_ws))
 
 @app.post("/api/preselect_article")
 def post_preselect_article(req: OpenArticleRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         ws.pending_adaptation_madde_id = None
         art = ws.session.preselect_article(req.madde_id)
         if art is None:
@@ -339,7 +604,7 @@ def post_turn(req: TurnRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict
     if not msg:
         raise HTTPException(status_code=400, detail="Boş komut gönderilemez.")
     quote = (req.selected_quote or "").strip() or None
-    with ws.lock:
+    with ws_locked(ws):
         ws.pending_adaptation_madde_id = None
         res = ws.orchestrator.process_turn(msg, selected_quote=quote)
         ws.last_turn_result = res
@@ -353,7 +618,7 @@ def post_manual_edit(req: ManualEditRequest, ws: UserWorkspace = Depends(current
     new_txt = (req.new_text or "").strip()
     if not new_txt:
         raise HTTPException(status_code=400, detail="Madde metni boş olamaz.")
-    with ws.lock:
+    with ws_locked(ws):
         ws.pending_adaptation_madde_id = None
         res = ws.orchestrator.apply_manual_edit(new_txt, req.note or "")
         ws.last_turn_result = res
@@ -365,7 +630,7 @@ def post_manual_edit(req: ManualEditRequest, ws: UserWorkspace = Depends(current
 
 @app.post("/api/undo")
 def post_undo(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         res = ws.orchestrator.undo_step()
         ws.last_turn_result = res
         ws.record_turn("[Geri Al] Bir önceki versiyona dönüldü", res)
@@ -374,7 +639,7 @@ def post_undo(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
 
 @app.post("/api/redo")
 def post_redo(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         res = ws.orchestrator.redo_step()
         ws.last_turn_result = res
         ws.record_turn("[İleri Al] Bir sonraki versiyona geçildi", res)
@@ -383,7 +648,7 @@ def post_redo(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
 
 @app.post("/api/select_version")
 def post_select_version(req: VersionSelectRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         session = ws.session
         active_id = session.active_madde_id
         if not active_id or active_id not in session.version_stacks:
@@ -402,7 +667,7 @@ def post_select_version(req: VersionSelectRequest, ws: UserWorkspace = Depends(c
 
 @app.post("/api/domino_next")
 def post_domino_next(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         msg = "Tamam bu düzenlemeyi beğendim, etkilenen maddeleri de bu düzenlemeye göre düzelt."
         res = ws.orchestrator.process_turn(msg)
         ws.last_turn_result = res
@@ -414,7 +679,7 @@ def post_domino_next(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
 def post_decision(req: ArticleDecisionRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
     if req.decision not in ("ONAYLANDI", "ONAYLANMADI"):
         raise HTTPException(status_code=400, detail="Geçersiz karar.")
-    with ws.lock:
+    with ws_locked(ws):
         session = ws.session
         active_before = session.active_madde_id
         dec_res = session.record_article_decision(req.decision)
@@ -450,7 +715,7 @@ def post_decision(req: ArticleDecisionRequest, ws: UserWorkspace = Depends(curre
 
 @app.post("/api/open_article")
 def post_open_article(req: OpenArticleRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         madde_id = req.madde_id.strip()
         session = ws.session
         doc_info = session.doc_loader.get_article(madde_id)
@@ -497,7 +762,7 @@ def post_open_article(req: OpenArticleRequest, ws: UserWorkspace = Depends(curre
 def post_adapt_cascade_article(req: OpenArticleRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
     madde_id = req.madde_id.strip()
     t_start = time.perf_counter()
-    with ws.lock:
+    with ws_locked(ws):
         if madde_id in ws.session.package_decisions:
             return ws.build_client_state()  # karar verilmiş maddeye öneri üretilmez
         prep = ws.orchestrator.prepare_cascade_adaptation_inputs(cascade_target_id=madde_id, switch_active=False)
@@ -549,7 +814,7 @@ def post_adapt_cascade_article(req: OpenArticleRequest, ws: UserWorkspace = Depe
 
 @app.post("/api/select_document")
 def post_select_document(req: SelectDocumentRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         ws.pending_adaptation_madde_id = None
         full_doc = ws.session.select_document(req.mevzuat_id)
         if full_doc:
@@ -569,7 +834,7 @@ def post_select_document(req: SelectDocumentRequest, ws: UserWorkspace = Depends
 
 @app.post("/api/full_legislation_check")
 def post_full_legislation_check(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         report = ws.orchestrator.run_full_legislation_check()
         res_bundle = _simple_result(
             ws,
@@ -588,7 +853,24 @@ def post_full_legislation_check(ws: UserWorkspace = Depends(current_ws)) -> Dict
 def post_approve_transitional_article(
     req: TransitionalApproveRequest, ws: UserWorkspace = Depends(current_ws)
 ) -> Dict[str, Any]:
-    with ws.lock:
+    # T10: geçici madde yalnızca var olan, değiştirilebilir bir belgeye ve onaylanmış bir değişiklik
+    # paketine eklenebilir; eskiden olmayan belge için, açık çalışma bile yokken onay veriliyordu.
+    if not (req.gecici_madde_text or "").strip():
+        raise HTTPException(status_code=400, detail="Geçici madde metni boş olamaz.")
+    if not registry.doc_loader.get_full_document(req.mevzuat_id):
+        raise HTTPException(status_code=404, detail="Mevzuat belgesi bulunamadı.")
+    doc_info = registry.doc_index.get(req.mevzuat_id) or {}
+    if doc_info.get("degistirilemez"):
+        raise HTTPException(status_code=400, detail="Bu belge üst norm olduğu için değiştirilemez; geçici madde eklenemez.")
+    with ws_locked(ws):
+        approved_changes = [
+            d for d in ws.session.package_decisions.values()
+            if (d or {}).get("decision") == "ONAYLANDI" and (d or {}).get("iliski_tipi") != "GECICI_MADDE_INTIBAK"
+        ]
+        if not ws.session.primary_approved or not approved_changes:
+            raise HTTPException(
+                status_code=400, detail="Geçici madde eklemek için önce masada bir değişikliği onaylamanız gerekir."
+            )
         gm_res = ws.session.approve_transitional_article(
             mevzuat_id=req.mevzuat_id,
             gecici_madde_no=req.gecici_madde_no,
@@ -606,21 +888,21 @@ def post_approve_transitional_article(
 
 @app.post("/api/reset")
 def post_reset(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         ws.reset()
         return _finish(ws)
 
 
 @app.post("/api/clear_logs")
 def post_clear_logs(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         ws.clear_logs()
         return _finish(ws)
 
 
 @app.post("/api/workspaces/save")
 def post_save_workspace(req: SaveWorkspaceRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         saved = ws.save_workspace(req.name)
         state = _finish(ws)
         state["saved_workspace_info"] = saved
@@ -629,7 +911,7 @@ def post_save_workspace(req: SaveWorkspaceRequest, ws: UserWorkspace = Depends(c
 
 @app.post("/api/workspaces/load")
 def post_load_workspace(req: WorkspaceIdRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         try:
             ws.load_workspace(req.workspace_id)
         except FileNotFoundError as exc:
@@ -659,8 +941,8 @@ def delete_chat_conversation(conversation_id: str, ws: UserWorkspace = Depends(c
     return {"conversations": ws.list_conversations()}
 
 
-@app.post("/api/chat/ask")
-def post_chat_ask(req: ChatAskRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+def _begin_chat(req: ChatAskRequest, ws: UserWorkspace) -> tuple:
+    """Mesajı doğrular, sohbeti bulur/oluşturur ve sohbeti "cevap bekleniyor" olarak işaretler (T3)."""
     msg = (req.message or "").strip()
     if not msg:
         raise HTTPException(status_code=400, detail="Boş mesaj gönderilemez.")
@@ -669,13 +951,38 @@ def post_chat_ask(req: ChatAskRequest, ws: UserWorkspace = Depends(current_ws)) 
     conv = ws.get_conversation(req.conversation_id) if req.conversation_id else None
     if conv is None:
         conv = ws.new_conversation(msg)
-    history = conv["messages"]
-    # Uzun LLM çağrısı masa kilidi (ws.lock) dışında yapılır; sohbet beklerken masa kullanılabilir
-    reply = ws.chat_agent.answer(history, msg)
-    history.append({"role": "user", "content": msg, "timestamp": reply.get("timestamp")})
-    history.append(reply)
-    ws.save_conversation(conv)
-    return {"conversation": conv, "conversations": ws.list_conversations()}
+    if len(ws.chats_in_progress) >= MAX_CHATS_PER_USER:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Aynı anda en fazla {MAX_CHATS_PER_USER} soruya cevap üretilebilir. Lütfen cevapların bitmesini bekleyin.",
+        )
+    if not ws.begin_chat(conv["conversation_id"]):
+        raise HTTPException(
+            status_code=409,
+            detail="Bu sohbette önceki sorunuzun cevabı henüz tamamlanmadı. Cevap gelince tekrar yazın.",
+        )
+    return msg, conv
+
+
+def _finish_chat(ws: UserWorkspace, conv: Dict[str, Any], msg: str, reply: Dict[str, Any]) -> Dict[str, Any]:
+    """Soru ve cevabı sohbetin diskteki son haline ekler, işlem geçmişine yazar (T3, T5)."""
+    saved = ws.append_chat_messages(
+        conv, [{"role": "user", "content": msg, "timestamp": reply.get("timestamp")}, reply]
+    )
+    ws.record_chat(msg, reply, saved["conversation_id"])
+    return saved
+
+
+@app.post("/api/chat/ask")
+def post_chat_ask(req: ChatAskRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    msg, conv = _begin_chat(req, ws)
+    try:
+        # Uzun LLM çağrısı masa kilidi (ws.lock) dışında yapılır; sohbet beklerken masa kullanılabilir
+        reply = ws.chat_agent.answer(list(conv["messages"]), msg)
+        saved = _finish_chat(ws, conv, msg, reply)
+    finally:
+        ws.end_chat(conv["conversation_id"])
+    return {"conversation": saved, "conversations": ws.list_conversations()}
 
 
 def _sse(event: str, data: Dict[str, Any]) -> str:
@@ -692,28 +999,22 @@ def post_chat_ask_stream(req: ChatAskRequest, ws: UserWorkspace = Depends(curren
       error  {detail}
     Cevap, istemci bağlantıyı kopardığında da arka planda tamamlanıp sohbete kaydedilir.
     """
-    msg = (req.message or "").strip()
-    if not msg:
-        raise HTTPException(status_code=400, detail="Boş mesaj gönderilemez.")
-    if len(msg) > 4000:
-        raise HTTPException(status_code=400, detail="Mesaj çok uzun (en fazla 4000 karakter).")
-    conv = ws.get_conversation(req.conversation_id) if req.conversation_id else None
-    if conv is None:
-        conv = ws.new_conversation(msg)
+    msg, conv = _begin_chat(req, ws)
     events: "queue.Queue[Optional[tuple]]" = queue.Queue()
 
     def worker() -> None:
         try:
-            history = conv["messages"]
-            reply = ws.chat_agent.answer(history, msg, emit=lambda kind, data: events.put((kind, data)))
-            history.append({"role": "user", "content": msg, "timestamp": reply.get("timestamp")})
-            history.append(reply)
-            ws.save_conversation(conv)
-            events.put(("done", {"conversation": conv, "conversations": ws.list_conversations()}))
+            reply = ws.chat_agent.answer(
+                list(conv["messages"]), msg, emit=lambda kind, data: events.put((kind, data))
+            )
+            saved = _finish_chat(ws, conv, msg, reply)
+            events.put(("done", {"conversation": saved, "conversations": ws.list_conversations()}))
         except Exception as exc:  # noqa: BLE001
             logger.exception("Sohbet cevabı üretilemedi")
-            events.put(("error", {"detail": f"Cevap üretilemedi: {str(exc)[:300]}"}))
+            # T12: iç hata ayrıntısı (servis adresi vb.) kullanıcıya gönderilmez, günlüğe yazılır
+            events.put(("error", {"detail": "Cevap üretilemedi. Yapay zekâ servisi şu an yanıt vermiyor olabilir; biraz sonra tekrar deneyin."}))
         finally:
+            ws.end_chat(conv["conversation_id"])
             events.put(None)
 
     threading.Thread(target=worker, name="chat-stream", daemon=True).start()
@@ -753,7 +1054,7 @@ def post_chat_start_draft(req: ChatStartDraftRequest, ws: UserWorkspace = Depend
     if not registry.doc_loader.get_article(madde_id):
         raise HTTPException(status_code=404, detail="Önerideki madde külliyatta bulunamadı.")
     talimat = proposal["talimat"]
-    with ws.lock:
+    with ws_locked(ws):
         ws.reset()  # açık çalışma eşiği geçtiyse zaten taslaklarda saklı
         ws.draft_origin = f"Sohbetten: {conv.get('title', '')[:50]}"
         ws.session.select_document(proposal.get("mevzuat_id") or None)
@@ -764,16 +1065,22 @@ def post_chat_start_draft(req: ChatStartDraftRequest, ws: UserWorkspace = Depend
         ws.last_turn_result = res
         ws.record_turn(f"[Sohbetten] {talimat}", res)
         state = _finish(ws)
-    proposal["status"] = "MASADA_ACILDI"
-    proposal["draft_id"] = ws.current_draft_id
-    proposal["masa_sonucu"] = res.get("turn_action")  # ör. DRAFT_UPDATED veya RED_WALL_BLOCKED
-    ws.save_conversation(conv)
-    return {"state": state, "conversation": conv}
+    # T3: öneri durumu, sohbetin diskteki SON haline yazılır (masa çalışırken eklenen mesajlar korunur)
+    updated = ws.update_chat_message(
+        req.conversation_id,
+        req.message_index,
+        {
+            "status": "MASADA_ACILDI",
+            "draft_id": ws.current_draft_id,
+            "masa_sonucu": res.get("turn_action"),  # ör. DRAFT_UPDATED veya RED_WALL_BLOCKED
+        },
+    )
+    return {"state": state, "conversation": updated or conv}
 
 
 @app.post("/api/drafts/resume")
 def post_resume_draft(req: DraftIdRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         try:
             ws.resume_draft(req.draft_id)
         except FileNotFoundError as exc:
@@ -783,14 +1090,14 @@ def post_resume_draft(req: DraftIdRequest, ws: UserWorkspace = Depends(current_w
 
 @app.post("/api/drafts/delete")
 def post_delete_draft(req: DraftIdRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         ws.delete_draft(req.draft_id)
         return ws.build_client_state()
 
 
 @app.post("/api/workspaces/delete")
 def post_delete_workspace(req: WorkspaceIdRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws.lock:
+    with ws_locked(ws):
         ws.delete_workspace(req.workspace_id)
         return ws.build_client_state()
 

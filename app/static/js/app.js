@@ -80,15 +80,31 @@ function todayLabel() {
 
 class ApiError extends Error {}
 
+// Sunucu 401 ile oturumun neden kapandığını bildirir (ör. başka cihazdan giriş yapıldı, T1)
+function sessionClosedMessage(data) {
+  const d = data && typeof data.detail === 'string' ? data.detail : '';
+  return d && !d.startsWith('Oturumunuzun süresi doldu') ? d : 'Oturumunuzun süresi doldu. Lütfen yeniden giriş yapın.';
+}
+const BUSY_RETRY_MS = 2000, BUSY_MAX_WAIT_MS = 5 * 60 * 1000;
+
 async function api(path, body, method, signal) {
   const opts = { method: method || (body === undefined ? 'GET' : 'POST'), headers: {}, credentials: 'same-origin', signal };
   if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
-  let res;
-  try { res = await fetch(path, opts); } catch (e) { if (e && e.name === 'AbortError') throw e; throw new ApiError('Sunucuya ulaşılamadı. Sunucunun çalıştığından emin olun.'); }
-  let data = null;
-  try { data = await res.json(); } catch (_) { data = null; }
+  let res, data = null;
+  const started = Date.now();
+  for (;;) {
+    try { res = await fetch(path, opts); } catch (e) { if (e && e.name === 'AbortError') throw e; throw new ApiError('Sunucuya ulaşılamadı. Sunucunun çalıştığından emin olun.'); }
+    data = null;
+    try { data = await res.json(); } catch (_) { data = null; }
+    // T2: masada uzun bir işlem sürüyorsa okuma (GET) istekleri işlem bitene kadar kısa aralıklarla yeniden denenir
+    if (res.status === 409 && data && data.busy && opts.method === 'GET' && Date.now() - started < BUSY_MAX_WAIT_MS) {
+      await new Promise((r) => setTimeout(r, BUSY_RETRY_MS));
+      continue;
+    }
+    break;
+  }
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
-    showLogin('Oturumunuzun süresi doldu. Lütfen yeniden giriş yapın.');
+    showLogin(sessionClosedMessage(data));
     throw new ApiError('Oturum kapandı.');
   }
   if (!res.ok) throw new ApiError((data && data.detail && (typeof data.detail === 'string' ? data.detail : 'Gönderilen bilgiler geçersiz.')) || 'İşlem tamamlanamadı.');
@@ -615,7 +631,7 @@ async function chatAskStream(body, onEvent) {
   try {
     res = await fetch('/api/chat/ask_stream', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body) });
   } catch (_) { throw new ApiError('Sunucuya ulaşılamadı. Sunucunun çalıştığından emin olun.'); }
-  if (res.status === 401) { showLogin('Oturumunuzun süresi doldu. Lütfen yeniden giriş yapın.'); throw new ApiError('Oturum kapandı.'); }
+  if (res.status === 401) { let d = null; try { d = await res.json(); } catch (_) { /* yok */ } showLogin(sessionClosedMessage(d)); throw new ApiError('Oturum kapandı.'); }
   if (!res.ok || !res.body) {
     let data = null; try { data = await res.json(); } catch (_) { /* yok */ }
     throw new ApiError((data && typeof data.detail === 'string' && data.detail) || 'İşlem tamamlanamadı.');
@@ -1499,7 +1515,7 @@ const ACTIONS = {
     if (r) { S = r; render(); }
   },
   clearLogs: async () => {
-    const yes = await confirmBox('İşlem geçmişi temizlensin mi?', 'Tüm işlem kayıtlarınız kalıcı olarak silinecek. Kayıtlı çalışmalarınız ve taslaklarınız etkilenmez.', 'Temizle', true);
+    const yes = await confirmBox('İşlem geçmişi ekrandan temizlensin mi?', 'Kayıtlar bu ekrandan kaldırılır, ancak denetim amacıyla sunucuda saklanmaya devam eder. Kayıtlı çalışmalarınız ve taslaklarınız etkilenmez.', 'Temizle', true);
     if (!yes) return;
     const r = await busy('Temizleniyor...', '', () => api('/api/clear_logs', {}));
     if (r) { S = r; render(); }

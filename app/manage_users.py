@@ -5,6 +5,9 @@ Kullanım (proje klasöründe, sanal ortam etkinken):
     python -m app.manage_users olustur --email ad@metu.edu.tr --ad "Ad Soyad" [--yonetici]
     python -m app.manage_users listele
     python -m app.manage_users sifre --email ad@metu.edu.tr
+    python -m app.manage_users oturumlar [--email ad@metu.edu.tr] [--adet 100]
+    python -m app.manage_users pasif|aktif|oturum-kapat --email ad@metu.edu.tr
+    python -m app.manage_users acik-oturumlar
 
 Şifre, ekranda görünmeden sorulur (getpass).
 """
@@ -45,6 +48,18 @@ def main() -> int:
     p_pw = sub.add_parser("sifre", help="Kullanıcının şifresini değiştir")
     p_pw.add_argument("--email", required=True)
 
+    p_ev = sub.add_parser("oturumlar", help="Oturum olay günlüğünü göster (giriş, başarısız giriş, çıkış...)")
+    p_ev.add_argument("--email", help="Yalnızca bu kullanıcının olayları")
+    p_ev.add_argument("--adet", type=int, default=50, help="Gösterilecek olay sayısı (varsayılan 50)")
+
+    for name, help_text in (
+        ("pasif", "Hesabı devre dışı bırak (açık oturumları hemen kapatılır)"),
+        ("aktif", "Devre dışı hesabı yeniden etkinleştir"),
+        ("oturum-kapat", "Kullanıcının açık oturumlarını kapat (hesap aktif kalır)"),
+    ):
+        sub.add_parser(name, help=help_text).add_argument("--email", required=True)
+    sub.add_parser("acik-oturumlar", help="Şu an açık olan oturumları listele")
+
     args = parser.parse_args()
     store = AuthStore()
     try:
@@ -55,10 +70,37 @@ def main() -> int:
             print(f"Kullanıcı oluşturuldu: {user['email']} ({user['role']})")
         elif args.komut == "listele":
             for u in store.list_users():
-                print(f"{u['id']:>3}  {u['email']:<35} {u['role']:<10} son giriş: {u['last_login_at'] or '-'}")
+                durum = "aktif" if u.get("is_active", True) else "PASİF"
+                print(
+                    f"{u['id']:>3}  {u['email']:<35} {u['role']:<10} {durum:<6} son giriş: {u['last_login_at'] or '-'}"
+                )
         elif args.komut == "sifre":
             store.set_password(args.email, _ask_password())
+            store.log_event("SIFRE_DEGISTI", email=args.email, ip="komut-satiri", detail="manage_users sifre")
             print("Şifre güncellendi; kullanıcının açık oturumları kapatıldı.")
+        elif args.komut in ("pasif", "aktif"):
+            closed = store.set_active(args.email, args.komut == "aktif")
+            store.log_event(
+                "HESAP_PASIF" if args.komut == "pasif" else "HESAP_AKTIF",
+                email=args.email, ip="komut-satiri", detail=f"kapatılan oturum: {closed}",
+            )
+            print(f"Hesap {'etkinleştirildi' if args.komut == 'aktif' else 'devre dışı bırakıldı'}"
+                  + (f"; {closed} açık oturum kapatıldı." if closed else "."))
+        elif args.komut == "oturum-kapat":
+            closed = store.revoke_sessions(args.email)
+            store.log_event("OTURUM_KAPATILDI", email=args.email, ip="komut-satiri", detail=f"yönetici: {closed} oturum")
+            print(f"{closed} açık oturum kapatıldı.")
+        elif args.komut == "acik-oturumlar":
+            rows = store.active_sessions()
+            for r in rows:
+                print(f"{r['email']:<35} açılış: {r['created_at']}  bitiş: {r['expires_at']}")
+            print(f"Toplam {len(rows)} açık oturum.")
+        elif args.komut == "oturumlar":
+            for e in store.list_events(limit=args.adet, email=args.email):
+                print(
+                    f"{e['ts']}  {e['event']:<17} {e['email'] or '-':<30} ip={e['ip'] or '-':<15} "
+                    f"{e['detail'] or ''}"
+                )
     except AuthError as exc:
         print(f"Hata: {exc}", file=sys.stderr)
         return 1
