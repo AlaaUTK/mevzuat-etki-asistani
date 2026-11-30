@@ -319,11 +319,38 @@ def test_h12_h15_h19_h22() -> None:
     check("H22: fıkra sonları karşılaştırmada korunur", "<br>" in r["left_html"] and "<br>" in r["right_html"])
 
 
+def test_pdf_ciktilari() -> None:
+    """30.11: PDF'ler madde verisinden reportlab ile dizilir (güncel metin + karşılaştırma cetveli)."""
+    import pymupdf as fitz
+
+    orch = build()
+    s = orch.session
+    revise(orch, "pdf denemesi ekle")
+    s.record_article_decision("ONAYLANDI")
+    exports = s.modified_document_exports
+    pdf_name = exports[0]["updated_pdf_filename"] if exports else None
+    check("PDF: onay sonrası güncel metin PDF'i üretilir", bool(pdf_name) and (s.exports_dir / pdf_name).exists())
+    if pdf_name:
+        text = "".join(pg.get_text() for pg in fitz.open(s.exports_dir / pdf_name))
+        proposed = s.package_decisions[TARGET]["proposed_text"]
+        check("PDF: onaylanan metin ve 'Değişik: Taslak' notu PDF'te yer alır",
+              proposed.split()[-1].strip(".") in text and "Değişik: Taslak" in text and "TASLAKTIR" in text)
+        check("PDF: Türkçe karakterler metin olarak okunur", "Değişik" in text and "ı" in text)
+    cetvel = s.comparison_pdf_path
+    check("PDF: karşılaştırma cetveli üretilir", bool(cetvel) and Path(cetvel).exists())
+    if cetvel:
+        ctext = "".join(pg.get_text() for pg in fitz.open(cetvel))
+        check("PDF: cetvelde Mevcut / Önerilen / Gerekçe sütunları var",
+              all(h in ctext for h in ("Mevcut Metin", "Önerilen Metin", "Gerekçe")))
+    rep = orch.run_full_legislation_check()
+    check("PDF: son kontrol raporu cetvel dosyasını verir", bool(rep.get("comparison_pdf_filename")))
+
+
 def main() -> None:
     print("=" * 80)
     print("KOD İNCELEME BULGULARI (H) — LLM'SİZ REGRESYON TESTİ")
     print("=" * 80)
-    for fn in (test_h1, test_h3_h16, test_h4, test_h6_h11, test_h9_h10, test_h2, test_h5_h7, test_h12_h15_h19_h22):
+    for fn in (test_h1, test_h3_h16, test_h4, test_h6_h11, test_h9_h10, test_h2, test_h5_h7, test_h12_h15_h19_h22, test_pdf_ciktilari):
         print(f"\n{fn.__name__}")
         fn()
     failed = [n for n, ok in results if not ok]

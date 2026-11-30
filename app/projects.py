@@ -1,0 +1,189 @@
+"""
+Kullanıcı projeleri (app/projects.py) — 30.11.2026.
+
+Eski sistemdeki "taslak", "kayıtlı çalışma" ve "geri yükle" kavramlarının yerini alır.
+Kullanıcı işe yeni bir proje açarak başlar; projedeki her şey otomatik ve kalıcı saklanır,
+kullanıcı silmedikçe hiçbir şey silinmez.
+
+Disk düzeni (kullanıcı başına):
+    data/users/<kullanici_id>/projects/
+        _index.json          → sayaç + silinen projelerin kaydı (mezar taşı)
+        P-0001/proje.json    → proje bilgileri + çalışma durumu (snapshot)
+        P-0002/proje.json
+
+Proje kimliği kullanıcı içinde sıralıdır (P-0001, P-0002, …) ve bir kez verildikten sonra
+silinse bile tekrar kullanılmaz. Böylece sohbet geçmişindeki "Projeye git" bağlantısı,
+proje silinmişse yanlış bir projeyi açmaz; "Bu deneme silindi" bilgisi verilir.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+PROJECT_ID_RE = re.compile(r"^P-\d{4,}$")
+PROJECT_FILE = "proje.json"
+
+
+def _now() -> str:
+    return datetime.now().strftime("%d.%m.%Y %H:%M")
+
+
+def _write_json(path: Path, data: Dict[str, Any]) -> None:
+    """Yarım yazılmış dosya kalmasın diye önce geçici dosyaya yazar, sonra yerine taşır."""
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
+    tmp.replace(path)
+
+
+class ProjectNotFound(Exception):
+    """Proje yok. `deleted` doğruysa proje vardı ama kullanıcı tarafından silindi."""
+
+    def __init__(self, project_id: str, deleted: bool = False, deleted_at: str = "") -> None:
+        self.project_id = project_id
+        self.deleted = deleted
+        self.deleted_at = deleted_at
+        super().__init__("Bu proje silinmiş." if deleted else "Proje bulunamadı.")
+
+
+class ProjectStore:
+    """Bir kullanıcının projelerini diskte tutar. İş parçacığı güvenlidir."""
+
+    def __init__(self, base_dir: Path) -> None:
+        self.root = Path(base_dir) / "projects"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.index_path = self.root / "_index.json"
+        self._lock = threading.Lock()
+
+    # ------------------------------------------------------------------
+    # İç yardımcılar
+    # ------------------------------------------------------------------
+    def _index(self) -> Dict[str, Any]:
+        try:
+            data = json.loads(self.index_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        data.setdefault("next_number", 1)
+        data.setdefault("deleted", {})
+        return data
+
+    def _dir(self, project_id: str) -> Path:
+        if not PROJECT_ID_RE.match(str(project_id or "")):
+            raise ProjectNotFound(str(project_id))
+        return self.root / project_id
+
+    def _read(self, project_id: str) -> Dict[str, Any]:
+        path = self._dir(project_id) / PROJECT_FILE
+        if not path.exists():
+            tomb = self._index()["deleted"].get(project_id)
+            raise ProjectNotFound(project_id, deleted=bool(tomb), deleted_at=(tomb or {}).get("deleted_at", ""))
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _summary(raw: Dict[str, Any]) -> Dict[str, Any]:
+        return {k: v for k, v in raw.items() if k not in ("state",)}
+
+    # ------------------------------------------------------------------
+    # Dış arayüz
+    # ------------------------------------------------------------------
+    def create(
+        self,
+        name: str = "",
+        origin: str = "Yeni proje",
+        conversation_id: Optional[str] = None,
+        state: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Yeni proje açar ve bilgilerini döndürür (çalışma durumu hariç)."""
+        with self._lock:
+            index = self._index()
+            number = int(index["next_number"])
+            project_id = f"P-{number:04d}"
+            while (self.root / project_id).exists():  # elle kopyalanmış klasöre çarpmasın
+                number += 1
+                project_id = f"P-{number:04d}"
+            index["next_number"] = number + 1
+            now = _now()
+            raw = {
+                "project_id": project_id,
+                "name": (name or "").strip()[:120] or f"Proje {project_id}",
+                "origin": origin,
+                "conversation_id": conversation_id,
+                "created_at": now,
+                "updated_at": now,
+                "summary": "",
+                "stage": 0,
+                "state": state or {},
+            }
+            (self.root / project_id).mkdir(parents=True, exist_ok=False)
+            _write_json(self.root / project_id / PROJECT_FILE, raw)
+            _write_json(self.index_path, index)
+        return self._summary(raw)
+
+    def list(self) -> List[Dict[str, Any]]:
+        """Projeler, en son güncellenen en üstte."""
+        items: List[tuple[float, Dict[str, Any]]] = []
+        for path in self.root.glob(f"P-*/{PROJECT_FILE}"):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            items.append((path.stat().st_mtime, self._summary(raw)))
+        items.sort(key=lambda t: t[0], reverse=True)
+        return [summary for _, summary in items]
+
+    def get(self, project_id: str) -> Dict[str, Any]:
+        """Projenin tamamı (çalışma durumu dahil). Yoksa / silindiyse ProjectNotFound."""
+        return self._read(project_id)
+
+    def save_state(self, project_id: str, state: Dict[str, Any], **meta: Any) -> Dict[str, Any]:
+        """Çalışma durumunu yazar; `name`, `summary`, `stage` gibi bilgiler de güncellenebilir."""
+        with self._lock:
+            raw = self._read(project_id)
+            raw["state"] = state
+            for key in ("name", "summary", "stage"):
+                if key in meta and meta[key] is not None:
+                    raw[key] = meta[key]
+            raw["updated_at"] = _now()
+            _write_json(self._dir(project_id) / PROJECT_FILE, raw)
+        return self._summary(raw)
+
+    def rename(self, project_id: str, name: str) -> Dict[str, Any]:
+        clean = (name or "").strip()[:120]
+        if not clean:
+            raise ValueError("Proje adı boş olamaz.")
+        with self._lock:
+            raw = self._read(project_id)
+            raw["name"] = clean
+            _write_json(self._dir(project_id) / PROJECT_FILE, raw)
+        return self._summary(raw)
+
+    def delete(self, project_id: str) -> None:
+        """Projeyi siler; kimliği mezar taşı olarak kalır (tekrar verilmez, 'silindi' gösterilir)."""
+        with self._lock:
+            raw = self._read(project_id)
+            folder = self._dir(project_id)
+            for f in sorted(folder.rglob("*"), reverse=True):
+                f.unlink() if f.is_file() else f.rmdir()
+            folder.rmdir()
+            index = self._index()
+            index["deleted"][project_id] = {"name": raw.get("name", ""), "deleted_at": _now()}
+            _write_json(self.index_path, index)
+
+    def status(self, project_id: str) -> Dict[str, Any]:
+        """Sohbet geçmişindeki bağlantı için: proje var mı, silindi mi?"""
+        try:
+            raw = self._read(project_id)
+            return {"project_id": project_id, "exists": True, "name": raw.get("name", "")}
+        except ProjectNotFound as e:
+            tomb = self._index()["deleted"].get(project_id) or {}
+            return {
+                "project_id": project_id,
+                "exists": False,
+                "deleted": e.deleted,
+                "name": tomb.get("name", ""),
+                "deleted_at": e.deleted_at,
+            }

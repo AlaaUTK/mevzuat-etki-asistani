@@ -41,7 +41,7 @@ from src.utils.docx_exporter import (
     export_comparison_table,
     export_full_modified_document_docx,
 )
-from src.utils.pdf_exporter import export_updated_original_pdf
+from src.utils.pdf_exporter import export_comparison_pdf, export_document_pdf
 
 
 _QUANTITY_RE = re.compile(
@@ -1677,6 +1677,8 @@ class StatefulMevzuatOrchestrator:
                             "tam_metin": dec["proposed_text"],
                             "rendered_html": s_diff["right_html"],
                             "is_modified": True,
+                            "rationale": dec.get("rationale", ""),
+                            "decision": dec.get("decision"),
                             "is_new_transitional": False,
                             "added_words": d_stats["added_words"],
                             "removed_words": d_stats["removed_words"],
@@ -1718,6 +1720,8 @@ class StatefulMevzuatOrchestrator:
                         "is_transitional": True,
                         "added_words": len((gm_dec.get("proposed_text") or "").split()),
                         "removed_words": 0,
+                        "rationale": gm_dec.get("rationale", ""),
+                        "decision": gm_dec.get("decision"),
                     }
                 )
 
@@ -1740,11 +1744,10 @@ class StatefulMevzuatOrchestrator:
                 ),
                 output_dir=self.session.exports_dir,
             )
-            updated_pdf_path = export_updated_original_pdf(
+            updated_pdf_path = self.session._safe_pdf(
+                export_document_pdf,
                 doc_preview_entry,
-                output_filename=self.session.export_filename(
-                    f"kontrol_guncellenmis_orijinal_{doc_slug}", ".pdf"
-                ),
+                output_filename=self.session.export_filename(f"kontrol_guncel_metin_{doc_slug}", ".pdf"),
                 output_dir=self.session.exports_dir,
             )
             doc_preview_entry["full_docx_filename"] = (
@@ -1861,5 +1864,16 @@ class StatefulMevzuatOrchestrator:
             "senate_summary": senate_summary,
             "latency_ms": total_ms,
         }
+        cetvel_path = (
+            self.session._safe_pdf(
+                export_comparison_pdf,
+                modified_documents_preview,
+                output_filename=self.session.export_filename("kontrol_karsilastirma_cetveli", ".pdf"),
+                output_dir=self.session.exports_dir,
+            )
+            if modified_documents_preview
+            else None
+        )
+        report["comparison_pdf_filename"] = Path(cetvel_path).name if cetvel_path else None
         self.session.full_check_report = report
         return report

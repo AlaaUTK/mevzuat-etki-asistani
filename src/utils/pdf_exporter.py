@@ -1,519 +1,560 @@
 """
-18. Gün (Perşembe — 4. Hafta):
-Orijinal PDF Tasarımını Bozmadan Yerinde Güncellenmiş Mevzuat PDF Üreticisi
-(src/utils/pdf_exporter.py).
+Mevzuat PDF çıktıları (src/utils/pdf_exporter.py) — 30.11.2026'da baştan yazıldı.
 
-`data/raw/` klasöründeki orijinal mevzuat PDF belgelerini (`01_yok_gecis_yonetmeligi.pdf` ..
-`15_odtu_cevrimici_sinav_esaslari.pdf`) PyMuPDF (`fitz`) ile açar:
-  1. Değişiklik yapılmayan tüm sayfaları %100 orijinal vektörel yapısıyla korur.
-  2. Değişiklik yapılan maddenin bulunduğu sayfada:
-     - Maddenin üstündeki alanı (üst bilgi, logo ve önceki maddeler) orijinal vektörel PDF
-       dilimi (`show_pdf_page(..., clip=...)`) olarak birebir korur.
-     - Değişen maddenin yeni metnini orijinal sol/sağ kenar boşlukları, punto ve Türkçe
-       Unicode TrueType yazı tipiyle yerleştirir.
-     - Maddenin altında kalan diğer maddeleri (`MADDE N+1` vb.) yeni metnin uzunluğuna göre
-       otomatik olarak aşağı kaydırır; sayfa sonunu aşarsa taşan kısmı yeni sayfaya aktarır
-       (böylece hiçbir metin üst üste binmez).
-  3. Onaylanmış bir Geçici Madde (İntibak Hükmü) varsa belgenin sonuna aynı mizanpajla ekler.
+Eski yöntem, `data/raw/` altındaki orijinal PDF'i açıp değişen maddeyi yerinde yamalıyordu.
+Orijinallerin çoğu web çıktısı olduğu için yazı tipleri eşlenemiyor, taşan metin yarı boş
+sayfalar üretiyordu. Yeni yöntem PDF'i madde verisinden `reportlab` ile dizer:
+
+1. `export_document_pdf`  → değişiklikler işlenmiş güncel tam metin (A4 dikey).
+   - Times benzeri Türkçe destekli yazı tipi, iki yana yaslı metin.
+   - Bölüm ve madde başlıkları sonraki paragraftan ayrılmaz (sayfa sonunda yalnız kalmaz).
+   - Üst bilgi: belge adı + "TASLAKTIR" notu; alt bilgi: "Sayfa x / y".
+   - Değişen maddeler sol kenarda kırmızı çizgiyle ve "(Değişik: Taslak, <tarih>)" notuyla,
+     yeni eklenen geçici madde "(Ek: Taslak, <tarih>)" notuyla işaretlenir.
+2. `export_comparison_pdf` → karşılaştırma cetveli (A4 yatay): Mevcut | Önerilen | Gerekçe.
+   - Satırlar fıkra fıkra bölünür; hiçbir satır sayfadan taşmaz (çok uzun fıkra parçalanır).
+   - Değişmeyen fıkralar tek satırda özetlenir; değişen sözcükler iki tarafta işaretlenir.
+
+Metne hiçbir şey eklenmez veya metinden bir şey çıkarılmaz; yalnızca biçimlendirilir.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+import difflib
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import datetime
+from html import escape
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import pymupdf as fitz  # PyMuPDF
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import cm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas as rl_canvas
+from reportlab.platypus import (
+    LongTable,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    TableStyle,
+)
 
-from src.ingestion.document_parser import DOCUMENT_METADATA_CATALOG
 from src.utils.export_paths import save_with_fallback
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-RAW_DATA_DIR = PROJECT_ROOT / "data" / "raw"
 EXPORTS_DIR = PROJECT_ROOT / "data" / "processed" / "exports"
 
+INK = colors.HexColor("#111111")
+MUTED = colors.HexColor("#555555")
+ODTU_RED = colors.HexColor("#B01C2E")
+RULE = colors.HexColor("#BBBBBB")
+HEAD_BG = colors.HexColor("#EFEFEF")
+DEL_COLOR = "#B01C2E"
+ADD_COLOR = "#0B6E2F"
 
-def _find_raw_pdf_path(mevzuat_id: str) -> Optional[Path]:
-    """`mevzuat_id` değerine karşılık gelen `data/raw/*.pdf` dosyasını döndürür."""
-    for filename, meta in DOCUMENT_METADATA_CATALOG.items():
-        if meta.get("mevzuat_id") == mevzuat_id:
-            candidate = RAW_DATA_DIR / filename
-            if candidate.exists():
-                return candidate
-    return None
-
-
-def _get_turkish_fonts() -> Tuple[fitz.Font, fitz.Font]:
-    """
-    Türkçe karakter uyumlu TrueType yazı tiplerini yükler (H20).
-    Windows, Linux ve macOS'taki yaygın yollar denenir; seçilen yazı tipinin ş, ğ, ı, İ gliflerini
-    gerçekten içerdiği doğrulanır. Hiçbiri yoksa PyMuPDF'in gömülü Helvetica (Nimbus Sans) yazı tipi
-    kullanılır; TextWriter ile gömüldüğünde Türkçe karakterleri doğru basar (1.27 ile doğrulandı).
-    """
-    candidates = [
-        ("C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"),
-        ("C:/Windows/Fonts/calibri.ttf", "C:/Windows/Fonts/calibrib.ttf"),
-        ("C:/Windows/Fonts/times.ttf", "C:/Windows/Fonts/timesbd.ttf"),
-        ("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
-        ("/Library/Fonts/Arial.ttf", "/Library/Fonts/Arial Bold.ttf"),
-        ("/usr/share/fonts/truetype/msttcorefonts/Arial.ttf", "/usr/share/fonts/truetype/msttcorefonts/Arial_Bold.ttf"),
-        ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
-        ("/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf", "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf"),
-        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
-        ("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf"),
-    ]
-    for reg_path, bold_path in candidates:
-        if Path(reg_path).exists() and Path(bold_path).exists():
-            try:
-                reg, bold = fitz.Font(fontfile=reg_path), fitz.Font(fontfile=bold_path)
-            except Exception:
-                continue
-            if all(f.has_glyph(ord(ch)) for f in (reg, bold) for ch in _TURKISH_CHARS):
-                return reg, bold
-    return fitz.Font("helv"), fitz.Font("hebo")
+# ----------------------------------------------------------------------------
+# Yazı tipleri
+# ----------------------------------------------------------------------------
+_FONT_CANDIDATES: Sequence[Tuple[str, str, str, str]] = (
+    # (normal, kalın, italik, kalın italik)
+    ("C:/Windows/Fonts/times.ttf", "C:/Windows/Fonts/timesbd.ttf", "C:/Windows/Fonts/timesi.ttf", "C:/Windows/Fonts/timesbi.ttf"),
+    ("/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman.ttf", "/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman_Bold.ttf",
+     "/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman_Italic.ttf", "/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman_Bold_Italic.ttf"),
+    ("/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+     "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf"),
+    ("/usr/share/fonts/liberation-serif/LiberationSerif-Regular.ttf", "/usr/share/fonts/liberation-serif/LiberationSerif-Bold.ttf",
+     "/usr/share/fonts/liberation-serif/LiberationSerif-Italic.ttf", "/usr/share/fonts/liberation-serif/LiberationSerif-BoldItalic.ttf"),
+    ("/System/Library/Fonts/Supplemental/Times New Roman.ttf", "/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf",
+     "/System/Library/Fonts/Supplemental/Times New Roman Italic.ttf", "/System/Library/Fonts/Supplemental/Times New Roman Bold Italic.ttf"),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+     "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf"),
+)
+FONT = "MevzuatSerif"
+_fonts_ready = False
 
 
-_TURKISH_CHARS = "şŞğĞıİçÇöÖüÜ"
-
-
-def _clean_search_prefix(text: str, word_count: int = 6) -> str:
-    cleaned = re.sub(
-        r"^(?:\(\d+\)\s*|MADDE\s+\d+\s*[-–]?\s*|Madde\s+\d+\s*[-–]?\s*)+",
-        "",
-        (text or "").strip(),
+def _register_fonts() -> None:
+    """Türkçe karakterleri (ş, ğ, ı, İ) basabilen ilk TrueType aileyi kaydeder."""
+    global _fonts_ready
+    if _fonts_ready:
+        return
+    for reg, bold, ital, bold_ital in _FONT_CANDIDATES:
+        if not all(Path(p).exists() for p in (reg, bold, ital, bold_ital)):
+            continue
+        try:
+            pdfmetrics.registerFont(TTFont(FONT, reg))
+            pdfmetrics.registerFont(TTFont(f"{FONT}-B", bold))
+            pdfmetrics.registerFont(TTFont(f"{FONT}-I", ital))
+            pdfmetrics.registerFont(TTFont(f"{FONT}-BI", bold_ital))
+        except Exception:
+            continue
+        pdfmetrics.registerFontFamily(FONT, normal=FONT, bold=f"{FONT}-B", italic=f"{FONT}-I", boldItalic=f"{FONT}-BI")
+        _fonts_ready = True
+        return
+    raise RuntimeError(
+        "PDF için Türkçe destekli yazı tipi bulunamadı (Times New Roman, Liberation Serif veya DejaVu Serif kurulmalı)."
     )
-    words = cleaned.split()
-    return " ".join(words[:word_count]).strip()
 
 
-def _extract_article_number(madde_no: str) -> Optional[str]:
-    m = re.search(r"(\d+)", madde_no or "")
-    return m.group(1) if m else None
-
-
-def _locate_article_on_pdf(
-    src_doc: fitz.Document,
-    article: Dict[str, Any],
-    next_article: Optional[Dict[str, Any]],
-    min_page: int = 0,
-    min_y: float = 0.0,
-) -> Optional[Dict[str, Any]]:
-    """
-    Orijinal PDF içinde `article` hükmünün başladığı `(start_page, y_start, x_left, has_madde_prefix)`
-    ve bittiği `(end_page, y_end)` koordinatlarını tespit eder.
-    """
-    orig_text = str(article.get("original_text") or article.get("tam_metin") or "").strip()
-    madde_no = str(article.get("madde_no") or "").strip()
-    num_str = _extract_article_number(madde_no)
-
-    start_page: Optional[int] = None
-    y_start: Optional[float] = None
-    x_left: float = 104.6
-    has_madde_prefix = False
-
-    # 1. Önce 'MADDE <no>-' veya 'MADDE <no>' başlığını ara
-    if num_str:
-        for p_idx in range(min_page, len(src_doc)):
-            page = src_doc[p_idx]
-            for pat in (f"MADDE {num_str}-", f"MADDE {num_str} -", f"MADDE {num_str}–", f"Madde {num_str}-"):
-                rects = page.search_for(pat)
-                valid_rects = [
-                    r for r in rects if (p_idx > min_page or r.y0 >= min_y - 5.0)
-                ]
-                if valid_rects:
-                    start_page = p_idx
-                    y_start = valid_rects[0].y0
-                    x_left = valid_rects[0].x0
-                    has_madde_prefix = True
-                    break
-            if start_page is not None:
-                break
-
-    # 2. Bulunamadıysa maddenin ilk kelimelerinden ara (6, 4, 3 kelime)
-    if start_page is None:
-        for wc in (7, 5, 4, 3):
-            q = _clean_search_prefix(orig_text, word_count=wc)
-            if not q or len(q) < 10:
-                continue
-            for p_idx in range(min_page, len(src_doc)):
-                page = src_doc[p_idx]
-                rects = page.search_for(q)
-                valid_rects = [
-                    r for r in rects if (p_idx > min_page or r.y0 >= min_y - 5.0)
-                ]
-                if valid_rects:
-                    start_page = p_idx
-                    y_start = valid_rects[0].y0
-                    x_left = valid_rects[0].x0
-                    break
-            if start_page is not None:
-                break
-
-    if start_page is None or y_start is None:
-        return None
-
-    # 3. Bitiş konumunu (`end_page`, `y_end`) bul:
-    # Bir sonraki maddenin başlığı veya başlangıcı varsa onun hemen üstü,
-    # yoksa mevcut maddenin son cümlesinin bittiği y1 koordinatı.
-    end_page = start_page
-    y_end = y_start + 55.0
-
-    if next_article is not None:
-        next_no = _extract_article_number(str(next_article.get("madde_no") or ""))
-        next_title = str(next_article.get("madde_basligi") or "").strip()
-        next_orig = str(next_article.get("original_text") or next_article.get("tam_metin") or "").strip()
-
-        next_p: Optional[int] = None
-        next_y: Optional[float] = None
-
-        # Sonraki maddenin başlığını veya MADDE N+1 etiketini ara
-        for p_idx in range(start_page, len(src_doc)):
-            page = src_doc[p_idx]
-            candidates_y: List[float] = []
-            if next_no:
-                for pat in (f"MADDE {next_no}-", f"MADDE {next_no} -", f"MADDE {next_no}–", f"Madde {next_no}-"):
-                    for r in page.search_for(pat):
-                        if p_idx > start_page or r.y0 > y_start + 12.0:
-                            candidates_y.append(r.y0)
-            for wc in (6, 4):
-                nq = _clean_search_prefix(next_orig, word_count=wc)
-                if nq and len(nq) >= 12:
-                    for r in page.search_for(nq):
-                        if p_idx > start_page or r.y0 > y_start + 12.0:
-                            candidates_y.append(r.y0)
-                            break
-            if candidates_y:
-                next_p = p_idx
-                next_y = min(candidates_y)
-                # Eğer sonraki maddenin hemen üstünde madde başlığı satırı varsa onu koru
-                if next_title and len(next_title) >= 4:
-                    for tr in page.search_for(next_title[:35]):
-                        if (next_y - 45.0) <= tr.y0 < next_y:
-                            next_y = tr.y0
-                            break
-                break
-
-        if next_p is not None and next_y is not None:
-            if next_p == start_page:
-                end_page = start_page
-                y_end = max(y_start + 18.0, next_y - 6.0)
-            else:
-                end_page = start_page
-                # Sayfadaki son metin bloğunun alt sınırını bul
-                blocks = src_doc[start_page].get_text("blocks")
-                content_blocks = [
-                    b for b in blocks if b[1] >= y_start and b[3] <= 805.0 and str(b[4]).strip()
-                ]
-                y_end = max((b[3] for b in content_blocks), default=785.0)
-            return {
-                "start_page": start_page,
-                "y_start": y_start,
-                "end_page": end_page,
-                "y_end": y_end,
-                "x_left": x_left,
-                "has_madde_prefix": has_madde_prefix,
-            }
-
-    # Sonraki madde bulunamadıysa veya son maddeyse: maddenin son kelimelerini ara
-    orig_words = orig_text.split()
-    tail_found = False
-    for wc in (6, 4, 3):
-        if len(orig_words) >= wc:
-            tail_q = " ".join(orig_words[-wc:])
-            for r in src_doc[start_page].search_for(tail_q):
-                if r.y0 >= y_start:
-                    y_end = max(y_end, r.y1 + 4.0)
-                    tail_found = True
-            if tail_found:
-                break
-
-    if not tail_found:
-        blocks = src_doc[start_page].get_text("blocks")
-        content_blocks = [
-            b for b in blocks if b[1] >= y_start and b[3] <= 795.0 and str(b[4]).strip()
-        ]
-        if content_blocks:
-            y_end = content_blocks[-1][3] + 4.0
-
+def _styles() -> Dict[str, ParagraphStyle]:
+    _register_fonts()
+    base = ParagraphStyle("base", fontName=FONT, fontSize=11, leading=14.2, textColor=INK)
     return {
-        "start_page": start_page,
-        "y_start": y_start,
-        "end_page": end_page,
-        "y_end": y_end,
-        "x_left": x_left,
-        "has_madde_prefix": has_madde_prefix,
+        "title": ParagraphStyle("title", parent=base, fontName=f"{FONT}-B", fontSize=13.5, leading=17,
+                                alignment=TA_CENTER, spaceAfter=4),
+        "subtitle": ParagraphStyle("subtitle", parent=base, fontName=f"{FONT}-I", fontSize=9.5, leading=12,
+                                   alignment=TA_CENTER, textColor=MUTED, spaceAfter=14),
+        "bolum": ParagraphStyle("bolum", parent=base, fontName=f"{FONT}-B", alignment=TA_CENTER,
+                                spaceBefore=12, spaceAfter=6, keepWithNext=1),
+        "baslik": ParagraphStyle("baslik", parent=base, fontName=f"{FONT}-B", spaceBefore=8, spaceAfter=1,
+                                 keepWithNext=1),
+        "body": ParagraphStyle("body", parent=base, alignment=TA_JUSTIFY, firstLineIndent=0.75 * cm, spaceAfter=3),
+        "note": ParagraphStyle("note", parent=base, fontName=f"{FONT}-I", fontSize=8.5, leading=10.5,
+                               textColor=ODTU_RED, spaceAfter=4),
+        # Karşılaştırma cetveli
+        "doc_head": ParagraphStyle("doc_head", parent=base, fontName=f"{FONT}-B", alignment=TA_CENTER,
+                                   spaceBefore=6, spaceAfter=6),
+        "cell": ParagraphStyle("cell", parent=base, fontSize=9, leading=11.4, alignment=TA_LEFT),
+        "cell_muted": ParagraphStyle("cell_muted", parent=base, fontName=f"{FONT}-I", fontSize=8.5, leading=10.5,
+                                     textColor=MUTED, alignment=TA_LEFT),
+        "cell_head": ParagraphStyle("cell_head", parent=base, fontName=f"{FONT}-B", fontSize=9.5, leading=12,
+                                    alignment=TA_CENTER),
+        "cell_madde": ParagraphStyle("cell_madde", parent=base, fontName=f"{FONT}-B", fontSize=9.5, leading=12,
+                                     alignment=TA_LEFT),
     }
 
 
-def _wrap_paragraph_lines(
-    text: str,
-    font: fitz.Font,
-    fontsize: float,
-    max_width: float,
-) -> List[str]:
-    """Metni satır sonlarına ve genişlik sınırına (`max_width`) göre satırlara böler."""
-    lines: List[str] = []
-    for raw_para in (text or "").splitlines():
-        para = raw_para.strip()
-        if not para:
-            lines.append("")
-            continue
-        words = para.split()
-        current_line = ""
-        for word in words:
-            candidate = f"{current_line} {word}".strip() if current_line else word
-            if font.text_length(candidate, fontsize=fontsize) <= max_width:
-                current_line = candidate
-            else:
-                if current_line:
-                    lines.append(current_line)
-                current_line = word
-        if current_line:
-            lines.append(current_line)
+# ----------------------------------------------------------------------------
+# Ortak yardımcılar
+# ----------------------------------------------------------------------------
+class _NumberedCanvas(rl_canvas.Canvas):
+    """Sayfaları belleğe alıp kayıt sırasında toplam sayfa sayısını ("Sayfa x / y") basar."""
+
+    header_left = ""
+    header_right = "TASLAKTIR — resmî metin değildir"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._saved_pages: List[Dict[str, Any]] = []
+
+    def showPage(self) -> None:  # noqa: N802 (reportlab API adı)
+        self._saved_pages.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self) -> None:
+        total = len(self._saved_pages)
+        for state in self._saved_pages:
+            self.__dict__.update(state)
+            self._draw_frame_text(total)
+            super().showPage()
+        super().save()
+
+    def _draw_frame_text(self, total: int) -> None:
+        w, h = self._pagesize
+        self.saveState()
+        self.setFont(FONT, 8)
+        self.setFillColor(MUTED)
+        self.drawString(1.8 * cm, h - 1.1 * cm, self.header_left[:110])
+        self.setFillColor(ODTU_RED)
+        self.drawRightString(w - 1.8 * cm, h - 1.1 * cm, self.header_right)
+        self.setStrokeColor(RULE)
+        self.setLineWidth(0.4)
+        self.line(1.8 * cm, h - 1.3 * cm, w - 1.8 * cm, h - 1.3 * cm)
+        self.setFillColor(MUTED)
+        self.drawCentredString(w / 2, 1.0 * cm, f"Sayfa {self._pageNumber} / {total}")
+        self.restoreState()
+
+
+def _canvas_factory(header_left: str):
+    return type("_DocCanvas", (_NumberedCanvas,), {"header_left": header_left})
+
+
+class _ChangedParagraph(Paragraph):
+    """Değişen maddenin paragrafı: sol kenarda kırmızı dikey çizgi (sayfa bölünse de her parçada)."""
+
+    def draw(self) -> None:
+        super().draw()
+        canv = self.canv
+        canv.saveState()
+        canv.setStrokeColor(ODTU_RED)
+        canv.setLineWidth(2)
+        x = -0.45 * cm
+        canv.line(x, -self.style.spaceAfter, x, self.height)
+        canv.restoreState()
+
+
+_LEADING_HEAD_RE = re.compile(r"^\s*(GEÇİCİ\s+|EK\s+)?MADDE\s+[\w/]+\s*[-–—]\s*", re.IGNORECASE)
+_FIKRA_RE = re.compile(r"^\s*\((\d+)\)")
+
+
+def _clean_lines(text: str) -> List[str]:
+    """Madde metnini satırlara böler; metnin başındaki 'MADDE n –' tekrarını atar."""
+    lines = [ln.strip() for ln in str(text or "").replace("\r\n", "\n").split("\n")]
+    lines = [ln for ln in lines if ln]
+    if lines:
+        lines[0] = _LEADING_HEAD_RE.sub("", lines[0], count=1).strip()
+        if not lines[0]:
+            lines = lines[1:]
     return lines
 
 
-def export_updated_original_pdf(
+def _esc(text: str) -> str:
+    return escape(str(text or ""), quote=False)
+
+
+def _madde_label(madde_no: str, is_transitional: bool) -> str:
+    """'Madde 3' → 'MADDE 3', 'Geçici Madde 1' → 'GEÇİCİ MADDE 1' (Türkçe büyük harf)."""
+    label = str(madde_no or "").strip() or ("Geçici Madde" if is_transitional else "Madde")
+    return label.replace("i", "İ").replace("ı", "I").upper()
+
+
+def _target(output_dir: Optional[Path], filename: str) -> Path:
+    target_dir = Path(output_dir) if output_dir else EXPORTS_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
+    return target_dir / filename
+
+
+def _build(story: List[Any], output_file: Path, pagesize: Tuple[float, float], header_left: str, title: str) -> Path:
+    def _write(path: str) -> None:
+        doc = SimpleDocTemplate(
+            path,
+            pagesize=pagesize,
+            leftMargin=2.2 * cm,
+            rightMargin=1.8 * cm,
+            topMargin=1.8 * cm,
+            bottomMargin=1.6 * cm,
+            title=title,
+            author="Mevzuat Copilot",
+            subject="Mevzuat değişiklik taslağı",
+        )
+        doc.build(list(story), canvasmaker=_canvas_factory(header_left))
+
+    return save_with_fallback(_write, output_file)
+
+
+def _articles(doc_preview: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return list(doc_preview.get("articles") or doc_preview.get("maddeler") or [])
+
+
+def _is_transitional(art: Dict[str, Any]) -> bool:
+    return bool(art.get("is_transitional") or art.get("is_new_transitional"))
+
+
+def _change_note(art: Dict[str, Any], today: str) -> str:
+    pending = art.get("decision") == "TASLAK_ACIK"
+    kind = "Ek" if _is_transitional(art) and not str(art.get("original_text") or "").strip() else "Değişik"
+    suffix = " — onay bekliyor" if pending else ""
+    return f"({kind}: Taslak{suffix}, {today})"
+
+
+# ----------------------------------------------------------------------------
+# 1) Güncel tam metin
+# ----------------------------------------------------------------------------
+def export_document_pdf(
     doc_preview: Dict[str, Any],
     output_filename: Optional[str] = None,
     output_dir: Optional[Path] = None,
 ) -> Optional[str]:
-    """
-    Değişiklik yapılan mevzuat belgesinin `data/raw/` altındaki orijinal PDF dosyasını açar,
-    tasarımını ve dokunulmayan sayfalarını birebir koruyarak yalnızca değişen maddeleri
-    (ve varsa onaylanan Geçici Maddeyi) yerinde güncelleyip `data/processed/exports/`
-    altına kaydeder.
-    """
-    mevzuat_id = str(doc_preview.get("mevzuat_id") or "")
-    raw_pdf_path = _find_raw_pdf_path(mevzuat_id)
-    if not raw_pdf_path or not raw_pdf_path.exists():
+    """Değişiklikler işlenmiş belgenin tamamını resmî mevzuat düzeninde PDF olarak dizer."""
+    articles = _articles(doc_preview)
+    if not articles:
         return None
+    st = _styles()
+    today = datetime.now().strftime("%d.%m.%Y")
+    mev_id = str(doc_preview.get("mevzuat_id") or "mevzuat")
+    mevzuat_adi = str(doc_preview.get("mevzuat_adi") or "İlgili Mevzuat")
+    modified = sum(1 for a in articles if a.get("is_modified"))
 
-    # Çok kullanıcılı modda her kullanıcının çıktıları kendi klasörüne yazılır (output_dir)
-    target_dir = Path(output_dir) if output_dir else EXPORTS_DIR
-    target_dir.mkdir(parents=True, exist_ok=True)
-    slug = mevzuat_id.split(":")[-1]
-    if not output_filename:
-        output_filename = f"guncellenmis_orijinal_{slug}.pdf"
-    output_file = target_dir / output_filename
-
-    src_doc = fitz.open(str(raw_pdf_path))
-    out_doc = fitz.open()
-    reg_font, bold_font = _get_turkish_fonts()
-
-    articles: List[Dict[str, Any]] = (
-        doc_preview.get("articles") or doc_preview.get("maddeler") or []
-    )
-    normal_articles = [
-        a for a in articles if not a.get("is_transitional") and not a.get("is_new_transitional")
-    ]
-    transitional_articles = [
-        a for a in articles if a.get("is_transitional") or a.get("is_new_transitional")
+    story: List[Any] = [
+        Paragraph(_esc(mevzuat_adi.replace("i", "İ").replace("ı", "I").upper()), st["title"]),
+        Paragraph(
+            _esc(
+                f"Değişiklik taslağı işlenmiş güncel metin — {today} — değişen hüküm sayısı: {modified}. "
+                "Değişen hükümler sol kenarda kırmızı çizgiyle işaretlenmiştir."
+            ),
+            st["subtitle"],
+        ),
     ]
 
-    # Değiştirilen maddelerin orijinal PDF üzerindeki sayfa ve koordinatlarını bul
-    edits_by_page: Dict[int, List[Dict[str, Any]]] = {}
-    last_page_hint = 0
-    last_y_hint = 0.0
+    last_bolum = ""
+    for art in articles:
+        bolum = str(art.get("bolum") or "").strip()
+        transitional = _is_transitional(art)
+        if transitional and art.get("is_new_transitional") and not bolum:
+            bolum = "GEÇİCİ HÜKÜMLER"
+        if bolum and bolum != last_bolum:
+            last_bolum = bolum
+            story.append(Paragraph(_esc(bolum.replace("i", "İ").replace("ı", "I").upper()), st["bolum"]))
 
-    for idx, art in enumerate(normal_articles):
-        next_art = normal_articles[idx + 1] if idx + 1 < len(normal_articles) else None
-        loc = _locate_article_on_pdf(
-            src_doc=src_doc,
-            article=art,
-            next_article=next_art,
-            min_page=last_page_hint,
-            min_y=last_y_hint,
-        )
-        if loc:
-            last_page_hint = loc["start_page"]
-            last_y_hint = loc["y_start"]
-            if art.get("is_modified"):
-                p_no = loc["start_page"]
-                edits_by_page.setdefault(p_no, []).append(
-                    {
-                        "article": art,
-                        "loc": loc,
-                    }
-                )
+        changed = bool(art.get("is_modified"))
+        para_cls = _ChangedParagraph if changed else Paragraph
+        baslik = str(art.get("madde_basligi") or "").strip()
+        if baslik:
+            story.append(para_cls(_esc(baslik), st["baslik"]))
+        lines = _clean_lines(str(art.get("tam_metin") or ""))
+        label = _madde_label(str(art.get("madde_no") or ""), transitional)
+        if not lines:
+            lines = ["(Mülga)"]
+        for idx, line in enumerate(lines):
+            text = _esc(line)
+            if idx == 0:
+                text = f"<b>{_esc(label)} –</b> {text}"
+            story.append(para_cls(text, st["body"]))
+        if changed:
+            story.append(Paragraph(_esc(_change_note(art, today)), st["note"]))
 
-    fontsize = 10.2
-    line_height = 15.2
-    text_color = (0.13, 0.13, 0.13)
-    bottom_limit_margin = 48.0
-    top_continuation_y = 52.0
+    slug = mev_id.split(":")[-1]
+    output_file = _target(output_dir, output_filename or f"guncel_metin_{slug}.pdf")
+    saved = _build(story, output_file, A4, mevzuat_adi, f"{mevzuat_adi} — güncel metin (taslak)")
+    return str(saved)
 
-    for p_idx in range(len(src_doc)):
-        if p_idx not in edits_by_page:
-            out_doc.insert_pdf(src_doc, from_page=p_idx, to_page=p_idx)
+
+# Eski adla çağıran kod kalmasın diye geçiş takma adı (yeni kod export_document_pdf kullanmalı)
+export_updated_original_pdf = export_document_pdf
+
+
+# ----------------------------------------------------------------------------
+# 2) Karşılaştırma cetveli
+# ----------------------------------------------------------------------------
+_CHUNK_CHARS = 1400  # yatay A4'te ~9 pt metinle bir hücrenin sayfayı aşmadığı güvenli sınır
+
+
+def _units(text: str) -> List[Tuple[str, str]]:
+    """Metni fıkralara ayırır: [(etiket, metin)]. '(n)' ile başlamayan satırlar önceki fıkraya eklenir."""
+    units: List[Tuple[str, List[str]]] = []
+    for line in _clean_lines(text):
+        m = _FIKRA_RE.match(line)
+        if m or not units:
+            units.append((m.group(1) if m else "", [line]))
+        else:
+            units[-1][1].append(line)
+    return [(label, "\n".join(parts)) for label, parts in units]
+
+
+def _align(old: List[Tuple[str, str]], new: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
+    """Eski ve yeni fıkraları sırayla eşler (eklenen/silinen fıkralar boş karşılıkla)."""
+    pairs: List[Tuple[str, str]] = []
+    sm = difflib.SequenceMatcher(a=[t for _, t in old], b=[t for _, t in new], autojunk=False)
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        a_part = [t for _, t in old[i1:i2]]
+        b_part = [t for _, t in new[j1:j2]]
+        if tag == "equal":
+            pairs.extend(zip(a_part, b_part))
             continue
+        n = max(len(a_part), len(b_part))
+        for k in range(n):
+            pairs.append((a_part[k] if k < len(a_part) else "", b_part[k] if k < len(b_part) else ""))
+    return pairs
 
-        src_page = src_doc[p_idx]
-        page_w = src_page.rect.width
-        page_h = src_page.rect.height
-        page_edits = sorted(edits_by_page[p_idx], key=lambda x: x["loc"]["y_start"])
 
-        curr_out_page = out_doc.new_page(width=page_w, height=page_h)
-        src_y_cursor = 0.0
-        out_y_cursor = 0.0
+def _tokens(text: str) -> List[str]:
+    return re.findall(r"\s+|[^\s]+", text)
 
-        for edit_item in page_edits:
-            art = edit_item["article"]
-            loc = edit_item["loc"]
-            y_start = float(loc["y_start"])
-            y_end = float(loc["y_end"])
-            x_left = max(72.0, min(float(loc["x_left"]), 140.0))
-            x_right = page_w - 95.0
-            max_w = x_right - x_left
 
-            # 1. Değişen maddenin üstündeki orijinal PDF dilimini vektörel olarak kopyala
-            slice_h = max(0.0, (y_start - 3.0) - src_y_cursor)
-            if slice_h > 2.0:
-                if out_y_cursor + slice_h > page_h - bottom_limit_margin:
-                    curr_out_page = out_doc.new_page(width=page_w, height=page_h)
-                    out_y_cursor = top_continuation_y
-                src_clip = fitz.Rect(0, src_y_cursor, page_w, y_start - 3.0)
-                dst_rect = fitz.Rect(0, out_y_cursor, page_w, out_y_cursor + slice_h)
-                curr_out_page.show_pdf_page(dst_rect, src_doc, p_idx, clip=src_clip)
-                out_y_cursor += slice_h + 4.0
+def _marked(old: str, new: str) -> Tuple[str, str]:
+    """Sözcük düzeyinde fark: silinenler solda üstü çizili kırmızı, eklenenler sağda altı çizili yeşil."""
+    a, b = _tokens(old), _tokens(new)
+    sm = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
+    left: List[str] = []
+    right: List[str] = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        a_txt, b_txt = _esc("".join(a[i1:i2])), _esc("".join(b[j1:j2]))
+        if tag == "equal":
+            left.append(a_txt)
+            right.append(b_txt)
+            continue
+        if a_txt.strip():
+            left.append(f'<font color="{DEL_COLOR}"><strike>{a_txt}</strike></font>')
+        else:
+            left.append(a_txt)
+        if b_txt.strip():
+            right.append(f'<font color="{ADD_COLOR}"><u>{b_txt}</u></font>')
+        else:
+            right.append(b_txt)
+    return "".join(left).replace("\n", "<br/>"), "".join(right).replace("\n", "<br/>")
 
-            # 2. Yeni madde metnini hazırla ve orijinal hizasında yaz
-            new_text = str(art.get("tam_metin") or "").strip()
-            num_str = _extract_article_number(str(art.get("madde_no") or ""))
-            if loc.get("has_madde_prefix") and num_str:
-                if not re.match(r"^(?:MADDE|Madde)\s+\d+", new_text):
-                    new_text = f"MADDE {num_str}- {new_text}"
 
-            wrapped_lines = _wrap_paragraph_lines(
-                text=new_text,
-                font=reg_font,
-                fontsize=fontsize,
-                max_width=max_w,
-            )
+def _segments(text: str) -> List[str]:
+    """Metni cümle/satır parçalarına böler (parçalar art arda eklenince metin geri elde edilir)."""
+    return re.findall(r"\S.*?(?:[.;:](?=\s)|$)\s*", text, flags=re.M) or [text]
 
-            for l_idx, line in enumerate(wrapped_lines):
-                if not line:
-                    out_y_cursor += 5.0
-                    continue
-                if out_y_cursor + line_height > page_h - bottom_limit_margin:
-                    curr_out_page = out_doc.new_page(width=page_w, height=page_h)
-                    out_y_cursor = top_continuation_y
 
-                baseline_y = out_y_cursor + fontsize
-                # İlk satırda 'MADDE XX-' varsa kalın yaz
-                m_head = re.match(r"^(MADDE\s+\d+\s*[-–])\s*(.*)$", line) if l_idx == 0 else None
-                if m_head:
-                    prefix_str = m_head.group(1) + " "
-                    rest_str = m_head.group(2)
-                    tw = fitz.TextWriter(curr_out_page.rect)
-                    tw.append((x_left, baseline_y), prefix_str, font=bold_font, fontsize=fontsize)
-                    prefix_w = bold_font.text_length(prefix_str, fontsize=fontsize)
-                    tw.append((x_left + prefix_w, baseline_y), rest_str, font=reg_font, fontsize=fontsize)
-                    tw.write_text(curr_out_page, color=text_color)
-                else:
-                    tw = fitz.TextWriter(curr_out_page.rect)
-                    tw.append((x_left, baseline_y), line, font=reg_font, fontsize=fontsize)
-                    tw.write_text(curr_out_page, color=text_color)
+def _word_cut(text: str) -> List[str]:
+    """Tek bir cümle bile sınırı aşıyorsa sözcük sınırından keser."""
+    out: List[str] = []
+    while len(text) > _CHUNK_CHARS:
+        cut = text.rfind(" ", 0, _CHUNK_CHARS)
+        cut = cut if cut > 0 else _CHUNK_CHARS
+        out.append(text[:cut])
+        text = text[cut:].lstrip()
+    if text:
+        out.append(text)
+    return out
 
-                out_y_cursor += line_height
 
-            out_y_cursor += 8.0
-            src_y_cursor = y_end + 2.0
+def _segment_pairs(old: str, new: str) -> List[Tuple[str, str]]:
+    """Eski ve yeni fıkrayı cümle cümle eşler; değişen cümle blokları tek çift olur."""
+    a, b = _segments(old), _segments(new)
+    sm = difflib.SequenceMatcher(a=[x.strip() for x in a], b=[x.strip() for x in b], autojunk=False)
+    pairs: List[Tuple[str, str]] = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            pairs.extend(zip(a[i1:i2], b[j1:j2]))
+            continue
+        o, w = "".join(a[i1:i2]), "".join(b[j1:j2])
+        if max(len(o), len(w)) <= _CHUNK_CHARS:
+            pairs.append((o, w))
+            continue
+        # Büyük değişiklik bloğu: cümleleri sırayla eşle, yine de taşan tek cümleyi sözcükten kes
+        olds = [p for seg in a[i1:i2] for p in _word_cut(seg)]
+        news = [p for seg in b[j1:j2] for p in _word_cut(seg)]
+        for k in range(max(len(olds), len(news))):
+            pairs.append((olds[k] if k < len(olds) else "", news[k] if k < len(news) else ""))
+    return pairs
 
-        # 3. Sayfanın son değişen maddesinden sonraki alt dilimini (MADDE N+1 vb.) aşağı kaydırarak koru
-        blocks = src_page.get_text("blocks")
-        remaining_blocks = [
-            b for b in blocks if b[1] >= src_y_cursor - 2.0 and str(b[4]).strip()
+
+def _pair_rows(old: str, new: str, st: Dict[str, ParagraphStyle]) -> List[Tuple[Any, Any]]:
+    """Bir fıkra çiftinin hücreleri; uzunsa cümle sınırından birden fazla satıra bölünür (işaretleme korunur)."""
+    if not old.strip():
+        chunks = _word_cut(new) if len(new) > _CHUNK_CHARS else [new]
+        return [
+            (Paragraph("<i>(Yeni fıkra)</i>" if k == 0 else "", st["cell_muted"]),
+             Paragraph(f'<font color="{ADD_COLOR}"><u>{_esc(c).replace(chr(10), "<br/>")}</u></font>', st["cell"]))
+            for k, c in enumerate(chunks)
         ]
-        if remaining_blocks:
-            rem_bottom = min(page_h - 15.0, max(b[3] for b in remaining_blocks) + 8.0)
-            rem_h = max(0.0, rem_bottom - src_y_cursor)
-            if rem_h > 4.0:
-                avail_h = (page_h - 24.0) - out_y_cursor
-                if rem_h <= avail_h:
-                    src_clip = fitz.Rect(0, src_y_cursor, page_w, rem_bottom)
-                    dst_rect = fitz.Rect(0, out_y_cursor, page_w, out_y_cursor + rem_h)
-                    curr_out_page.show_pdf_page(dst_rect, src_doc, p_idx, clip=src_clip)
-                    out_y_cursor += rem_h
-                else:
-                    # Sayfada kalan boşluğa sığan bloğu mevcut sayfaya, kalanı yeni sayfaya aktar
-                    split_y = src_y_cursor
-                    for b in sorted(remaining_blocks, key=lambda x: x[1]):
-                        if (b[3] - src_y_cursor) <= avail_h - 6.0:
-                            split_y = b[3] + 2.0
-                        else:
-                            break
-                    if split_y > src_y_cursor + 5.0:
-                        first_h = split_y - src_y_cursor
-                        src_clip1 = fitz.Rect(0, src_y_cursor, page_w, split_y)
-                        dst_rect1 = fitz.Rect(0, out_y_cursor, page_w, out_y_cursor + first_h)
-                        curr_out_page.show_pdf_page(dst_rect1, src_doc, p_idx, clip=src_clip1)
-                        src_y_cursor = split_y
+    if not new.strip():
+        chunks = _word_cut(old) if len(old) > _CHUNK_CHARS else [old]
+        return [
+            (Paragraph(f'<font color="{DEL_COLOR}"><strike>{_esc(c).replace(chr(10), "<br/>")}</strike></font>', st["cell"]),
+             Paragraph("<i>(Fıkra çıkarıldı)</i>" if k == 0 else "", st["cell_muted"]))
+            for k, c in enumerate(chunks)
+        ]
+    if max(len(old), len(new)) <= _CHUNK_CHARS:
+        left, right = _marked(old, new)
+        return [(Paragraph(left, st["cell"]), Paragraph(right, st["cell"]))]
+    # Uzun fıkra: cümle çiftlerini sınırı aşmayacak gruplara topla
+    groups: List[Tuple[str, str]] = []
+    cur_o, cur_w = "", ""
+    for o, w in _segment_pairs(old, new):
+        if (cur_o or cur_w) and max(len(cur_o) + len(o), len(cur_w) + len(w)) > _CHUNK_CHARS:
+            groups.append((cur_o, cur_w))
+            cur_o, cur_w = "", ""
+        cur_o += o
+        cur_w += w
+    if cur_o or cur_w:
+        groups.append((cur_o, cur_w))
+    rows: List[Tuple[Any, Any]] = []
+    for k, (o, w) in enumerate(groups):
+        left, right = _marked(o.strip(), w.strip())
+        cont = "<i>(devamı)</i> " if k else ""
+        rows.append((Paragraph(cont + left, st["cell"]), Paragraph(cont + right, st["cell"])))
+    return rows
 
-                    rem_h2 = max(0.0, rem_bottom - src_y_cursor)
-                    if rem_h2 > 4.0:
-                        curr_out_page = out_doc.new_page(width=page_w, height=page_h)
-                        out_y_cursor = top_continuation_y
-                        src_clip2 = fitz.Rect(0, src_y_cursor, page_w, rem_bottom)
-                        dst_rect2 = fitz.Rect(0, out_y_cursor, page_w, out_y_cursor + rem_h2)
-                        curr_out_page.show_pdf_page(dst_rect2, src_doc, p_idx, clip=src_clip2)
-                        out_y_cursor += rem_h2
 
-    # 4. Onaylanmış Geçici Madde (İntibak Hükmü) varsa belgenin sonuna ekle
-    if transitional_articles and len(out_doc) > 0:
-        last_page = out_doc[-1]
-        page_w = last_page.rect.width
-        page_h = last_page.rect.height
-        x_left = 104.6
-        max_w = (page_w - 95.0) - x_left
+def _fikra_range(texts: List[str]) -> str:
+    labels = [m.group(1) for m in (_FIKRA_RE.match(t) for t in texts) if m]
+    if not labels:
+        return f"{len(texts)} paragraf değişmedi."
+    if len(labels) == 1:
+        return f"({labels[0]}) numaralı fıkra değişmedi."
+    return f"({labels[0]})–({labels[-1]}) numaralı fıkralar değişmedi." if len(labels) > 2 else f"({labels[0]}) ve ({labels[1]}) numaralı fıkralar değişmedi."
 
-        last_blocks = last_page.get_text("blocks")
-        last_y = max((b[3] for b in last_blocks if b[3] < page_h - 40.0), default=120.0)
-        y_cursor = last_y + 24.0
 
-        for gm in transitional_articles:
-            gm_no = str(gm.get("madde_no") or "GEÇİCİ MADDE 1").upper()
-            gm_title = str(gm.get("madde_basligi") or "İntibak ve Geçiş Hükmü").strip()
-            gm_text = str(gm.get("tam_metin") or "").strip()
-            wrapped = _wrap_paragraph_lines(
-                text=f"{gm_no}- {gm_text}",
-                font=reg_font,
-                fontsize=fontsize,
-                max_width=max_w,
-            )
-            needed_h = (len(wrapped) + 2) * line_height + 20.0
-            if y_cursor + needed_h > page_h - bottom_limit_margin:
-                last_page = out_doc.new_page(width=page_w, height=page_h)
-                y_cursor = top_continuation_y
+def export_comparison_pdf(
+    doc_previews: Sequence[Dict[str, Any]],
+    output_filename: Optional[str] = None,
+    output_dir: Optional[Path] = None,
+    title: str = "Karşılaştırma Cetveli",
+) -> Optional[str]:
+    """
+    Değişen maddeler için yatay A4 karşılaştırma cetveli: Mevcut Metin | Önerilen Metin | Gerekçe.
+    `doc_previews` birden çok belge içerebilir; her belge ayrı başlıkla sıralanır.
+    """
+    st = _styles()
+    page = landscape(A4)
+    usable = page[0] - 2.2 * cm - 1.8 * cm
+    col_w = [usable * 0.38, usable * 0.38, usable * 0.24]
+    today = datetime.now().strftime("%d.%m.%Y")
 
-            tw_title = fitz.TextWriter(last_page.rect)
-            tw_title.append((x_left, y_cursor + fontsize), gm_title, font=bold_font, fontsize=fontsize)
-            tw_title.write_text(last_page, color=text_color)
-            y_cursor += line_height + 4.0
+    story: List[Any] = [
+        Paragraph(_esc(title.replace("i", "İ").replace("ı", "I").upper()), st["title"]),
+        Paragraph(
+            _esc(
+                f"Hazırlanma tarihi: {today}. Solda üstü çizili kırmızı sözcükler çıkarılan, "
+                "sağda altı çizili yeşil sözcükler eklenen ifadelerdir."
+            ),
+            st["subtitle"],
+        ),
+    ]
+    any_row = False
+    for preview in doc_previews:
+        changed = [a for a in _articles(preview) if a.get("is_modified")]
+        if not changed:
+            continue
+        mevzuat_adi = str(preview.get("mevzuat_adi") or "İlgili Mevzuat")
+        rows: List[List[Any]] = [[
+            Paragraph("Mevcut Metin", st["cell_head"]),
+            Paragraph("Önerilen Metin", st["cell_head"]),
+            Paragraph("Gerekçe", st["cell_head"]),
+        ]]
+        style_cmds: List[Tuple[Any, ...]] = [
+            ("BACKGROUND", (0, 0), (-1, 0), HEAD_BG),
+            ("GRID", (0, 0), (-1, -1), 0.4, RULE),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]
+        for art in changed:
+            transitional = _is_transitional(art)
+            label = _madde_label(str(art.get("madde_no") or ""), transitional)
+            baslik = str(art.get("madde_basligi") or "").strip()
+            head = f"{label}" + (f" — {baslik}" if baslik else "")
+            if art.get("decision") == "TASLAK_ACIK":
+                head += "  (onay bekliyor)"
+            r = len(rows)
+            rows.append([Paragraph(_esc(head), st["cell_madde"]), "", ""])
+            style_cmds += [("SPAN", (0, r), (-1, r)), ("BACKGROUND", (0, r), (-1, r), colors.HexColor("#F7F7F7"))]
 
-            for l_idx, line in enumerate(wrapped):
-                if not line:
-                    y_cursor += 5.0
+            gerekce = str(art.get("rationale") or "").strip() or "—"
+            first_row = True
+            pending_same: List[str] = []
+
+            def flush_same() -> None:
+                nonlocal first_row
+                if not pending_same:
+                    return
+                rr = len(rows)
+                rows.append([Paragraph(_esc(_fikra_range(pending_same)), st["cell_muted"]), "",
+                             Paragraph(_esc(gerekce), st["cell"]) if first_row else ""])
+                style_cmds.append(("SPAN", (0, rr), (1, rr)))
+                first_row = False
+                pending_same.clear()
+
+            for old, new in _align(_units(str(art.get("original_text") or "")), _units(str(art.get("tam_metin") or ""))):
+                if old == new:
+                    pending_same.append(old)
                     continue
-                if y_cursor + line_height > page_h - bottom_limit_margin:
-                    last_page = out_doc.new_page(width=page_w, height=page_h)
-                    y_cursor = top_continuation_y
-                baseline_y = y_cursor + fontsize
-                m_head = re.match(r"^(GEÇİCİ\s+MADDE\s+\d+\s*[-–])\s*(.*)$", line) if l_idx == 0 else None
-                tw = fitz.TextWriter(last_page.rect)
-                if m_head:
-                    p_str = m_head.group(1) + " "
-                    r_str = m_head.group(2)
-                    tw.append((x_left, baseline_y), p_str, font=bold_font, fontsize=fontsize)
-                    pw = bold_font.text_length(p_str, fontsize=fontsize)
-                    tw.append((x_left + pw, baseline_y), r_str, font=reg_font, fontsize=fontsize)
-                else:
-                    tw.append((x_left, baseline_y), line, font=reg_font, fontsize=fontsize)
-                tw.write_text(last_page, color=text_color)
-                y_cursor += line_height
+                flush_same()
+                for cell_old, cell_new in _pair_rows(old, new, st):
+                    rows.append([cell_old, cell_new, Paragraph(_esc(gerekce), st["cell"]) if first_row else ""])
+                    first_row = False
+            flush_same()
+            any_row = True
 
-    # H19: hedef PDF açıksa (kilitli) saat damgalı yeni adla kaydedilir, işlem düşmez
-    saved = save_with_fallback(lambda path: out_doc.save(path, garbage=3, deflate=True), output_file)
-    out_doc.close()
-    src_doc.close()
+        story.append(Paragraph(_esc(mevzuat_adi), st["doc_head"]))
+        table = LongTable(rows, colWidths=col_w, repeatRows=1)
+        table.setStyle(TableStyle(style_cmds))
+        story.append(table)
+        story.append(Spacer(1, 10))
+
+    if not any_row:
+        return None
+    output_file = _target(output_dir, output_filename or "karsilastirma_cetveli.pdf")
+    saved = _build(story, output_file, page, title, title)
     return str(saved)

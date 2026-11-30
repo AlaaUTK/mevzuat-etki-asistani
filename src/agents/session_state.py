@@ -6,6 +6,8 @@ Domino Uyumlaştırma Kuyruğu Yöneticisi (src/agents/session_state.py).
 
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -17,7 +19,7 @@ from src.utils.docx_exporter import (
     export_consolidated_package_docx,
     export_full_modified_document_docx,
 )
-from src.utils.pdf_exporter import export_updated_original_pdf
+from src.utils.pdf_exporter import export_comparison_pdf, export_document_pdf
 from src.utils.export_paths import new_export_tag, tagged_name
 
 
@@ -92,6 +94,8 @@ class DraftSessionManager:
         self.package_decisions: Dict[str, Dict[str, Any]] = {}
         self.consolidated_docx_path: Optional[str] = None
         self.modified_document_exports: List[Dict[str, Any]] = []
+        # Onaylanan tüm değişikliklerin karşılaştırma cetveli (Mevcut | Önerilen | Gerekçe)
+        self.comparison_pdf_path: Optional[str] = None
         self.primary_approved: bool = False
 
         # Domino uyumlaştırma kuyruğu (etkilenen alt maddeler)
@@ -122,6 +126,7 @@ class DraftSessionManager:
         self.package_decisions.clear()
         self.consolidated_docx_path = None
         self.modified_document_exports.clear()
+        self.comparison_pdf_path = None
         self.primary_approved = False
         self.cascade_queue.clear()
         self.cascade_active_pos = -1
@@ -730,6 +735,7 @@ class DraftSessionManager:
                 modified_mevzuat_ids.append(mev_id)
 
         exports_list: List[Dict[str, Any]] = []
+        bundles: List[Dict[str, Any]] = []
         for mev_id in modified_mevzuat_ids:
             full_doc = self.doc_loader.get_full_document(mev_id)
             if not full_doc:
@@ -751,6 +757,8 @@ class DraftSessionManager:
                             "tam_metin": dec["proposed_text"],
                             "is_modified": True,
                             "is_transitional": False,
+                            "rationale": dec.get("rationale", ""),
+                            "decision": dec.get("decision"),
                         }
                     )
                 else:
@@ -781,6 +789,9 @@ class DraftSessionManager:
                         "tam_metin": gm_dec.get("proposed_text", ""),
                         "is_modified": True,
                         "is_transitional": True,
+                        "is_new_transitional": True,
+                        "rationale": gm_dec.get("rationale", ""),
+                        "decision": gm_dec.get("decision"),
                     }
                 )
 
@@ -798,9 +809,11 @@ class DraftSessionManager:
                 output_filename=self.export_filename(f"guncellenmis_tam_belge_{doc_slug}", ".docx"),
                 output_dir=self.exports_dir,
             )
-            updated_pdf_path = export_updated_original_pdf(
+            bundles.append(doc_preview_bundle)
+            updated_pdf_path = self._safe_pdf(
+                export_document_pdf,
                 doc_preview_bundle,
-                output_filename=self.export_filename(f"guncellenmis_orijinal_{doc_slug}", ".pdf"),
+                output_filename=self.export_filename(f"guncel_metin_{doc_slug}", ".pdf"),
                 output_dir=self.exports_dir,
             )
             exports_list.append(
@@ -813,7 +826,26 @@ class DraftSessionManager:
                 }
             )
         self.modified_document_exports = exports_list
+        self.comparison_pdf_path = (
+            self._safe_pdf(
+                export_comparison_pdf,
+                bundles,
+                output_filename=self.export_filename("karsilastirma_cetveli", ".pdf"),
+                output_dir=self.exports_dir,
+            )
+            if bundles
+            else None
+        )
         return self.consolidated_docx_path
+
+    @staticmethod
+    def _safe_pdf(fn: Any, *args: Any, **kwargs: Any) -> Optional[str]:
+        """PDF üretimi başarısız olsa da onay işlemi düşmesin; hata günlüğe yazılır, Word çıktısı yine üretilir."""
+        try:
+            return fn(*args, **kwargs)
+        except Exception:
+            logging.getLogger(__name__).exception("PDF çıktısı üretilemedi (%s)", getattr(fn, "__name__", fn))
+            return None
 
     def approve_transitional_article(
         self,

@@ -866,6 +866,11 @@ class UserWorkspace:
             "last_turn": self.serialize_turn_result(self.last_turn_result),
             "docx_filename": consolidated_filename,
             "modified_document_exports": session.modified_document_exports,
+            "comparison_pdf_filename": (
+                Path(session.comparison_pdf_path).name
+                if session.comparison_pdf_path and Path(session.comparison_pdf_path).exists()
+                else None
+            ),
             "chat_history": self.chat_history[-60:],
             "audit_logs": self.audit_logs[:200],
         }

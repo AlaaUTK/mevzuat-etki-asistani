@@ -1126,7 +1126,8 @@ function renderCheck(v) {
 
   <div class="card" style="margin-bottom:16px"><div class="card-head"><div><h3>İndirilebilir belgeler</h3><div class="card-sub">Her onayınızda otomatik güncellenir.</div></div></div>
     ${S.docx_filename || exportsList.length ? `
-      ${S.docx_filename ? `<div class="list-row"><div class="row-main"><strong>Değişiklik paketi</strong><small>Tüm kararlarınız tek belgede</small></div>${dlLink('docx', S.docx_filename, '⬇ Word')}</div>` : ''}
+      ${S.docx_filename || S.comparison_pdf_filename ? `<div class="list-row"><div class="row-main"><strong>Değişiklik paketi</strong><small>Tüm kararlarınız tek belgede; PDF'i mevcut ve önerilen metni yan yana gösteren karşılaştırma cetvelidir</small></div>
+        <div class="actions">${S.docx_filename ? dlLink('docx', S.docx_filename, '⬇ Word') : ''}${S.comparison_pdf_filename ? dlLink('pdf', S.comparison_pdf_filename, '⬇ Karşılaştırma cetveli (PDF)') : ''}</div></div>` : ''}
       ${exportsList.map((e) => `<div class="list-row"><div class="row-main"><strong>${esc(e.mevzuat_adi)}</strong><small>Değişikliklerin işlendiği son hali</small></div>
         <div class="actions">${e.full_docx_filename ? dlLink('docx', e.full_docx_filename, '⬇ Word') : ''}${e.updated_pdf_filename ? dlLink('pdf', e.updated_pdf_filename, '⬇ PDF') : ''}</div></div>`).join('')}`
       : '<div class="empty">Henüz belge yok. Bir değişikliği onayladığınızda burada görünür.</div>'}
@@ -1152,7 +1153,7 @@ function checkReportHTML(r) {
         <div class="compare"><div><div class="mini-label">Mevcut metin</div><div class="diff-text" style="font-size:13px">${it.left_diff_html || ''}</div></div><div><div class="mini-label">Yeni metin</div><div class="diff-text" style="font-size:13px">${it.right_diff_html || ''}</div></div></div>
         </div>`).join('') || '<div class="empty">Henüz onaylanmış bir değişiklik yok.</div>'}`;
   } else if (ui.checkTab === 'docs') {
-    body = docs.map((d) => `<div class="card" style="margin-bottom:14px"><div class="card-head"><div><h3>${esc(d.mevzuat_adi)}</h3><div class="card-sub">${d.modified_count} madde değişti</div></div>
+    body = (r.comparison_pdf_filename ? `<div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span>Tüm değişen maddeler (onay bekleyenler dahil) yan yana karşılaştırma cetvelinde.</span>${dlLink('pdf', r.comparison_pdf_filename, '⬇ Karşılaştırma cetveli (PDF)')}</div>` : '') + docs.map((d) => `<div class="card" style="margin-bottom:14px"><div class="card-head"><div><h3>${esc(d.mevzuat_adi)}</h3><div class="card-sub">${d.modified_count} madde değişti</div></div>
       <div class="actions">${d.full_docx_filename ? dlLink('docx', d.full_docx_filename, '⬇ Word') : ''}${d.updated_pdf_filename ? dlLink('pdf', d.updated_pdf_filename, '⬇ PDF') : ''}</div></div>
       ${(d.maddeler || []).filter((m) => m.is_modified).map((m) => `<div style="border-top:1px solid #f0f1f3;padding:12px 0"><strong style="font-size:13px">${esc(m.madde_no)} — ${esc(m.madde_basligi)}</strong> ${m.is_new_transitional ? pill('Yeni geçici madde', 'blue') : ''}
         <div class="diff-text" style="font-size:13px;margin-top:6px">${m.rendered_html || nl2br(m.tam_metin)}</div></div>`).join('')}</div>`).join('') || '<div class="empty">Henüz onaylanmış değişiklik içeren belge yok.</div>';
