@@ -110,6 +110,8 @@ class ProjectStore:
             raw = {
                 "project_id": project_id,
                 "name": (name or "").strip()[:120] or f"Proje {project_id}",
+                # Ad kullanıcı tarafından verilmediyse ana maddeye göre otomatik güncellenir
+                "auto_name": not (name or "").strip(),
                 "origin": origin,
                 "conversation_id": conversation_id,
                 "created_at": now,
@@ -158,6 +160,7 @@ class ProjectStore:
         with self._lock:
             raw = self._read(project_id)
             raw["name"] = clean
+            raw["auto_name"] = False
             _write_json(self._dir(project_id) / PROJECT_FILE, raw)
         return self._summary(raw)
 

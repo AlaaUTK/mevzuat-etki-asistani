@@ -9,16 +9,14 @@ Bu modülde:
   - Büyük ve salt-okunur bileşenler (mevzuat külliyatı yükleyicisi, hibrit arama motoru,
     etki puanlayıcı, tam külliyat grafı) tüm kullanıcılar arasında bir kez yüklenip paylaşılır.
   - Kilit kullanıcı başınadır; bir kullanıcının uzun LLM çağrısı diğer kullanıcıları bekletmez.
-  - Taslak sistemi: en az bir değişiklik üretilmiş (3. aşamayı tamamlamış) her çalışma,
-    her işlemden sonra `drafts/<taslak_id>.json` dosyasına otomatik yazılır. Sunucu açılışında
-    ve her girişte masa BOŞ başlar; kullanıcı yarım kalan taslaklardan birine devam eder ya da
-    yeni bir değişiklik başlatır. Henüz değişiklik üretilmemiş çalışmalar taslak olarak saklanmaz.
+  - Proje sistemi (app/projects.py): her proje açılışta kalıcı bir kimlik alır (P-0001 …) ve her
+    işlemden sonra `projects/<kimlik>/proje.json` dosyasına otomatik yazılır. Her girişte masa BOŞ
+    başlar; kullanıcı Projeler sayfasından bir projeye devam eder ya da yeni proje açar.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-import hashlib
 import json
 import logging
 from pathlib import Path
@@ -32,6 +30,7 @@ from app.components.graph_view import (
     build_legislation_graph_data,
 )
 from app.components.pdf_diff_viewer import serialize_comparison_view_for_api
+from app.projects import ProjectNotFound, ProjectStore
 from src.agents.chat_agent import MevzuatChatAgent
 from src.agents.llm_client import EvrenLLMClient
 from src.agents.session_state import DraftSessionManager
@@ -44,8 +43,6 @@ logger = logging.getLogger("mevzuat.workspace")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 USERS_DATA_DIR = PROJECT_ROOT / "data" / "users"
-# Tek kullanıcılı eski sürümün kayıtlı çalışmaları (çok kullanıcılı sisteme bir kez taşınır)
-LEGACY_SAVED_DIR = PROJECT_ROOT / "data" / "processed" / "saved_sessions"
 # Ekranda gösterilen ve bellekte tutulan en fazla işlem kaydı (dosyada tamamı durur)
 MAX_LOGS_IN_MEMORY = 500
 
@@ -77,8 +74,6 @@ class UserWorkspace:
         self.chat_lock = threading.Lock()
         self.base_dir = USERS_DATA_DIR / str(user["id"])
         self.exports_dir = self.base_dir / "exports"
-        self.saved_dir = self.base_dir / "saved_sessions"
-        self.drafts_dir = self.base_dir / "drafts"
         self.chats_dir = self.base_dir / "chats"
         self.legacy_autosave_path = self.base_dir / "autosave.json"
         # İşlem geçmişi kullanıcıya aittir ve diskte tutulur (sunucu yeniden başlasa da silinmez).
@@ -94,7 +89,7 @@ class UserWorkspace:
         self.chats_in_progress: set[str] = set()
         # T1: yeni giriş masa meşgulken geldiyse, masa ilk boşaldığında sıfırlanır
         self.fresh_pending = False
-        for d in (self.exports_dir, self.saved_dir, self.drafts_dir, self.chats_dir):
+        for d in (self.exports_dir, self.chats_dir):
             d.mkdir(parents=True, exist_ok=True)
 
         session = DraftSessionManager(doc_loader=doc_loader, exports_dir=self.exports_dir)
@@ -116,15 +111,11 @@ class UserWorkspace:
         # H15: masadaki oturum her değiştiğinde (taslağa devam, kayıt yükleme, sıfırlama) artar.
         # Kilit dışında süren LLM çağrısının sonucu, bu sayı değiştiyse yeni oturuma yazılmaz.
         self.session_epoch: int = 0
-        # Açık çalışmanın yazıldığı taslak (eşik geçilene kadar None) ve çalışmanın kaynağı
-        self.current_draft_id: Optional[str] = None
-        self.draft_origin: str = "Masadan"
-        # Masadaki çalışma kayıtlı mı? Kaydedildiği / yüklendiği andaki içeriğin parmak izi tutulur;
-        # içerik değişmedikçe "Çalışmayı kaydet" düğmesi pasif kalır ve "Çalışma kayıtlı" yazar.
-        self.saved_fingerprint: Optional[str] = None
-        self.saved_workspace_name: Optional[str] = None
+        # Projeler: her proje kalıcı bir kimlik alır (P-0001 …); açık projenin kimliği ve kaynağı
+        self.projects = ProjectStore(self.base_dir)
+        self.current_project_id: Optional[str] = None
+        self.project_origin: str = "Yeni proje"
         self.audit_logs = self._load_logs()
-        self._migrate_legacy_autosave()
 
     # ------------------------------------------------------------------
     # İşlem geçmişi (kalıcı, kullanıcıya özel)
@@ -185,66 +176,27 @@ class UserWorkspace:
         except OSError:  # Kayıt yazılamasa da kullanıcının işlemi kesilmemeli
             logger.exception("İşlem geçmişi yazılamadı (kullanıcı %s)", self.user.get("id"))
 
-    def import_legacy_saved_workspaces(self) -> int:
-        """
-        Tek kullanıcılı eski sürümde `data/processed/saved_sessions/` altına kaydedilmiş çalışmaları
-        bu kullanıcının kayıt klasörüne KOPYALAR (asıllar yerinde kalır) ve içlerindeki işlem
-        kayıtlarını kalıcı geçmişe ekler. Bir kez yapılır; işaret dosyası tekrarını önler.
-        """
-        marker = self.base_dir / ".eski_kayitlar_tasindi"
-        if marker.exists() or not LEGACY_SAVED_DIR.exists():
-            return 0
-        copied = 0
-        imported_logs: List[Dict[str, Any]] = []
-        for src in sorted(LEGACY_SAVED_DIR.glob("*.json")):
-            dst = self.saved_dir / src.name
-            try:
-                raw = json.loads(src.read_text(encoding="utf-8"))
-            except Exception:
-                logger.warning("Eski kayıt okunamadı, atlandı: %s", src.name)
-                continue
-            if not dst.exists():
-                dst.write_text(json.dumps(raw, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-                copied += 1
-            imported_logs.extend(reversed(list(raw.get("audit_logs") or [])))  # dosyada eskiden yeniye
-        if imported_logs:
-            for entry in imported_logs:
-                entry = dict(entry)
-                entry.pop("id", None)
-                entry.setdefault("kaynak", "Eski sürümden aktarıldı")
-                self.add_log(entry)
-            self.audit_logs = self._load_logs()
-        try:
-            marker.write_text(datetime.now().isoformat(), encoding="utf-8")
-        except OSError:
-            pass
-        logger.info("Eski kayıtlar aktarıldı (kullanıcı %s): %d çalışma, %d işlem kaydı",
-                    self.user.get("id"), copied, len(imported_logs))
-        return copied
-
     @property
     def session(self) -> DraftSessionManager:
         return self.orchestrator.session
 
     # ------------------------------------------------------------------
-    # Taslaklar (en az bir değişiklik üretilmiş çalışmaların otomatik kaydı)
+    # Projeler (eski taslak ve kayıtlı çalışma sistemlerinin yerini alır — 01.12.2026)
+    # Her proje açılışta kalıcı bir kimlik alır (P-0001, P-0002, …) ve her işlemden sonra
+    # kendi klasörüne otomatik yazılır. Kullanıcı silmedikçe hiçbir proje kaybolmaz.
     # ------------------------------------------------------------------
     def _payload(self) -> Dict[str, Any]:
         return {
             "snapshot": self.session.export_session_snapshot(),
             "chat_history": self.chat_history,
             "last_turn_result": self.serialize_turn_result(self.last_turn_result),
-            # kayıtlı bir çalışmanın taslağına devam edilince "kayıtlı" bilgisi korunsun
-            "saved_fingerprint": self.saved_fingerprint,
-            "saved_workspace_name": self.saved_workspace_name,
         }
 
     def work_stage(self) -> int:
         """
-        Açık çalışmanın taslak açısından aşaması:
-          0 → henüz değişiklik üretilmedi (taslak olarak saklanmaz),
-          4 → en az bir değişiklik üretildi (3. aşama tamamlandı), 5 → ana madde onaylandı,
-          6 → bağlı maddeler dahil tüm kararlar verildi.
+        Açık projenin ilerleme aşaması:
+          0 → henüz değişiklik üretilmedi, 4 → en az bir değişiklik üretildi,
+          5 → ana madde onaylandı, 6 → bağlı maddeler dahil tüm kararlar verildi.
         """
         session = self.session
         if session.is_all_cascade_completed():
@@ -256,207 +208,95 @@ class UserWorkspace:
         return 0
 
     def _primary_label(self) -> str:
-        p_id = self.session.primary_madde_id or self.session.active_madde_id
+        p_id = self.session.primary_madde_id or self.session.active_madde_id or self.session.preselected_madde_id
         p_doc = self.session.doc_loader.get_article(p_id) if p_id else None
-        if not p_doc:
-            return "Henüz madde seçilmedi"
-        return f"{p_doc.get('mevzuat_adi', '')} — {p_doc.get('madde_no', '')}".strip(" —")
+        if p_doc:
+            return f"{p_doc.get('mevzuat_adi', '')} — {p_doc.get('madde_no', '')}".strip(" —")
+        # Henüz madde seçilmediyse seçili belgenin adı (madde seçilince madde adına güncellenir)
+        doc_id = self.session.selected_mevzuat_id
+        if doc_id:
+            for d in self.session.doc_loader.list_all_documents():
+                if d.get("mevzuat_id") == doc_id:
+                    return d.get("mevzuat_adi", "")
+        return ""
 
-    def _draft_path(self, draft_id: str) -> Path:
-        return self.drafts_dir / f"{Path(draft_id or '').name}.json"
+    def _has_work(self) -> bool:
+        s = self.session
+        return bool(s.active_madde_id or s.primary_madde_id or s.preselected_madde_id or s.selected_mevzuat_id)
+
+    def new_project(self, origin: str = "Yeni proje", conversation_id: Optional[str] = None) -> Dict[str, Any]:
+        """Açık projeyi kaydeder, masayı boşaltır ve yeni kimlikli bir proje açar."""
+        self.autosave()
+        self.reset()
+        info = self.projects.create(origin=origin, conversation_id=conversation_id)
+        self.current_project_id = info["project_id"]
+        self.project_origin = origin
+        return info
 
     def autosave(self) -> None:
-        """Her değişiklikten sonra çağrılır; çalışma taslak eşiğini geçtiyse taslak dosyasını günceller."""
+        """
+        Her değişiklikten sonra çağrılır; açık projenin durumunu kendi klasörüne yazar.
+        Proje açılmadan iş başlatıldıysa (ör. Kütüphane'den "Bu belgede çalış") o anda yeni kimlikli
+        bir proje açılır. Boş masa (giriş sonrası) proje olarak saklanmaz.
+        """
         try:
-            stage = self.work_stage()
-            if stage == 0:
-                return
-            now = datetime.now()
-            if not self.current_draft_id:
-                self.current_draft_id = f"taslak_{now.strftime('%Y%m%d_%H%M%S_%f')}"
-            path = self._draft_path(self.current_draft_id)
-            created_at = now.strftime("%d.%m.%Y %H:%M")
-            if path.exists():
-                try:
-                    created_at = json.loads(path.read_text(encoding="utf-8")).get("created_at", created_at)
-                except Exception:
-                    pass
-            approved = sum(
-                1 for d in self.session.package_decisions.values() if (d or {}).get("decision") == "ONAYLANDI"
-            )
-            payload = {
-                "draft_id": self.current_draft_id,
-                "name": self._primary_label(),
-                "origin": self.draft_origin,
-                "created_at": created_at,
-                "updated_at": now.strftime("%d.%m.%Y %H:%M"),
-                "stage": stage,
-                "completed": stage == 6,
-                "approved_count": approved,
-                **self._payload(),
-            }
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(payload, ensure_ascii=False, default=str), encoding="utf-8")
-            tmp.replace(path)
+            if not self.current_project_id:
+                if not self._has_work():
+                    return
+                self.current_project_id = self.projects.create(origin=self.project_origin)["project_id"]
+            label = self._primary_label()
+            meta: Dict[str, Any] = {"stage": self.work_stage()}
+            if label:
+                # Kullanıcı adı değiştirmediyse (otomatik ad) proje adı ana maddeye göre güncellenir
+                current = self.projects.get(self.current_project_id)
+                if current.get("auto_name", True):
+                    meta["name"] = label
+            self.projects.save_state(self.current_project_id, self._payload(), **meta)
+        except ProjectNotFound:
+            # Proje başka bir sekmeden silindiyse açık iş artık hiçbir projeye yazılmaz
+            self.current_project_id = None
         except Exception:  # Otomatik kayıt başarısız olsa da kullanıcının işlemi kesilmemeli
-            logger.exception("Taslak yazılamadı (kullanıcı %s)", self.user.get("id"))
+            logger.exception("Proje kaydedilemedi (kullanıcı %s)", self.user.get("id"))
 
-    def _migrate_legacy_autosave(self) -> None:
-        """Eski sürümün tek `autosave.json` dosyası varsa, eşiği geçiyorsa bir kez taslağa dönüştürülür."""
-        if not self.legacy_autosave_path.exists():
-            return
-        try:
-            raw = json.loads(self.legacy_autosave_path.read_text(encoding="utf-8"))
-            self.session.load_session_snapshot(raw.get("snapshot") or {})
-            self.chat_history = list(raw.get("chat_history") or [])
-            self.autosave()
-        except Exception:
-            logger.exception("Eski otomatik kayıt taslağa dönüştürülemedi (kullanıcı %s)", self.user.get("id"))
-        finally:
-            self.reset()
-            try:
-                self.legacy_autosave_path.unlink()
-            except OSError:
-                pass
-
-    def list_drafts(self, include_completed: bool = False) -> List[Dict[str, Any]]:
-        items: List[Dict[str, Any]] = []
-        for fpath in sorted(self.drafts_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-            try:
-                raw = json.loads(fpath.read_text(encoding="utf-8"))
-            except Exception:
-                logger.warning("Bozuk taslak dosyası atlandı: %s", fpath.name)
-                continue
-            if raw.get("completed") and not include_completed:
-                continue
-            items.append(
-                {
-                    "draft_id": fpath.stem,
-                    "name": raw.get("name", fpath.stem),
-                    "origin": raw.get("origin", "Masadan"),
-                    "created_at": raw.get("created_at", ""),
-                    "updated_at": raw.get("updated_at", ""),
-                    "stage": int(raw.get("stage", 4)),
-                    "completed": bool(raw.get("completed")),
-                    "approved_count": int(raw.get("approved_count", 0)),
-                    "is_current": fpath.stem == self.current_draft_id,
-                }
-            )
+    def list_projects(self) -> List[Dict[str, Any]]:
+        items = self.projects.list()
+        for item in items:
+            item["is_current"] = item.get("project_id") == self.current_project_id
+            item["completed"] = int(item.get("stage") or 0) >= 6
         return items
 
-    def resume_draft(self, draft_id: str) -> Dict[str, Any]:
-        fpath = self._draft_path(draft_id)
-        if not fpath.exists():
-            raise FileNotFoundError("Taslak bulunamadı.")
-        raw = json.loads(fpath.read_text(encoding="utf-8"))
-        self.autosave()  # açık çalışma varsa son hali kendi taslağına yazılsın
-        self.session.load_session_snapshot(raw.get("snapshot") or {})
-        self.chat_history = list(raw.get("chat_history") or [])
-        # İşlem geçmişi kullanıcıya aittir; çalışma değişince değiştirilmez (kalıcı dosyadan gelir)
+    def open_project(self, project_id: str) -> Dict[str, Any]:
+        """Projeyi kaldığı yerden açar. Yoksa / silindiyse ProjectNotFound."""
+        raw = self.projects.get(project_id)  # önce var mı bak; yoksa açık iş bozulmasın
+        self.autosave()  # açık proje varsa son hali kendi klasörüne yazılsın
+        state = raw.get("state") or {}
+        self.session.reset_session()
+        self.session.load_session_snapshot(state.get("snapshot") or {})
+        self.chat_history = list(state.get("chat_history") or [])
         self.pending_adaptation_madde_id = None
         self.adapting_cascade_ids.clear()
         self.session_epoch += 1
-        self.current_draft_id = fpath.stem
-        self.draft_origin = raw.get("origin", "Masadan")
-        self.saved_fingerprint = raw.get("saved_fingerprint")
-        self.saved_workspace_name = raw.get("saved_workspace_name")
+        self.current_project_id = raw["project_id"]
+        self.project_origin = raw.get("origin", "Yeni proje")
         self.last_turn_result = {
-            "turn_action": "DRAFT_RESUMED",
-            "status_message": f"'{raw.get('name', fpath.stem)}' taslağına kaldığınız yerden devam ediyorsunuz.",
+            "turn_action": "PROJECT_OPENED",
+            "status_message": f"{raw['project_id']} · {raw.get('name', '')} projesine kaldığınız yerden devam ediyorsunuz.",
             "comparison_view": self.session.get_active_comparison_view() if self.session.active_madde_id else None,
             "docx_path": self.session.consolidated_docx_path,
             "metrics": {"total_turn_latency_ms": 0.0},
         }
-        return {"draft_id": fpath.stem, "name": raw.get("name", fpath.stem)}
+        return self.projects._summary(raw)  # noqa: SLF001
 
-    def delete_draft(self, draft_id: str) -> None:
-        fpath = self._draft_path(draft_id)
-        if fpath.exists():
-            fpath.unlink()
-        if fpath.stem == self.current_draft_id:
-            # Açık çalışmanın taslağı silindiyse masa da temizlenir
+    def delete_project(self, project_id: str) -> None:
+        self.projects.delete(project_id)
+        if project_id == self.current_project_id:
+            # Açık proje silindiyse masa da temizlenir
             self.reset()
 
     def start_fresh(self) -> None:
-        """Girişte çağrılır: açık çalışma taslağına yazılır ve masa boş açılır."""
+        """Girişte çağrılır: açık proje kaydedilir ve masa boş açılır (proje seçilmemiş)."""
         self.autosave()
         self.reset()
-
-    # ------------------------------------------------------------------
-    # Kayıtlı çalışmalar (kullanıcıya özel klasör)
-    # ------------------------------------------------------------------
-    def list_saved_workspaces(self) -> List[Dict[str, Any]]:
-        items: List[Dict[str, Any]] = []
-        for fpath in sorted(self.saved_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-            try:
-                raw = json.loads(fpath.read_text(encoding="utf-8"))
-                decisions = (raw.get("snapshot") or {}).get("package_decisions", {}) or {}
-                items.append(
-                    {
-                        "workspace_id": fpath.stem,
-                        "name": raw.get("name", fpath.stem),
-                        "saved_at": raw.get("saved_at", ""),
-                        "primary_label": raw.get("primary_label", ""),
-                        "decision_count": len(decisions),
-                        "approved_count": sum(
-                            1 for d in decisions.values() if (d or {}).get("decision") == "ONAYLANDI"
-                        ),
-                    }
-                )
-            except Exception:
-                logger.warning("Bozuk kayıtlı çalışma dosyası atlandı: %s", fpath.name)
-        return items
-
-    def save_workspace(self, name: str) -> Dict[str, Any]:
-        clean_name = (name or "").strip()[:120] or f"Çalışma {datetime.now().strftime('%d.%m %H:%M')}"
-        workspace_id = f"{slugify_tr(clean_name)}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-        primary_label = self._primary_label()
-        payload = {
-            "workspace_id": workspace_id,
-            "name": clean_name,
-            "saved_at": datetime.now().strftime("%d.%m.%Y %H:%M"),
-            "primary_label": primary_label,
-            **self._payload(),
-        }
-        (self.saved_dir / f"{workspace_id}.json").write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
-        )
-        self._mark_saved(clean_name)
-        return {"workspace_id": workspace_id, "name": clean_name}
-
-    def _saved_path(self, workspace_id: str) -> Path:
-        safe_id = Path(workspace_id or "").name
-        return self.saved_dir / f"{safe_id}.json"
-
-    def load_workspace(self, workspace_id: str) -> Dict[str, Any]:
-        fpath = self._saved_path(workspace_id)
-        if not fpath.exists():
-            raise FileNotFoundError("Kayıtlı çalışma bulunamadı.")
-        raw = json.loads(fpath.read_text(encoding="utf-8"))
-        self.autosave()  # açık çalışma varsa son hali kendi taslağına yazılsın
-        self.session.load_session_snapshot(raw.get("snapshot") or {})
-        self.chat_history = list(raw.get("chat_history") or [])
-        # İşlem geçmişi kullanıcıya aittir; çalışma değişince değiştirilmez (kalıcı dosyadan gelir)
-        self.pending_adaptation_madde_id = None
-        self.adapting_cascade_ids.clear()
-        self.session_epoch += 1
-        # Kayıtlı çalışmanın çalışma kopyası; aynı kayıt tekrar yüklenirse aynı taslak güncellenir
-        self.current_draft_id = f"kayit_{fpath.stem}"[:120]
-        self.draft_origin = "Kayıtlı çalışmadan"
-        self._mark_saved(raw.get("name", fpath.stem))
-        self.last_turn_result = {
-            "turn_action": "WORKSPACE_LOADED",
-            "status_message": f"'{raw.get('name', fpath.stem)}' çalışması tüm versiyon geçmişi ve kararlarıyla geri yüklendi.",
-            "comparison_view": self.session.get_active_comparison_view() if self.session.active_madde_id else None,
-            "docx_path": self.session.consolidated_docx_path,
-            "metrics": {"total_turn_latency_ms": 0.0},
-        }
-        return {"workspace_id": fpath.stem, "name": raw.get("name", fpath.stem)}
-
-    def delete_workspace(self, workspace_id: str) -> None:
-        fpath = self._saved_path(workspace_id)
-        if fpath.exists():
-            fpath.unlink()
 
     # ------------------------------------------------------------------
     # Mevzuat Sohbeti konuşmaları (kullanıcıya özel chats/ klasörü)
@@ -491,6 +331,8 @@ class UserWorkspace:
                         "title": raw.get("title", fpath.stem),
                         "updated_at": raw.get("updated_at", ""),
                         "message_count": len(raw.get("messages") or []),
+                        # Cevabı hâlâ hazırlanan sohbet (kenar çubuğunda dönen işaret gösterilir)
+                        "pending": fpath.stem in self.chats_in_progress,
                     }
                 )
         return items
@@ -519,54 +361,16 @@ class UserWorkspace:
     # ------------------------------------------------------------------
     # Oturum sıfırlama ve kayıtlar
     # ------------------------------------------------------------------
-    def _work_fingerprint(self) -> str:
-        """Çalışmanın kaydedilen içeriğinin özeti (önbellek, kontrol raporu ve dosya etiketi hariç)."""
-        # Yalnızca içerik: düzenlenmiş sürümler, seçili sürüm, kararlar ve kuyruk. Hangi maddenin açık
-        # olduğu, göz atılan maddelerin boş (yalnız v0) yığınları ve kontrol raporu gezinmedir, sayılmaz.
-        snap = self.session.export_session_snapshot()
-        stacks = {k: v for k, v in (snap.get("version_stacks") or {}).items() if len(v) > 1}
-        for stack in stacks.values():
-            for ver in stack:
-                ver.pop("timestamp", None)
-        content = {
-            "primary_madde_id": snap.get("primary_madde_id"),
-            "primary_approved": snap.get("primary_approved"),
-            "version_stacks": stacks,
-            "active_version_index": {
-                k: v for k, v in (snap.get("active_version_index") or {}).items() if k in stacks
-            },
-            "approved_articles": snap.get("approved_articles"),
-            "package_decisions": snap.get("package_decisions"),
-            "cascade_queue": [
-                {**item, "status": "BEKLIYOR" if item.get("status") == "DUZENLENIYOR" else item.get("status")}
-                for item in (snap.get("cascade_queue") or [])
-            ],
-        }
-        raw = json.dumps(content, ensure_ascii=False, sort_keys=True, default=str)
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-    def _mark_saved(self, name: str) -> None:
-        self.saved_fingerprint = self._work_fingerprint()
-        self.saved_workspace_name = name
-
-    def _mark_unsaved(self) -> None:
-        self.saved_fingerprint = None
-        self.saved_workspace_name = None
-
-    def is_work_saved(self) -> bool:
-        return self.saved_fingerprint is not None and self.saved_fingerprint == self._work_fingerprint()
-
     def reset(self) -> None:
-        """Masayı boşaltır. Eşiği geçmiş çalışma zaten taslaklarda durduğu için silinmez."""
+        """Masayı boşaltır. Açık proje zaten kendi klasöründe kayıtlı olduğu için silinmez."""
         self.session.reset_session()
         self.chat_history.clear()
         self.last_turn_result = None
         self.pending_adaptation_madde_id = None
         self.adapting_cascade_ids.clear()
         self.session_epoch += 1
-        self.current_draft_id = None
-        self.draft_origin = "Masadan"
-        self._mark_unsaved()
+        self.current_project_id = None
+        self.project_origin = "Yeni proje"
 
     def clear_logs(self) -> None:
         """
@@ -655,6 +459,41 @@ class UserWorkspace:
             tmp.write_text(json.dumps(conv, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
             tmp.replace(fpath)
         return conv
+
+    def _write_conv(self, fpath: Path, conv: Dict[str, Any]) -> None:
+        conv["updated_at"] = datetime.now().strftime("%d.%m.%Y %H:%M")
+        tmp = fpath.with_suffix(".tmp")
+        tmp.write_text(json.dumps(conv, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        tmp.replace(fpath)
+
+    def finish_pending_question(self, conversation_id: str, pending_id: str, reply: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Soru gönderilir gönderilmez sohbete "bekleyen" olarak yazılır; cevap gelince bu fonksiyon
+        sorunun bekleme işaretini kaldırıp cevabı sohbetin diskteki son haline ekler.
+        """
+        fpath = self._chat_path(conversation_id)
+        with self.chat_lock:
+            conv = json.loads(fpath.read_text(encoding="utf-8")) if fpath.exists() else {
+                "conversation_id": conversation_id, "title": "Sohbet", "messages": []}
+            for m in conv.setdefault("messages", []):
+                if m.get("pending_id") == pending_id:
+                    m.pop("pending_id", None)
+            conv["messages"].append(reply)
+            self._write_conv(fpath, conv)
+        return conv
+
+    def drop_pending_question(self, conversation_id: str, pending_id: str) -> None:
+        """Cevap üretilemezse bekleyen soru sohbetten geri alınır; sohbet boş kaldıysa silinir."""
+        fpath = self._chat_path(conversation_id)
+        with self.chat_lock:
+            if not fpath.exists():
+                return
+            conv = json.loads(fpath.read_text(encoding="utf-8"))
+            conv["messages"] = [m for m in conv.get("messages") or [] if m.get("pending_id") != pending_id]
+            if conv["messages"]:
+                self._write_conv(fpath, conv)
+            else:
+                fpath.unlink()
 
     def update_chat_message(self, conversation_id: str, message_index: int, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Sohbetin diskteki son halinde tek bir mesajın alanlarını günceller (ör. öneri durumu)."""
@@ -848,17 +687,14 @@ class UserWorkspace:
             "preselected_article": preselected_info,
             "selected_document_view": selected_doc_view,
             "full_check_report": session.full_check_report,
-            "work_saved": self.is_work_saved(),
-            "saved_workspace_name": self.saved_workspace_name if self.is_work_saved() else None,
             "active_version_index": active_ver_idx,
             "versions": versions_list,
             "comparison_view": comp_serialized,
             "impact_analysis": impact_data,
             "context_articles": context_articles,
             "focus_graph_data": focus_graph,
-            "saved_workspaces": self.list_saved_workspaces(),
-            "drafts": self.list_drafts(),
-            "current_draft_id": self.current_draft_id,
+            "projects": self.list_projects(),
+            "current_project_id": self.current_project_id,
             "work_stage": self.work_stage(),
             "cascade_queue": cascade_queue_serialized,
             "cascade_active_pos": session.cascade_active_pos,
@@ -905,12 +741,6 @@ class WorkspaceRegistry:
                     doc_index=self.doc_index,
                 )
                 self._workspaces[uid] = ws
-                if user.get("role") == "yonetici":
-                    # Tek kullanıcılı eski sürümün kayıtlı çalışmaları yönetici hesabına bir kez aktarılır
-                    try:
-                        ws.import_legacy_saved_workspaces()
-                    except Exception:
-                        logger.exception("Eski kayıtlı çalışmalar aktarılamadı")
             else:
                 ws.user = user
             return ws

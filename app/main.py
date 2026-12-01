@@ -12,6 +12,7 @@ Bu sunucu:
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime
 import json
 import linecache
 import logging
@@ -23,6 +24,7 @@ import sys
 import threading
 import time
 from typing import Any, Dict, Optional
+import uuid
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -53,6 +55,7 @@ from app.auth import (  # noqa: E402
     RateLimitedError,
     registration_allowed,
 )
+from app.projects import ProjectNotFound  # noqa: E402
 from app.user_sessions import UserWorkspace, WorkspaceRegistry  # noqa: E402
 
 _LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
@@ -133,16 +136,8 @@ class TransitionalApproveRequest(BaseModel):
     rationale: Optional[str] = Field(default="", max_length=5000)
 
 
-class SaveWorkspaceRequest(BaseModel):
-    name: str = Field(max_length=120)
-
-
-class WorkspaceIdRequest(BaseModel):
-    workspace_id: str = Field(max_length=200)
-
-
-class DraftIdRequest(BaseModel):
-    draft_id: str = Field(max_length=200)
+class ProjectIdRequest(BaseModel):
+    project_id: str = Field(max_length=20)
 
 
 class ChatAskRequest(BaseModel):
@@ -490,7 +485,7 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Dict[
         samesite="strict",  # Başka sitelerden gelen isteklerde çerez gönderilmez (CSRF koruması)
         path="/",
     )
-    # Her girişte masa boş açılır; açık çalışma (eşiği geçtiyse) taslaklarda bekler.
+    # Her girişte masa boş açılır; açık proje kendi klasöründe kayıtlı olarak bekler.
     # Eski oturumun uzun bir işlemi sürüyorsa giriş bekletilmez: sıfırlama, masa boşalınca yapılır.
     ws = registry.get(user)
     if ws.lock.acquire(timeout=LOCK_WAIT_SEC):
@@ -701,12 +696,6 @@ def post_decision(req: ArticleDecisionRequest, ws: UserWorkspace = Depends(curre
             "docx_path": dec_res.get("consolidated_docx_path"),
             "metrics": {"total_turn_latency_ms": 0.0},
         }
-        if dec_res["action"] == "PRIMARY_REJECTED_PANEL_CLOSED" and ws.current_draft_id:
-            # "Değişiklikten vazgeç": bu çalışmanın taslağı da silinir, masa yeni değişiklik ekranına döner
-            draft_path = ws.drafts_dir / f"{ws.current_draft_id}.json"
-            if draft_path.exists():
-                draft_path.unlink()
-            ws.current_draft_id = None
         ws.last_turn_result = res_bundle
         label_tr = "Düzenlemeyi Onayla" if req.decision == "ONAYLANDI" else "Orijinal Halini Koru"
         ws.record_turn(f"[Karar: {label_tr}] ({active_before})", res_bundle)
@@ -900,25 +889,6 @@ def post_clear_logs(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
         return _finish(ws)
 
 
-@app.post("/api/workspaces/save")
-def post_save_workspace(req: SaveWorkspaceRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws_locked(ws):
-        saved = ws.save_workspace(req.name)
-        state = _finish(ws)
-        state["saved_workspace_info"] = saved
-        return state
-
-
-@app.post("/api/workspaces/load")
-def post_load_workspace(req: WorkspaceIdRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws_locked(ws):
-        try:
-            ws.load_workspace(req.workspace_id)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc))
-        return _finish(ws)
-
-
 # ----------------------------------------------------------------------
 # Mevzuat Sohbeti
 # ----------------------------------------------------------------------
@@ -932,17 +902,26 @@ def get_chat_conversation(conversation_id: str, ws: UserWorkspace = Depends(curr
     conv = ws.get_conversation(conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+    # Cevabı hâlâ hazırlanıyorsa (ör. sayfa yenilendi) istemci "cevap hazırlanıyor" gösterir
+    conv["pending"] = conversation_id in ws.chats_in_progress
     return {"conversation": conv}
 
 
 @app.delete("/api/chat/conversations/{conversation_id}")
 def delete_chat_conversation(conversation_id: str, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    if conversation_id in ws.chats_in_progress:
+        raise HTTPException(status_code=409, detail="Bu sohbette cevap hazırlanıyor; cevap gelince silebilirsiniz.")
     ws.delete_conversation(conversation_id)
     return {"conversations": ws.list_conversations()}
 
 
 def _begin_chat(req: ChatAskRequest, ws: UserWorkspace) -> tuple:
-    """Mesajı doğrular, sohbeti bulur/oluşturur ve sohbeti "cevap bekleniyor" olarak işaretler (T3)."""
+    """
+    Mesajı doğrular, sohbeti bulur/oluşturur ve sohbeti "cevap bekleniyor" olarak işaretler (T3).
+    Soru, cevap beklenmeden hemen sohbete (yeni sohbetse yeni dosyaya) yazılır; böylece kullanıcı
+    cevap hazırlanırken başka sohbetlere geçse de soru kendi sohbetinde kalır.
+    Dönüş: (mesaj, cevap için geçmiş, kaydedilmiş sohbet, bekleyen soru kimliği)
+    """
     msg = (req.message or "").strip()
     if not msg:
         raise HTTPException(status_code=400, detail="Boş mesaj gönderilemez.")
@@ -961,25 +940,36 @@ def _begin_chat(req: ChatAskRequest, ws: UserWorkspace) -> tuple:
             status_code=409,
             detail="Bu sohbette önceki sorunuzun cevabı henüz tamamlanmadı. Cevap gelince tekrar yazın.",
         )
-    return msg, conv
+    history = list(conv.get("messages") or [])
+    pending_id = uuid.uuid4().hex
+    try:
+        saved = ws.append_chat_messages(
+            conv,
+            [{"role": "user", "content": msg, "timestamp": datetime.now().isoformat(timespec="seconds"), "pending_id": pending_id}],
+        )
+    except Exception:
+        ws.end_chat(conv["conversation_id"])
+        raise
+    return msg, history, saved, pending_id
 
 
-def _finish_chat(ws: UserWorkspace, conv: Dict[str, Any], msg: str, reply: Dict[str, Any]) -> Dict[str, Any]:
-    """Soru ve cevabı sohbetin diskteki son haline ekler, işlem geçmişine yazar (T3, T5)."""
-    saved = ws.append_chat_messages(
-        conv, [{"role": "user", "content": msg, "timestamp": reply.get("timestamp")}, reply]
-    )
+def _finish_chat(ws: UserWorkspace, conv: Dict[str, Any], msg: str, reply: Dict[str, Any], pending_id: str) -> Dict[str, Any]:
+    """Cevabı sohbetin diskteki son haline ekler (sorunun bekleme işareti kalkar), işlem geçmişine yazar (T3, T5)."""
+    saved = ws.finish_pending_question(conv["conversation_id"], pending_id, reply)
     ws.record_chat(msg, reply, saved["conversation_id"])
     return saved
 
 
 @app.post("/api/chat/ask")
 def post_chat_ask(req: ChatAskRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    msg, conv = _begin_chat(req, ws)
+    msg, history, conv, pending_id = _begin_chat(req, ws)
     try:
         # Uzun LLM çağrısı masa kilidi (ws.lock) dışında yapılır; sohbet beklerken masa kullanılabilir
-        reply = ws.chat_agent.answer(list(conv["messages"]), msg)
-        saved = _finish_chat(ws, conv, msg, reply)
+        reply = ws.chat_agent.answer(history, msg)
+        saved = _finish_chat(ws, conv, msg, reply, pending_id)
+    except Exception:
+        ws.drop_pending_question(conv["conversation_id"], pending_id)
+        raise
     finally:
         ws.end_chat(conv["conversation_id"])
     return {"conversation": saved, "conversations": ws.list_conversations()}
@@ -993,24 +983,29 @@ def _sse(event: str, data: Dict[str, Any]) -> str:
 def post_chat_ask_stream(req: ChatAskRequest, ws: UserWorkspace = Depends(current_ws)) -> StreamingResponse:
     """
     /api/chat/ask'in akışlı (Server-Sent Events) hali. Olaylar:
+      started {conversation, conversations} → soru sohbete yazıldı (yeni sohbetin kimliği burada gelir)
       status {stage, text}  → aşama bilgisi (plan / arama / dusunuyor / yaziyor)
       delta  {text}         → cevap metninin yeni gelen parçası
       done   {conversation, conversations} → doğrulanmış nihai mesaj kaydedildi
       error  {detail}
     Cevap, istemci bağlantıyı kopardığında da arka planda tamamlanıp sohbete kaydedilir.
     """
-    msg, conv = _begin_chat(req, ws)
+    msg, history, conv, pending_id = _begin_chat(req, ws)
     events: "queue.Queue[Optional[tuple]]" = queue.Queue()
+    events.put(("started", {"conversation": conv, "conversations": ws.list_conversations()}))
 
     def worker() -> None:
         try:
             reply = ws.chat_agent.answer(
-                list(conv["messages"]), msg, emit=lambda kind, data: events.put((kind, data))
+                history, msg, emit=lambda kind, data: events.put((kind, data))
             )
-            saved = _finish_chat(ws, conv, msg, reply)
+            saved = _finish_chat(ws, conv, msg, reply, pending_id)
+            # Liste "bekliyor" işareti kalkmış hâliyle gönderilsin diye sohbet önce serbest bırakılır
+            ws.end_chat(conv["conversation_id"])
             events.put(("done", {"conversation": saved, "conversations": ws.list_conversations()}))
         except Exception as exc:  # noqa: BLE001
             logger.exception("Sohbet cevabı üretilemedi")
+            ws.drop_pending_question(conv["conversation_id"], pending_id)
             # T12: iç hata ayrıntısı (servis adresi vb.) kullanıcıya gönderilmez, günlüğe yazılır
             events.put(("error", {"detail": "Cevap üretilemedi. Yapay zekâ servisi şu an yanıt vermiyor olabilir; biraz sonra tekrar deneyin."}))
         finally:
@@ -1040,7 +1035,7 @@ def post_chat_ask_stream(req: ChatAskRequest, ws: UserWorkspace = Depends(curren
 
 @app.post("/api/chat/start_draft")
 def post_chat_start_draft(req: ChatStartDraftRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    """Sohbetteki değişiklik önerisini Değişiklik Masası'nda yeni bir çalışma olarak başlatır."""
+    """Sohbetteki değişiklik önerisini yeni kimlikli bir projede dener."""
     conv = ws.get_conversation(req.conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
@@ -1055,8 +1050,10 @@ def post_chat_start_draft(req: ChatStartDraftRequest, ws: UserWorkspace = Depend
         raise HTTPException(status_code=404, detail="Önerideki madde külliyatta bulunamadı.")
     talimat = proposal["talimat"]
     with ws_locked(ws):
-        ws.reset()  # açık çalışma eşiği geçtiyse zaten taslaklarda saklı
-        ws.draft_origin = f"Sohbetten: {conv.get('title', '')[:50]}"
+        # Her deneme yeni kimlikli bir projedir; açık proje kendi klasöründe saklı kalır
+        project = ws.new_project(
+            origin=f"Sohbetten: {conv.get('title', '')[:50]}", conversation_id=req.conversation_id
+        )
         ws.session.select_document(proposal.get("mevzuat_id") or None)
         ws.orchestrator._ensure_article_and_context_loaded(  # noqa: SLF001
             target_madde_id=madde_id, search_query=talimat, top_n=5
@@ -1071,35 +1068,48 @@ def post_chat_start_draft(req: ChatStartDraftRequest, ws: UserWorkspace = Depend
         req.message_index,
         {
             "status": "MASADA_ACILDI",
-            "draft_id": ws.current_draft_id,
+            "project_id": project["project_id"],
             "masa_sonucu": res.get("turn_action"),  # ör. DRAFT_UPDATED veya RED_WALL_BLOCKED
         },
     )
     return {"state": state, "conversation": updated or conv}
 
 
-@app.post("/api/drafts/resume")
-def post_resume_draft(req: DraftIdRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+# ----------------------------------------------------------------------
+# Projeler (her proje kalıcı bir kimlik taşır: P-0001, P-0002, …)
+# ----------------------------------------------------------------------
+@app.post("/api/projects/new")
+def post_project_new(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """Yeni kimlikli boş bir proje açar; açık proje kendi klasöründe saklı kalır."""
+    with ws_locked(ws):
+        ws.new_project(origin="Yeni proje")
+        return _finish(ws)
+
+
+@app.post("/api/projects/open")
+def post_project_open(req: ProjectIdRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
     with ws_locked(ws):
         try:
-            ws.resume_draft(req.draft_id)
-        except FileNotFoundError as exc:
+            ws.open_project(req.project_id)
+        except ProjectNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         return _finish(ws)
 
 
-@app.post("/api/drafts/delete")
-def post_delete_draft(req: DraftIdRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+@app.post("/api/projects/delete")
+def post_project_delete(req: ProjectIdRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
     with ws_locked(ws):
-        ws.delete_draft(req.draft_id)
+        try:
+            ws.delete_project(req.project_id)
+        except ProjectNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
         return ws.build_client_state()
 
 
-@app.post("/api/workspaces/delete")
-def post_delete_workspace(req: WorkspaceIdRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws_locked(ws):
-        ws.delete_workspace(req.workspace_id)
-        return ws.build_client_state()
+@app.get("/api/projects/{project_id}/status")
+def get_project_status(project_id: str, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """Sohbetteki "Projeye git" bağlantısı için: proje var mı, silindi mi?"""
+    return ws.projects.status(project_id)
 
 
 def _user_file(ws: UserWorkspace, filename: str) -> Path:

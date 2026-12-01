@@ -23,6 +23,7 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from src.agents.intent_locator_agent import IntentLocatorAgent
 from src.agents.llm_client import EvrenLLMClient
 from src.agents.schemas import ChatAnswerOutput, ChatIntentType, ChatQueryPlan
 from src.ingestion.document_context_loader import corpus_document_index
@@ -152,6 +153,25 @@ class MevzuatChatAgent:
             return bool(info.get("degistirilemez"))
         return int(norm_seviyesi or 4) <= 2
 
+    def _explicit_article(self, texts: List[str]) -> Optional[Dict[str, Any]]:
+        """
+        Soruda belge adı ve madde numarası açıkça yazılmışsa (ör. "Lisans yönetmeliği 35. madde")
+        o maddeyi LLM'siz çözer. Anlamsal arama, soru bir alıntıya dayanıyorsa (ör. "Senatonun
+        belirlediği usul ve esaslar") aynı ifadeyi taşıyan başka maddeleri getirip adı geçen maddeyi
+        kaçırabiliyordu. Belge adı yoksa tahmin yapılmaz.
+        """
+        for raw in texts:
+            low = tr_lower(raw or "")
+            if not low:
+                continue
+            prefix = IntentLocatorAgent._detect_explicit_doc_prefix_from_text(low)  # noqa: SLF001
+            ref = IntentLocatorAgent._extract_explicit_madde_no(low)  # noqa: SLF001
+            if prefix and ref:
+                art = self.retriever.get_local_article(f"madde:{prefix}_{ref[0]}{ref[1]}")
+                if art:
+                    return art
+        return None
+
     def _source_item(self, art: Dict[str, Any], relation: str) -> Dict[str, Any]:
         level = int(art.get("norm_seviyesi") or 4)
         return {
@@ -277,6 +297,10 @@ class MevzuatChatAgent:
             t_r = time.perf_counter()
             results = self.retriever.retrieve(query, top_n=RETRIEVE_TOP_N, vector_top_k=20)
             retrieval_ms = round((time.perf_counter() - t_r) * 1000, 2)
+            # Soruda adı geçen madde her zaman ilk kaynaktır (arama onu kaçırsa bile)
+            explicit = self._explicit_article([text, plan.hedef_madde_ipucu or "", plan.bagimsiz_soru])
+            if explicit:
+                pool[explicit["madde_id"]] = self._source_item(explicit, "Soruda adı geçen madde")
             for r in results:
                 pool.setdefault(r["madde_id"], self._source_item(r, "Arama sonucu"))
             for s in prev_sources[:PREVIOUS_SOURCE_LIMIT]:
@@ -285,7 +309,9 @@ class MevzuatChatAgent:
                     pool[art["madde_id"]] = self._source_item(art, "Önceki cevapta kullanıldı")
 
             if plan.niyet == ChatIntentType.DEGISIKLIK_FIKRI:
-                seeds = [r["madde_id"] for r in results[:2]]
+                seeds = ([explicit["madde_id"]] if explicit else []) + [
+                    r["madde_id"] for r in results[:2] if not explicit or r["madde_id"] != explicit["madde_id"]
+                ]
                 if prev_sources:
                     seeds.append(prev_sources[0].get("madde_id", ""))
                 for seed in [s for s in seeds if s]:
@@ -299,6 +325,17 @@ class MevzuatChatAgent:
                             pool[art["madde_id"]] = self._source_item(
                                 art, f"{seed_label} maddesine atıf yapıyor — değişiklikten etkilenebilir"
                             )
+
+            elif explicit and "etkile" in tr_lower(text):
+                # "Bu maddeyi değiştirirsek neler etkilenir?" bilgi sorusu olarak sınıflansa da atıf ilişkileri gerekir
+                label = f"{explicit['mevzuat_adi']} {explicit['madde_no']}"
+                rel = self.retriever.article_relations(explicit["madde_id"], limit=RELATION_LIMIT)
+                for art in rel["etkilenenler"]:
+                    if len(pool) < MAX_SOURCES and art["madde_id"] not in pool:
+                        pool[art["madde_id"]] = self._source_item(art, f"{label} maddesine atıf yapıyor — değişiklikten etkilenebilir")
+                for art in rel["ust_normlar"]:
+                    if len(pool) < MAX_SOURCES and art["madde_id"] not in pool:
+                        pool[art["madde_id"]] = self._source_item(art, f"{label} maddesinin dayandığı üst norm")
 
         # Not dönüşümü: mesajda 4'lük not geçiyorsa tablolardan kesin hesap + tablo maddeleri kaynak olarak
         conversion_note, conv_ids = (None, [])

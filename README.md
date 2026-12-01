@@ -7,9 +7,9 @@ ODTÜ'nün eğitim-öğretim mevzuatında değişiklik hazırlamak için yapay z
 - değişiklikten etkilenen bağlı maddeleri bulur ve onlar için uyum taslağı önerir,
 - sonucu Word ve PDF olarak verir.
 
-Ayrıca mevzuat hakkında kaynak gösterimli soru-cevap yapılabilen bir **Mevzuat Sohbeti** vardır.
+Ayrıca mevzuat hakkında kaynak gösterimli soru-cevap yapılabilen bir **Sohbet Asistanı** vardır.
 
-Sistem çok kullanıcılıdır. Her kullanıcı kendi hesabıyla girer. Taslakları, sohbetleri, kayıtları ve çıktıları yalnızca kendisine aittir.
+Sistem çok kullanıcılıdır. Her kullanıcı kendi hesabıyla girer. Projeleri, sohbetleri ve çıktıları yalnızca kendisine aittir.
 
 ---
 
@@ -18,7 +18,7 @@ Sistem çok kullanıcılıdır. Her kullanıcı kendi hesabıyla girer. Taslakla
 1. [Kurulum ve çalıştırma](#kurulum-ve-çalıştırma)
 2. [Arayüz](#arayüz)
 3. [Değişiklik akışı](#değişiklik-akışı)
-4. [Mevzuat Sohbeti](#mevzuat-sohbeti)
+4. [Sohbet Asistanı](#sohbet-asistanı)
 5. [Mevzuat külliyatı](#mevzuat-külliyatı)
 6. [Mimari](#mimari)
 7. [Hesaplar ve güvenlik](#hesaplar-ve-güvenlik)
@@ -100,21 +100,19 @@ Ayar değişikliği, sunucu yeniden başlatılınca geçerli olur.
 
 ## Arayüz
 
+Menüde üç sayfa vardır. Girişte Sohbet Asistanı açılır.
+
 | Sayfa | İçerik |
 |---|---|
-| **Genel Bakış** | Devam eden çalışma ve hangi adımda kaldığı, son kayıtlı çalışmalar, hızlı başlangıç |
-| **Mevzuat Sohbeti** | Mevzuat hakkında kaynak gösterimli soru-cevap ve değişiklik fikri danışma |
-| **Değişiklik Masası** | 6 adımlı rehberli değişiklik akışı (aşağıda) |
-| **Etki Analizi** | Açık maddenin dayandığı üst normlar, ona doğrudan ve dolaylı bağlı maddeler, etkileşimli atıf grafı |
-| **Kontrol ve Çıktılar** | Son kontrol raporu: sonuç, değişen belgeler, geçiş hükmü, Senato özeti; Word/PDF indirme |
-| **Mevzuat Kütüphanesi** | 36 belgenin tam metni, madde madde |
-| **Çalışmalarım** | Yarım kalan taslaklar, adlandırılmış kayıtlı çalışmalar, işlem geçmişi |
+| **Sohbet Asistanı** | Mevzuat hakkında kaynak gösterimli soru-cevap ve değişiklik fikri danışma |
+| **Projeler** | Kimlikli projeler (P-0001, P-0002, …) kutucuklar hâlinde; "＋ Yeni proje" ile yeni proje. Bir projeye girince 6 adımlı proje ekranı açılır (aşağıda) |
+| **Mevzuat Kütüphanesi** | 36 belgenin tam metni, madde madde; renkli noktalar norm seviyesini gösterir |
 
 ---
 
 ## Değişiklik akışı
 
-Değişiklik Masası altı adımdan oluşur:
+Proje ekranı altı adımdan oluşur. Etkilenen maddeler, son kontrol ve indirme de bu ekrandadır:
 
 1. **Mevzuat seç**
    - Değişikliği doğrudan yazabilirsiniz ("Lisans yönetmeliğinin 35. maddesine ... ekle"). Belge ve madde metinden çözülür.
@@ -124,17 +122,18 @@ Değişiklik Masası altı adımdan oluşur:
 3. **Değişikliği yaz**
    - Talimat günlük dille yazılır; LLM resmi mevzuat diliyle taslak üretir.
    - Taslak kaydedilmeden önce **üretilen metnin kendisi** üst normlarla karşılaştırılır.
-   - Her düzenleme yeni bir sürüm oluşturur (v1, v2, ...). Sürümler arasında geçilebilir, geri alınabilir, ileri alınabilir.
+   - Her düzenleme yeni bir sürüm oluşturur. "Önceki hâline dön" ile son değişiklik geri alınır.
    - Taslak doğrudan klavyeyle de düzenlenebilir. Elle yapılan düzenleme de denetimden geçer.
    - Metinden bir parça seçilerek yalnızca o kısım için talimat verilebilir.
    - Solda yürürlükteki metin, sağda taslak durur; farklar kelime düzeyinde vurgulanır.
-4. **Taslağı onayla**
+4. **Onay**
+   - Onaydan önce "Bu değişiklik N maddeyi etkileyebilir" kutusu etkilenen maddeleri ilişki türüyle listeler; "İlişki haritası" grafı açılır pencerede gösterir.
    - Ana madde onaylanır ya da orijinal hali korunur.
 5. **Bağlı maddeler**
    - Onaylanan maddeye atıf yapan maddeler listelenir.
    - Her biri için arka planda uyum taslağı hazırlanır (aynı anda en fazla 2 madde). Bu taslaklar da denetimden geçer.
    - Kullanıcı her öneriyi onaylar ya da reddeder.
-6. **Kontrol ve çıktı**
+6. **Bitir ve indir**
    - **Bütün Mevzuat Kontrolü** onaylanan her metni gerçek denetim sonucuna göre işaretler: *Uyumlu / Uyarı / İhlal / Denetlenmedi*.
    - Ana maddede değişen süre ve sayıların alt maddelerde eski değeriyle kalıp kalmadığına da bakar.
    - Gerekirse kazanılmış hakları koruyan bir **geçici madde** önerilir.
@@ -146,12 +145,14 @@ Talimat ya da üretilen metin, Kanun veya YÖK düzenlemesindeki emredici bir s�
 
 Kanun ve YÖK belgeleri (seviye 1–2) kilitlidir. ODTÜ bunları değiştiremez; bu kural hem sunucuda hem arayüzde uygulanır.
 
-### Taslaklar ve kayıtlar
+### Projeler
 
-- En az bir değişiklik yazılmış her çalışma otomatik olarak **taslak** olarak saklanır.
-- Her girişte masa boş açılır. Kullanıcı **Yarım kalan taslaklar** listesinden kaldığı yerden devam eder ya da yeni bir değişikliğe başlar.
-- **Çalışmayı kaydet** ile adlandırılmış kayıt oluşturulur. Çalışma son kayıttan beri değişmediyse düğme "✓ Çalışma kayıtlı" gösterir.
-- İşlem geçmişi kullanıcıya özeldir ve kalıcıdır. "Geçmişi temizle" kayıtları silmez, yalnızca ekranda gizler.
+- Her proje açılışta kalıcı bir kimlik alır: P-0001, P-0002, … Kimlik kullanıcı içinde sıralıdır ve proje silinse bile tekrar verilmez.
+- "＋ Yeni proje" her zaman yeni kimlikli bir proje açar. Sohbette "projede dene" denince de yeni kimlikli bir proje açılır ve sohbette "P-000x · Projeye git" düğmesi görünür.
+- Proje her işlemden sonra otomatik kaydedilir; "kaydet" düğmesi yoktur. Kullanıcı silmedikçe hiçbir proje kaybolmaz.
+- Proje adı ana maddeye göre otomatik verilir (ör. "ODTÜ Lisans Yönetmeliği — Madde 35").
+- Her girişte proje ekranı boş açılır. Kullanıcı Projeler sayfasından istediği projeye kaldığı yerden devam eder.
+- İşlem geçmişi kullanıcıya özeldir ve kalıcıdır.
 
 ### Çıktılar
 
@@ -166,7 +167,7 @@ Dosya adlarında çalışmaya özgü bir etiket bulunur. Aynı adlı dosya Word'
 
 ---
 
-## Mevzuat Sohbeti
+## Sohbet Asistanı
 
 ODTÜ ve YÖK mevzuatı hakkında soru-cevap.
 
@@ -176,7 +177,7 @@ ODTÜ ve YÖK mevzuatı hakkında soru-cevap.
 - **Fikir danışma:**
   - "Şu maddeyi şöyle değiştirsek ne olur?" sorularında sistem şunlara bakar: maddenin kilit durumu, dayandığı üst normlar, ona atıf yapan maddeler.
   - Sonuç *Yapılabilir / Dikkat / Uygun değil* olarak verilir.
-  - Kullanıcı onaylarsa değişiklik Değişiklik Masası'nda yeni bir çalışma olarak başlatılır ve ilk taslak üretilir.
+  - Kullanıcı onaylarsa değişiklik yeni kimlikli bir projede başlatılır ve ilk taslak üretilir.
 - **Not dönüşümü:** Soruda 4'lük not geçerse 100'lük karşılığı YÖK ya da ODTÜ tablosundan kesin olarak hesaplanır. YÖK Geçiş Yönetmeliği m.7(6) gereği geçiş, çift ana dal ve yan dal sınırlarında YÖK tablosu kullanılır.
 - **Eşzamanlılık:** Bir kullanıcı aynı anda en fazla 2 soruya cevap ürettirebilir. Aynı sohbette cevap beklenirken yeni soru gönderilemez.
 
@@ -228,7 +229,8 @@ Tarayıcı (app/static: tek sayfa arayüz)
    ▼
 FastAPI sunucusu (app/main.py)
    ├── auth.py            hesaplar, oturumlar, oturum günlüğü (SQLite)
-   ├── user_sessions.py   kullanıcı başına çalışma alanı, taslaklar, sohbetler, işlem geçmişi
+   ├── user_sessions.py   kullanıcı başına çalışma alanı, projeler, sohbetler, işlem geçmişi
+   ├── projects.py        kimlikli projeler (P-0001 …), otomatik kayıt, silinen proje kaydı
    ▼
 StatefulOrchestrator (src/agents/stateful_orchestrator.py)
    ├── IntentLocatorAgent        talimattan niyeti ve hedef maddeyi çözer
@@ -236,7 +238,7 @@ StatefulOrchestrator (src/agents/stateful_orchestrator.py)
    ├── ConflictAuditorAgent      talimatı ve üretilen metni üst normlarla karşılaştırır (Kırmızı Duvar)
    ├── InteractiveAdvisorAgent   Kırmızı Duvar'da üst norma uygun alternatif önerir
    └── SessionState              sürümler, kararlar, bağlı madde kuyruğu, Word/PDF çıktıları
-ChatAgent (src/agents/chat_agent.py)       Mevzuat Sohbeti
+ChatAgent (src/agents/chat_agent.py)       Sohbet Asistanı
 HybridRetriever (src/retrieval)            vektör arama + atıf grafı + rerank
 ImpactScorer (src/retrieval)               bağlı madde ve etki hesabı
 Evren API                                  gemma-4-31b, qwen3-embedding-8b, qwen3-reranker-8b
@@ -301,8 +303,7 @@ Proje klasöründe, `venv` etkinken:
 | `data/raw/`, `data/processed/`, `data/reference/` | Külliyat ve işlenmiş veri | Evet |
 | `data/app/app.db` | Hesaplar, oturumlar, oturum günlüğü | Hayır |
 | `data/app/logs/` | Sunucu hata günlüğü | Hayır |
-| `data/users/<id>/drafts/` | Otomatik saklanan taslaklar | Hayır |
-| `data/users/<id>/saved_sessions/` | Adlandırılmış kayıtlı çalışmalar | Hayır |
+| `data/users/<id>/projects/P-xxxx/proje.json` | Projeler (otomatik kayıt); `_index.json` kimlik sayacı ve silinen projelerin kaydı | Hayır |
 | `data/users/<id>/chats/` | Sohbetler | Hayır |
 | `data/users/<id>/exports/` | Word ve PDF çıktıları | Hayır |
 | `data/users/<id>/islem_gecmisi.jsonl` | İşlem geçmişi | Hayır |
@@ -344,7 +345,8 @@ mevzuat-etki-asistani/
 ├── app/
 │   ├── main.py                  # FastAPI sunucusu: giriş, API uç noktaları, güvenlik başlıkları, /health
 │   ├── auth.py                  # Hesaplar, oturumlar, giriş sınırları, oturum günlüğü (SQLite)
-│   ├── user_sessions.py         # Kullanıcı başına çalışma alanı, taslaklar, sohbetler, işlem geçmişi
+│   ├── user_sessions.py         # Kullanıcı başına çalışma alanı, projeler, sohbetler, işlem geçmişi
+│   ├── projects.py              # Kimlikli projeler (P-0001 …) ve silinen proje kaydı
 │   ├── manage_users.py          # Komut satırından hesap yönetimi
 │   ├── components/
 │   │   ├── graph_view.py        # Atıf grafı verisi (odak ve tam ağ)
