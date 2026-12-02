@@ -30,7 +30,7 @@ from app.components.graph_view import (
     build_legislation_graph_data,
 )
 from app.components.pdf_diff_viewer import serialize_comparison_view_for_api
-from app.projects import ProjectNotFound, ProjectStore
+from app.projects import ProjectNotFound, ProjectStore, short_name
 from src.agents.chat_agent import MevzuatChatAgent
 from src.agents.llm_client import EvrenLLMClient
 from src.agents.session_state import DraftSessionManager
@@ -211,13 +211,13 @@ class UserWorkspace:
         p_id = self.session.primary_madde_id or self.session.active_madde_id or self.session.preselected_madde_id
         p_doc = self.session.doc_loader.get_article(p_id) if p_id else None
         if p_doc:
-            return f"{p_doc.get('mevzuat_adi', '')} — {p_doc.get('madde_no', '')}".strip(" —")
+            return short_name(f"{p_doc.get('mevzuat_adi', '')} — {p_doc.get('madde_no', '')}".strip(" —"))
         # Henüz madde seçilmediyse seçili belgenin adı (madde seçilince madde adına güncellenir)
         doc_id = self.session.selected_mevzuat_id
         if doc_id:
             for d in self.session.doc_loader.list_all_documents():
                 if d.get("mevzuat_id") == doc_id:
-                    return d.get("mevzuat_adi", "")
+                    return short_name(d.get("mevzuat_adi", ""))
         return ""
 
     def _has_work(self) -> bool:
@@ -245,7 +245,7 @@ class UserWorkspace:
                     return
                 self.current_project_id = self.projects.create(origin=self.project_origin)["project_id"]
             label = self._primary_label()
-            meta: Dict[str, Any] = {"stage": self.work_stage()}
+            meta: Dict[str, Any] = {"stage": self.work_stage(), "auto_label": label}
             if label:
                 # Kullanıcı adı değiştirmediyse (otomatik ad) proje adı ana maddeye göre güncellenir
                 current = self.projects.get(self.current_project_id)
@@ -286,6 +286,12 @@ class UserWorkspace:
             "metrics": {"total_turn_latency_ms": 0.0},
         }
         return self.projects._summary(raw)  # noqa: SLF001
+
+    def rename_project(self, project_id: str, name: str) -> Dict[str, Any]:
+        """Projeye ad verir; boş ad otomatik ada (belge — madde) döndürür."""
+        if project_id == self.current_project_id:
+            self.autosave()  # açık projenin otomatik adı güncel olsun (boş ad ona döner)
+        return self.projects.rename(project_id, name)
 
     def delete_project(self, project_id: str) -> None:
         self.projects.delete(project_id)
@@ -371,35 +377,6 @@ class UserWorkspace:
         self.session_epoch += 1
         self.current_project_id = None
         self.project_origin = "Yeni proje"
-
-    def clear_logs(self) -> None:
-        """
-        T6: İşlem geçmişi denetim izidir, silinmez. Kayıtlar dosyada kalır; yalnızca o ana kadarki
-        kayıtlar ekrandan gizlenir. Gizleme işleminin kendisi de geçmişe yazılır.
-        """
-        marker = self.add_log(
-            {
-                "timestamp": datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
-                "user_email": self.user.get("email"),
-                "user_query": "[Geçmiş ekrandan gizlendi]",
-                "turn_action": "LOGS_HIDDEN",
-                "target_madde_id": "-",
-                "target_mevzuat": "-",
-                "gerekce": "Kullanıcı işlem geçmişini ekrandan temizledi; kayıtlar dosyada saklanmaya devam ediyor.",
-            }
-        )
-        with self.log_lock:
-            self._logs_hidden_up_to = int(marker["id"])
-            try:
-                self.logs_hidden_path.write_text(
-                    json.dumps(
-                        {"hidden_up_to_id": self._logs_hidden_up_to, "hidden_at": datetime.now().isoformat(timespec="seconds")}
-                    ),
-                    encoding="utf-8",
-                )
-            except OSError:
-                logger.exception("Geçmiş gizleme bilgisi yazılamadı (kullanıcı %s)", self.user.get("id"))
-            self.audit_logs.clear()
 
     def record_chat(self, question: str, reply: Dict[str, Any], conversation_id: str) -> None:
         """T5: Mevzuat Sohbeti soruları da kullanıcının işlem geçmişine yazılır."""

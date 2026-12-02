@@ -19,6 +19,7 @@ proje silinmişse yanlış bir projeyi açmaz; "Bu deneme silindi" bilgisi veril
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 from datetime import datetime
@@ -27,6 +28,44 @@ from typing import Any, Dict, List, Optional
 
 PROJECT_ID_RE = re.compile(r"^P-\d{4,}$")
 PROJECT_FILE = "proje.json"
+# Özet biçimi değişirse artırılır; eski projelerin özeti ilk listelemede yeniden hesaplanır
+OVERVIEW_VERSION = 1
+DECIDED = ("ONAYLANDI", "ONAYLANMADI")
+
+
+def short_name(name: str) -> str:
+    """Kutucuk ve başlıkta okunaklı olsun diye kurum adını kısaltır."""
+    return re.sub(r"^Orta Doğu Teknik Üniversitesi\s+", "ODTÜ ", (name or "").strip())
+
+
+def build_overview(snapshot: Optional[Dict[str, Any]], auto_label: str = "") -> Dict[str, Any]:
+    """
+    Projeler sayfasındaki kutucuk özeti. Yalnızca kayıtlı çalışma durumundan (snapshot) hesaplanır;
+    böylece eski projelerin özeti de oturum açmadan çıkarılabilir.
+    """
+    snap = snapshot or {}
+    primary = snap.get("primary_madde_id") or snap.get("active_madde_id") or snap.get("preselected_madde_id")
+    stack = (snap.get("version_stacks") or {}).get(primary or "", []) if primary else []
+    idx = int((snap.get("active_version_index") or {}).get(primary or "", 0) or 0) if stack else 0
+    idx = max(0, min(idx, len(stack) - 1)) if stack else 0
+    changes = [str(v.get("user_instruction") or "").strip() for v in stack[1 : idx + 1]]
+    impact = ((snap.get("cached_contexts") or {}).get(primary or "", {}) or {}).get("impact_analysis") or {}
+    queue = snap.get("cascade_queue") or []
+    first = changes[0] if changes else ""
+    return {
+        "v": OVERVIEW_VERSION,
+        "auto_label": auto_label,
+        "has_document": bool(snap.get("selected_mevzuat_id") or primary),
+        "has_article": bool(primary),
+        "edit_count": len(changes),
+        "first_change": first if len(first) <= 180 else first[:177].rstrip() + "…",
+        "impact_count": int(impact.get("total_affected_count") or 0),
+        "primary_approved": bool(snap.get("primary_approved")),
+        "linked_total": len(queue),
+        "linked_approved": sum(1 for q in queue if q.get("status") == "ONAYLANDI"),
+        "linked_rejected": sum(1 for q in queue if q.get("status") == "ONAYLANMADI"),
+        "linked_pending": sum(1 for q in queue if q.get("status") not in DECIDED),
+    }
 
 
 def _now() -> str:
@@ -87,6 +126,40 @@ class ProjectStore:
     def _summary(raw: Dict[str, Any]) -> Dict[str, Any]:
         return {k: v for k, v in raw.items() if k not in ("state",)}
 
+    def _write_keep_mtime(self, path: Path, raw: Dict[str, Any]) -> None:
+        """Yazar ama dosya zamanını korur: liste sırası (son çalışılan en üstte) değişmesin."""
+        st = path.stat()
+        _write_json(path, raw)
+        os.utime(path, (st.st_atime, st.st_mtime))
+
+    @staticmethod
+    def _needs_backfill(raw: Dict[str, Any]) -> bool:
+        auto = raw.get("auto_name", True)
+        name = raw.get("name", "")
+        return (raw.get("overview") or {}).get("v") != OVERVIEW_VERSION or (auto and short_name(name) != name)
+
+    def _backfill(self, path: Path, raw: Dict[str, Any]) -> Dict[str, Any]:
+        """Özeti olmayan (eski) projelere özet ekler, otomatik adları kısaltır. Veri kaybı yoktur."""
+        if not self._needs_backfill(raw):
+            return raw
+        try:
+            with self._lock:
+                # Kilit altında yeniden oku: bu arada yapılmış bir kaydın üzerine yazılmasın
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if not self._needs_backfill(raw):
+                    return raw
+                auto = raw.get("auto_name", True)
+                if auto:
+                    raw["name"] = short_name(raw.get("name", "")) or raw.get("name", "")
+                label = (raw.get("overview") or {}).get("auto_label") or (
+                    raw["name"] if auto and not raw["name"].startswith("Proje P-") else ""
+                )
+                raw["overview"] = build_overview((raw.get("state") or {}).get("snapshot"), short_name(label))
+                self._write_keep_mtime(path, raw)
+        except (OSError, ValueError):
+            pass  # özet yazılamazsa da liste gösterilir
+        return raw
+
     # ------------------------------------------------------------------
     # Dış arayüz
     # ------------------------------------------------------------------
@@ -118,6 +191,7 @@ class ProjectStore:
                 "updated_at": now,
                 "summary": "",
                 "stage": 0,
+                "overview": build_overview((state or {}).get("snapshot")),
                 "state": state or {},
             }
             (self.root / project_id).mkdir(parents=True, exist_ok=False)
@@ -133,6 +207,7 @@ class ProjectStore:
                 raw = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
+            raw = self._backfill(path, raw)
             items.append((path.stat().st_mtime, self._summary(raw)))
         items.sort(key=lambda t: t[0], reverse=True)
         return [summary for _, summary in items]
@@ -142,26 +217,40 @@ class ProjectStore:
         return self._read(project_id)
 
     def save_state(self, project_id: str, state: Dict[str, Any], **meta: Any) -> Dict[str, Any]:
-        """Çalışma durumunu yazar; `name`, `summary`, `stage` gibi bilgiler de güncellenebilir."""
+        """
+        Çalışma durumunu yazar; `name`, `summary`, `stage` gibi bilgiler de güncellenebilir.
+        `auto_label` verilirse otomatik ad olarak özete yazılır (ad kullanıcıya bırakılmışsa bile
+        "otomatik ada dön" için saklanır). Kutucuk özeti her kayıtta yeniden hesaplanır.
+        """
         with self._lock:
             raw = self._read(project_id)
             raw["state"] = state
             for key in ("name", "summary", "stage"):
                 if key in meta and meta[key] is not None:
                     raw[key] = meta[key]
+            label = meta.get("auto_label")
+            if label is None:
+                label = (raw.get("overview") or {}).get("auto_label", "")
+            raw["overview"] = build_overview((state or {}).get("snapshot"), label or "")
             raw["updated_at"] = _now()
             _write_json(self._dir(project_id) / PROJECT_FILE, raw)
         return self._summary(raw)
 
     def rename(self, project_id: str, name: str) -> Dict[str, Any]:
-        clean = (name or "").strip()[:120]
-        if not clean:
-            raise ValueError("Proje adı boş olamaz.")
+        """
+        Projeye kullanıcının verdiği adı yazar; bundan sonra ad otomatik güncellenmez.
+        Boş ad verilirse otomatik ada (belge — madde) geri dönülür.
+        """
+        clean = " ".join((name or "").split())[:120]
         with self._lock:
             raw = self._read(project_id)
-            raw["name"] = clean
-            raw["auto_name"] = False
-            _write_json(self._dir(project_id) / PROJECT_FILE, raw)
+            if clean:
+                raw["name"] = clean
+                raw["auto_name"] = False
+            else:
+                raw["name"] = (raw.get("overview") or {}).get("auto_label") or f"Proje {project_id}"
+                raw["auto_name"] = True
+            self._write_keep_mtime(self._dir(project_id) / PROJECT_FILE, raw)
         return self._summary(raw)
 
     def delete(self, project_id: str) -> None:

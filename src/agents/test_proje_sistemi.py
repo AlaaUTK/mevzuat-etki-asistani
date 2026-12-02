@@ -1,0 +1,160 @@
+"""
+Proje sistemi testi (LLM'siz) — 02.12.2026.
+
+ProjectStore'un kimlik, otomatik ad, ad değiştirme, kutucuk özeti, eski projelerin özetinin
+geri doldurulması ve silme davranışını geçici bir klasörde sınar.
+
+Çalıştırma:  python -m src.agents.test_proje_sistemi
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.projects import OVERVIEW_VERSION, ProjectNotFound, ProjectStore, build_overview, short_name  # noqa: E402
+
+RESULTS: list[tuple[str, bool]] = []
+
+
+def check(name: str, ok: bool) -> None:
+    RESULTS.append((name, bool(ok)))
+    print(f"[{'OK' if ok else 'HATA'}] {name}")
+
+
+def ver(no: int, instr: str) -> dict:
+    return {"version_no": no, "version_label": f"v{no}", "madde_id": "madde:x", "user_instruction": instr, "draft_text": "..."}
+
+
+def snapshot(edits: int = 0, approved: bool = False, queue: list | None = None, impact: int = 0, idx: int | None = None) -> dict:
+    stack = [ver(0, "Orijinal")] + [ver(i, f"Komut {i}") for i in range(1, edits + 1)]
+    return {
+        "primary_madde_id": "madde:x",
+        "selected_mevzuat_id": "doc:x",
+        "primary_approved": approved,
+        "version_stacks": {"madde:x": stack},
+        "active_version_index": {"madde:x": edits if idx is None else idx},
+        "cached_contexts": {"madde:x": {"impact_analysis": {"total_affected_count": impact}}},
+        "cascade_queue": queue or [],
+    }
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        store = ProjectStore(Path(tmp))
+
+        # --- Kimlik ve otomatik ad ---
+        a = store.create()
+        b = store.create(name="Benim projem")
+        check("kimlikler sıralı (P-0001, P-0002)", a["project_id"] == "P-0001" and b["project_id"] == "P-0002")
+        check("ad verilmeyen proje otomatik adlı", a["auto_name"] is True and b["auto_name"] is False)
+        check("yeni projenin özeti var", (a.get("overview") or {}).get("v") == OVERVIEW_VERSION)
+
+        # --- Kısa ad ---
+        check(
+            "kurum adı kısaltılıyor",
+            short_name("Orta Doğu Teknik Üniversitesi Lisans Eğitim-Öğretim Yönetmeliği — Madde 28")
+            == "ODTÜ Lisans Eğitim-Öğretim Yönetmeliği — Madde 28",
+        )
+        check("başka belge adı değişmiyor", short_name("2547 Sayılı Kanun — Madde 44") == "2547 Sayılı Kanun — Madde 44")
+
+        # --- Özet ---
+        o = build_overview(snapshot(edits=3, impact=2, idx=2))
+        check("düzenleme sayısı etkin sürüme göre (geri alınan sayılmaz)", o["edit_count"] == 2)
+        check("ilk değişiklik komutu özetleniyor", o["first_change"] == "Komut 1")
+        check("etki sayısı", o["impact_count"] == 2)
+        q = [{"status": "ONAYLANDI"}, {"status": "ONAYLANMADI"}, {"status": "BEKLIYOR"}, {"status": "DUZENLENIYOR"}]
+        o = build_overview(snapshot(edits=1, approved=True, queue=q))
+        check(
+            "bağlı madde sayıları",
+            (o["linked_total"], o["linked_approved"], o["linked_rejected"], o["linked_pending"]) == (4, 1, 1, 2),
+        )
+        long = build_overview({**snapshot(edits=1), "version_stacks": {"madde:x": [ver(0, ""), ver(1, "x" * 400)]}})
+        check("uzun komut kırpılıyor", len(long["first_change"]) <= 180 and long["first_change"].endswith("…"))
+        empty = build_overview({})
+        check("boş projede özet güvenli", empty["has_document"] is False and empty["edit_count"] == 0)
+
+        # --- Kayıtta özet ve otomatik ad ---
+        store.save_state("P-0001", {"snapshot": snapshot(edits=1, impact=3)}, name="ODTÜ Lisans — Madde 35", auto_label="ODTÜ Lisans — Madde 35", stage=4)
+        p1 = store.get("P-0001")
+        check("kayıtta özet güncelleniyor", p1["overview"]["edit_count"] == 1 and p1["overview"]["impact_count"] == 3)
+        check("otomatik ad özete yazılıyor", p1["overview"]["auto_label"] == "ODTÜ Lisans — Madde 35")
+
+        # --- Ad değiştirme ---
+        store.rename("P-0001", "  Ek sınav   elektronik başvuru ")
+        p1 = store.get("P-0001")
+        check("ad değişiyor ve boşluklar sadeleşiyor", p1["name"] == "Ek sınav elektronik başvuru" and p1["auto_name"] is False)
+        store.save_state("P-0001", {"snapshot": snapshot(edits=2)}, auto_label="ODTÜ Lisans — Madde 35")
+        check("kullanıcının verdiği ad kayıtta ezilmiyor", store.get("P-0001")["name"] == "Ek sınav elektronik başvuru")
+        store.rename("P-0001", "   ")
+        p1 = store.get("P-0001")
+        check("boş ad otomatik ada döndürüyor", p1["name"] == "ODTÜ Lisans — Madde 35" and p1["auto_name"] is True)
+        try:
+            store.rename("P-9999", "x")
+            check("olmayan proje yeniden adlandırılamıyor", False)
+        except ProjectNotFound:
+            check("olmayan proje yeniden adlandırılamıyor", True)
+
+        # --- Eski projelerin geri doldurulması (veri korunur, sıra bozulmaz) ---
+        old_dir = store.root / "P-0003"
+        old_dir.mkdir()
+        old_raw = {
+            "project_id": "P-0003",
+            "name": "Orta Doğu Teknik Üniversitesi Çift Ana Dal Programı Yönergesi — Madde 7",
+            "auto_name": True,
+            "origin": "Yeni proje",
+            "created_at": "30.11.2026 10:00",
+            "updated_at": "30.11.2026 10:00",
+            "summary": "",
+            "stage": 6,
+            "state": {"snapshot": snapshot(edits=1, approved=True, queue=[{"status": "ONAYLANMADI"}]), "chat_history": [{"x": 1}]},
+        }
+        (old_dir / "proje.json").write_text(json.dumps(old_raw, ensure_ascii=False), encoding="utf-8")
+        os.utime(old_dir / "proje.json", (1_000_000_000, 1_000_000_000))  # en eski proje
+        listed = store.list()
+        ids = [x["project_id"] for x in listed]
+        old = next(x for x in listed if x["project_id"] == "P-0003")
+        check("eski projeye özet eklendi", (old.get("overview") or {}).get("linked_rejected") == 1)
+        check("eski otomatik ad kısaltıldı", old["name"] == "ODTÜ Çift Ana Dal Programı Yönergesi — Madde 7")
+        check("eski projenin otomatik adı saklandı", old["overview"]["auto_label"] == old["name"])
+        check("geri doldurma liste sırasını bozmadı", ids[-1] == "P-0003")
+        disk = json.loads((old_dir / "proje.json").read_text(encoding="utf-8"))
+        check(
+            "eski projenin çalışma durumu korundu",
+            disk["state"] == old_raw["state"] and disk["updated_at"] == old_raw["updated_at"] and disk["stage"] == 6,
+        )
+        check("geri doldurmada dosya zamanı korunuyor", os.path.getmtime(old_dir / "proje.json") == 1_000_000_000)
+
+        # Kullanıcının verdiği ad geri doldurmada değişmez
+        (old_dir / "proje.json").write_text(
+            json.dumps({**old_raw, "auto_name": False, "name": "Orta Doğu Teknik Üniversitesi notu"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        store.list()
+        check("kullanıcı adı geri doldurmada değişmiyor", store.get("P-0003")["name"] == "Orta Doğu Teknik Üniversitesi notu")
+
+        # --- Silme ---
+        store.delete("P-0002")
+        st = store.status("P-0002")
+        check("silinen proje 'silindi' olarak görünüyor", st["exists"] is False and st["deleted"] is True)
+        check("silinen kimlik tekrar verilmiyor", store.create()["project_id"] == "P-0004")
+        try:
+            store.get("../x")
+            check("geçersiz kimlik reddediliyor", False)
+        except ProjectNotFound:
+            check("geçersiz kimlik reddediliyor", True)
+
+    failed = [n for n, ok in RESULTS if not ok]
+    print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} kontrol geçti.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

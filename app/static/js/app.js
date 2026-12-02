@@ -395,7 +395,17 @@ function activeLabel() {
   return p ? `${p.mevzuat_adi} — ${p.madde_no}` : '';
 }
 
+function currentProject() {
+  return (S?.projects || []).find((x) => x.project_id === S?.current_project_id) || null;
+}
+function shortDoc(name) { return String(name || '').replace(/^Orta Doğu Teknik Üniversitesi\s+/, 'ODTÜ '); }
 function projectLabel() {
+  // Açık projenin adı (kullanıcının verdiği ya da otomatik ad) öncelikli
+  const cur = currentProject();
+  if (cur && cur.name && !(cur.auto_name && /^Proje P-/.test(cur.name))) return cur.name;
+  return shortDoc(rawProjectLabel());
+}
+function rawProjectLabel() {
   const p = S?.primary_article_info;
   if (p) return `${p.mevzuat_adi} — ${p.madde_no}`;
   if (S?.has_active_article) return activeLabel();
@@ -408,20 +418,53 @@ function projectLabel() {
 
 /* =====================================================================
    PROJELER
-   Açık proje, yarım kalanlar ve kayıtlı çalışmalar tek listede.
-   (Yarın kalıcı proje sistemine — P-0001 kimlikli projeler — geçilecek.)
+   Her değişiklik kimlikli bir projedir (P-0001 …) ve otomatik kaydedilir.
+   Kutucukta: kimlik, ad, ilk değişiklik komutu, ilerleme özeti, durum ve son güncelleme.
    ===================================================================== */
+function projectStatus(pr) {
+  const st = Number(pr.stage || 0);
+  if (st >= 6) return ['Tamamlandı', 'green'];
+  if (st === 5) return ['Bağlı maddeler', 'blue'];
+  if (st === 4) return ['Onay bekliyor', 'amber'];
+  return ['Başlandı', ''];
+}
+function projectProgress(pr) {
+  const o = pr.overview || {};
+  const st = Number(pr.stage || 0);
+  if (!o.has_document) return 'Henüz belge seçilmedi';
+  if (!o.has_article) return 'Belge seçildi · madde seçilmedi';
+  if (st >= 5) {
+    const total = o.linked_total || 0;
+    if (!total) return 'Ana madde onaylandı · bağlı madde yok';
+    if (st >= 6) {
+      const parts = [];
+      if (o.linked_approved) parts.push(`${o.linked_approved} bağlı madde güncellendi`);
+      if (o.linked_rejected) parts.push(`${o.linked_rejected} aynen kaldı`);
+      return `Ana madde onaylandı · ${parts.join(', ')}`;
+    }
+    return `Ana madde onaylandı · bağlı maddeler ${total - (o.linked_pending || 0)}/${total}`;
+  }
+  if (!o.edit_count) return 'Madde seçildi · henüz değişiklik yok';
+  const imp = o.impact_count ? `${o.impact_count} maddeyi etkileyebilir` : 'bağlı madde yok';
+  return `${o.edit_count} düzenleme · ${imp}`;
+}
 function renderProjects(v) {
   const projects = S.projects || [];
   const card = (pr) => {
-    const done = pr.completed;
+    const [label, cls] = projectStatus(pr);
+    const change = pr.overview?.first_change;
     return `<div class="project-card ${pr.is_current ? 'current' : ''}">
       <button class="project-open" data-act="openProject" data-arg="${esc(pr.project_id)}" title="${esc(pr.name)}">
-        <span class="project-id">${esc(pr.project_id)}</span>
+        <span class="project-id">${esc(pr.project_id)}${pr.is_current ? '<span class="project-here">açık</span>' : ''}</span>
         <strong class="project-name">${esc(pr.name)}</strong>
-        <span class="project-meta">${pill(done ? 'Tamamlandı' : pr.is_current ? 'Açık' : 'Devam ediyor', done ? 'green' : 'blue')}<small>${esc(pr.updated_at || '')}</small></span>
+        ${change ? `<span class="project-change">“${esc(change)}”</span>` : ''}
+        <span class="project-progress">${esc(projectProgress(pr))}</span>
+        <span class="project-meta">${pill(label, cls)}<small>${esc(pr.updated_at || '')}</small></span>
       </button>
-      <button class="project-del" data-act="deleteProject" data-arg="${esc(pr.project_id)}" title="Projeyi sil">×</button></div>`;
+      <div class="project-tools">
+        <button data-act="renameProject" data-arg="${esc(pr.project_id)}" title="Adını değiştir" aria-label="Adını değiştir">✎</button>
+        <button class="del" data-act="deleteProject" data-arg="${esc(pr.project_id)}" title="Projeyi sil" aria-label="Projeyi sil">×</button>
+      </div></div>`;
   };
   v.innerHTML = `
   <div class="page-head"><div><h1>Projelerim</h1><p>Her değişiklik bir projedir ve otomatik kaydedilir. İstediğiniz zaman kaldığınız yerden devam edebilirsiniz.</p></div></div>
@@ -467,7 +510,12 @@ function chatTextHTML(text) {
 function proposalHTML(p, idx) {
   const a = ASSESS[p.degerlendirme] || ASSESS.DIKKAT;
   let foot;
-  if (p.status === 'MASADA_ACILDI') foot = `<div class="actions">${p.masa_sonucu === 'RED_WALL_BLOCKED' ? pill('Kırmızı Duvar\'a takıldı', 'red') : pill('Projede açıldı', 'green')}${p.project_id ? `<button class="btn btn-outline btn-sm" data-act="openProject" data-arg="${esc(p.project_id)}">${esc(p.project_id)} · Projeye git →</button>` : ''}<button class="btn btn-ghost btn-sm" data-act="chatStartDraft" data-arg="${idx}">Tekrar dene</button></div>`;
+  // Proje listesi her durumda güncel gelir; listede yoksa proje silinmiştir (kimlik tekrar verilmez)
+  const gone = p.project_id && !(S?.projects || []).some((x) => x.project_id === p.project_id);
+  const goBtn = !p.project_id ? '' : gone
+    ? `<span class="project-gone" title="${esc(p.project_id)} silindi">${esc(p.project_id)} · Bu deneme silindi</span>`
+    : `<button class="btn btn-outline btn-sm" data-act="openProject" data-arg="${esc(p.project_id)}">${esc(p.project_id)} · Projeye git →</button>`;
+  if (p.status === 'MASADA_ACILDI') foot = `<div class="actions">${gone ? '' : p.masa_sonucu === 'RED_WALL_BLOCKED' ? pill('Kırmızı Duvar\'a takıldı', 'red') : pill('Projede açıldı', 'green')}${goBtn}<button class="btn btn-ghost btn-sm" data-act="chatStartDraft" data-arg="${idx}">Tekrar dene</button></div>`;
   else if (p.status === 'REDDEDILDI') foot = `<div class="actions">${pill('Denenmedi', '')}<button class="btn btn-ghost btn-sm" data-act="chatStartDraft" data-arg="${idx}">Yine de projede dene</button></div>`;
   else foot = `<div class="actions"><button class="btn btn-primary btn-sm" data-act="chatStartDraft" data-arg="${idx}">Evet, projede dene</button><button class="btn btn-ghost btn-sm" data-act="chatDecline" data-arg="${idx}">Hayır</button></div>`;
   return `<div class="proposal"><div class="proposal-head">${pill(a[0], a[1])}<strong>Bu değişikliği yeni bir projede denemek ister misiniz?</strong></div>
@@ -767,7 +815,7 @@ function renderEditor(v) {
   else body = editorCompare();
   v.innerHTML = `
   <div class="page-head"><div><div class="eyebrow"><button class="text-link" data-act="go" data-arg="projects">← Projeler</button>${S.current_project_id ? ` · ${esc(S.current_project_id)}` : ''}</div>
-    <h1>${esc(projectLabel())}</h1></div>
+    <h1 class="project-title">${esc(projectLabel())}${S.current_project_id ? `<button class="title-edit" data-act="renameProject" data-arg="${esc(S.current_project_id)}" title="Proje adını değiştir" aria-label="Proje adını değiştir">✎</button>` : ''}</h1></div>
     <div class="actions">${st > 1 ? '<button class="btn btn-ghost btn-sm" data-act="newWork">＋ Yeni proje</button>' : ''}</div></div>
   ${stepperHTML()}
   ${body}`;
@@ -1324,6 +1372,29 @@ const ACTIONS = {
     const r = await busy('Proje açılıyor...', 'Değişiklikler ve kararlar yükleniyor', () => api('/api/projects/open', { project_id: id }));
     if (r) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null }); ui.adaptFailures.clear(); S = r; navigate('editor'); render(); maybeRunCascade(); }
   },
+  renameProject: (id) => {
+    const pr = (S.projects || []).find((x) => x.project_id === id);
+    if (!pr) return;
+    const auto = pr.overview?.auto_label || '';
+    openModal(`<div class="modal-head"><h2>${esc(id)} · Proje adı</h2><button class="close" data-act="closeModal">×</button></div>
+      <input id="renameInput" class="input" maxlength="120" value="${esc(pr.name)}" autocomplete="off" aria-label="Proje adı">
+      <p class="field-hint">${auto ? `Boş bırakırsanız otomatik ad verilir: <b>${esc(auto)}</b>` : 'Boş bırakırsanız ad, seçilen belge ve maddeye göre otomatik verilir.'}</p>
+      <div class="modal-foot"><button class="btn btn-outline" data-act="closeModal">Vazgeç</button>
+      <button class="btn btn-primary" data-act="saveRename" data-arg="${esc(id)}">Kaydet</button></div>`);
+    const inp = $('#renameInput'); if (inp) inp.select();
+  },
+  saveRename: async (id) => {
+    const inp = $('#renameInput');
+    if (!inp) return;
+    const name = inp.value.trim();
+    const pr = (S.projects || []).find((x) => x.project_id === id);
+    closeModal();
+    if (pr && name === pr.name) return;
+    try {
+      const r = await api('/api/projects/rename', { project_id: id, name });
+      if (r) { S = r; render(); toast(name ? 'Proje adı değiştirildi.' : 'Proje adı otomatiğe döndü.', 'success'); }
+    } catch (err) { toast(err.message, 'error'); }
+  },
   deleteProject: async (id) => {
     const pr = (S.projects || []).find((x) => x.project_id === id);
     const yes = await confirmBox(`${id} silinsin mi?`, `"${pr ? pr.name : id}" projesindeki tüm değişiklikler ve kararlar kalıcı olarak silinecek.`, 'Sil', true);
@@ -1467,6 +1538,7 @@ document.addEventListener('change', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.target.id === 'cmdInput' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); runPrompt(e.target.value); }
   if (e.target.id === 'chatInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); chatSend(e.target.value); }
+  if (e.target.id === 'renameInput' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ACTIONS.saveRename(e.target.closest('.modal')?.querySelector('[data-act="saveRename"]')?.dataset.arg); }
   if (e.key === 'Escape' && $('#modalRoot').innerHTML) { if (confirmResolver) { const r = confirmResolver; confirmResolver = null; r(false); } else closeModal(); }
 });
 

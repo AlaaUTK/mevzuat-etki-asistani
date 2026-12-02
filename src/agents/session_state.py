@@ -351,30 +351,6 @@ class DraftSessionManager:
             "steps_reverted": actual_jumped,
         }
 
-    def redo(self) -> Dict[str, Any]:
-        """Geri alınan versiyonu tekrar ileri (`v_{n+1}`) alır."""
-        if not self.active_madde_id:
-            return {"success": False, "message": "Henüz üzerinde çalışılan aktif bir madde yok."}
-
-        m_id = self.active_madde_id
-        stack = self.version_stacks.get(m_id, [])
-        curr_idx = self.active_version_index.get(m_id, 0)
-        if curr_idx >= len(stack) - 1:
-            return {
-                "success": False,
-                "message": "Zaten en son düzenlenen versiyondasınız.",
-                "active_version": self.get_current_version(),
-            }
-
-        self.active_version_index[m_id] = curr_idx + 1
-        self.invalidate_full_check()
-        restored = self.get_current_version()
-        return {
-            "success": True,
-            "message": f"İleri versiyona ({restored.version_label}) geçildi.",
-            "active_version": restored,
-        }
-
     def get_current_version(self, madde_id: Optional[str] = None) -> DraftVersion:
         m_id = madde_id or self.active_madde_id
         if not m_id or m_id not in self.version_stacks:

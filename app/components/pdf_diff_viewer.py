@@ -330,7 +330,6 @@ def serialize_comparison_view_for_api(comparison_view: Dict[str, Any]) -> Dict[s
         "current_version": curr_v.model_dump(mode="json") if hasattr(curr_v, "model_dump") else curr_v,
         "total_versions": comparison_view.get("total_versions", 1),
         "can_undo": comparison_view.get("can_undo", False),
-        "can_redo": comparison_view.get("can_redo", False),
         "split_diff": comparison_view.get("split_diff"),
         "cascade_queue": comparison_view.get("cascade_queue", []),
         "cascade_active_pos": comparison_view.get("cascade_active_pos", -1),

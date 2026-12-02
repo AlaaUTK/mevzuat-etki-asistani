@@ -113,10 +113,6 @@ class ManualEditRequest(BaseModel):
     note: Optional[str] = Field(default="", max_length=1000)
 
 
-class VersionSelectRequest(BaseModel):
-    version_index: int = Field(ge=0, le=100_000)
-
-
 class OpenArticleRequest(BaseModel):
     madde_id: str = Field(max_length=200)
 
@@ -138,6 +134,11 @@ class TransitionalApproveRequest(BaseModel):
 
 class ProjectIdRequest(BaseModel):
     project_id: str = Field(max_length=20)
+
+
+class ProjectRenameRequest(BaseModel):
+    project_id: str = Field(max_length=20)
+    name: str = Field(default="", max_length=500)
 
 
 class ChatAskRequest(BaseModel):
@@ -632,34 +633,6 @@ def post_undo(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
         return _finish(ws)
 
 
-@app.post("/api/redo")
-def post_redo(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws_locked(ws):
-        res = ws.orchestrator.redo_step()
-        ws.last_turn_result = res
-        ws.record_turn("[İleri Al] Bir sonraki versiyona geçildi", res)
-        return _finish(ws)
-
-
-@app.post("/api/select_version")
-def post_select_version(req: VersionSelectRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws_locked(ws):
-        session = ws.session
-        active_id = session.active_madde_id
-        if not active_id or active_id not in session.version_stacks:
-            raise HTTPException(status_code=400, detail="Açık madde bulunmuyor.")
-        stack = session.version_stacks[active_id]
-        if req.version_index < 0 or req.version_index >= len(stack):
-            raise HTTPException(status_code=400, detail="Geçersiz versiyon.")
-        session.active_version_index[active_id] = req.version_index
-        session.invalidate_full_check()
-        chosen = stack[req.version_index]
-        ws.last_turn_result = _simple_result(
-            ws, "VERSION_SELECTED", f"Görünüm '{chosen.version_label}' versiyonuna geçirildi."
-        )
-        return _finish(ws)
-
-
 @app.post("/api/domino_next")
 def post_domino_next(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
     with ws_locked(ws):
@@ -882,13 +855,6 @@ def post_reset(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
         return _finish(ws)
 
 
-@app.post("/api/clear_logs")
-def post_clear_logs(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws_locked(ws):
-        ws.clear_logs()
-        return _finish(ws)
-
-
 # ----------------------------------------------------------------------
 # Mevzuat Sohbeti
 # ----------------------------------------------------------------------
@@ -1101,6 +1067,17 @@ def post_project_delete(req: ProjectIdRequest, ws: UserWorkspace = Depends(curre
     with ws_locked(ws):
         try:
             ws.delete_project(req.project_id)
+        except ProjectNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        return ws.build_client_state()
+
+
+@app.post("/api/projects/rename")
+def post_project_rename(req: ProjectRenameRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """Projeye ad verir. Boş ad gönderilirse proje otomatik ada (belge — madde) döner."""
+    with ws_locked(ws):
+        try:
+            ws.rename_project(req.project_id, req.name)
         except ProjectNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         return ws.build_client_state()

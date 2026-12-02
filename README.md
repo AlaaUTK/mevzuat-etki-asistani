@@ -150,7 +150,9 @@ Kanun ve YÖK belgeleri (seviye 1–2) kilitlidir. ODTÜ bunları değiştiremez
 - Her proje açılışta kalıcı bir kimlik alır: P-0001, P-0002, … Kimlik kullanıcı içinde sıralıdır ve proje silinse bile tekrar verilmez.
 - "＋ Yeni proje" her zaman yeni kimlikli bir proje açar. Sohbette "projede dene" denince de yeni kimlikli bir proje açılır ve sohbette "P-000x · Projeye git" düğmesi görünür.
 - Proje her işlemden sonra otomatik kaydedilir; "kaydet" düğmesi yoktur. Kullanıcı silmedikçe hiçbir proje kaybolmaz.
-- Proje adı ana maddeye göre otomatik verilir (ör. "ODTÜ Lisans Yönetmeliği — Madde 35").
+- Proje adı ana maddeye göre otomatik verilir (ör. "ODTÜ Lisans Eğitim-Öğretim Yönetmeliği — Madde 35"). Ad, kutucuktaki ✎ ya da proje başlığının yanındaki ✎ ile değiştirilebilir. Kullanıcının verdiği ad bir daha otomatik değişmez; ad boş bırakılırsa otomatik ada dönülür.
+- Kutucukta projenin özeti görünür: ilk değişiklik komutu, düzenleme sayısı, kaç maddeyi etkileyebileceği ya da bağlı maddelerin ne kadarının karara bağlandığı, durum (Başlandı / Onay bekliyor / Bağlı maddeler / Tamamlandı) ve son güncelleme.
+- Proje silinirse sohbetteki "Projeye git" düğmesinin yerinde "P-000x · Bu deneme silindi" notu görünür.
 - Her girişte proje ekranı boş açılır. Kullanıcı Projeler sayfasından istediği projeye kaldığı yerden devam eder.
 - İşlem geçmişi kullanıcıya özeldir ve kalıcıdır.
 

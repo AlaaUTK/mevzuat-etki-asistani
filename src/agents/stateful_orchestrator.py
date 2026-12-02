@@ -389,36 +389,6 @@ class StatefulMevzuatOrchestrator:
             },
         }
 
-    def redo_step(self) -> Dict[str, Any]:
-        """Toolbar üzerinden geri alınan bir sonraki versiyona (Redo) ilerler."""
-        t_start = time.perf_counter()
-        redo_res = self.session.redo()
-        comp_view = self.session.get_active_comparison_view()
-        cached = self.session.get_cached_context() or {}
-        total_ms = round((time.perf_counter() - t_start) * 1000, 2)
-        return {
-            "turn_action": "REDO_RESTORED",
-            "turn_classification": {
-                "turn_intent": "ILERI_AL_REDO",
-                "target_madde_id": self.session.active_madde_id,
-                "kullanici_talimati_ozeti": "Bir sonraki versiyona ilerletildi (Redo).",
-                "requires_db_retrieval": False,
-                "confidence": 1.0,
-            },
-            "status_message": redo_res["message"],
-            "comparison_view": comp_view,
-            "impact_analysis": cached.get("impact_analysis") or {},
-            "conflict_report": None,
-            "advisor_response": None,
-            "draft_output": None,
-            "docx_path": None,
-            "metrics": {
-                "intent_llm_latency_ms": 0.0,
-                "draft_or_undo_latency_ms": 0.0,
-                "total_turn_latency_ms": total_ms,
-            },
-        }
-
     def _calculate_fast_local_impact(
         self,
         target_madde_id: str,
