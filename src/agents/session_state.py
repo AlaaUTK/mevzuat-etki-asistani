@@ -6,14 +6,16 @@ Domino Uyumlaştırma Kuyruğu Yöneticisi (src/agents/session_state.py).
 
 from __future__ import annotations
 
+import json
 import logging
 
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
-from src.ingestion.document_context_loader import DocumentContextLoader
+from src.ingestion.document_context_loader import DocumentContextLoader, is_locked_article
 from src.utils.diff_engine import generate_split_diff_html, get_diff_statistics
 from src.utils.docx_exporter import (
     export_consolidated_package_docx,
@@ -53,7 +55,39 @@ class CascadeQueueItem(BaseModel):
     madde_no: str
     iliski_tipi: str
     parent_madde_id: str
-    status: str = Field(default="BEKLIYOR")  # BEKLIYOR | DUZENLENIYOR | ONAYLANDI
+    status: str = Field(default="BEKLIYOR")  # BEKLIYOR | DUZENLENIYOR | ONAYLANDI | ONAYLANMADI
+    # Çok seviyeli domino: 1 = ana maddeye doğrudan bağlı, 2 = bağlı maddenin bağlı maddesi, ...
+    depth: int = Field(default=1)
+    # Hızlı ön eleme sonucu: None (henüz bakılmadı) | GEREKLI | GEREKSIZ
+    triage: Optional[str] = Field(default=None)
+    triage_gerekce: str = Field(default="")
+    # True: orijinal metin, ön elemede "değişiklik gerekmiyor" denildiği için otomatik korundu
+    otomatik_karar: bool = Field(default=False)
+
+
+# Domino zincirinde inilecek en fazla seviye. ODTÜ zincirleri en fazla 2-3 seviye; sınır,
+# döngülü ya da çok dallı bir atıf ağında kuyruğun kontrolsüz büyümesini önler.
+MAX_CASCADE_DEPTH = 3
+DECIDED_STATUSES = ("ONAYLANDI", "ONAYLANMADI")
+
+
+@lru_cache(maxsize=1)
+def _graph_dependents_index() -> Dict[str, List[Dict[str, str]]]:
+    """citations_graph.json'dan hedef madde -> ona atıf yapan (bağlı) maddeler dizini."""
+    cpath = Path(__file__).resolve().parents[2] / "data" / "processed" / "citations_graph.json"
+    index: Dict[str, List[Dict[str, str]]] = {}
+    try:
+        edges = json.loads(cpath.read_text(encoding="utf-8")).get("edges", [])
+    except Exception:
+        return index
+    for e in edges:
+        src, dst = e.get("kaynak_madde_id"), e.get("hedef_madde_id")
+        if not src or not dst or src == dst:
+            continue
+        bucket = index.setdefault(dst, [])
+        if all(d["madde_id"] != src for d in bucket):
+            bucket.append({"madde_id": src, "iliski_tipi": e.get("iliski_tipi", "DAYANAK_ALIR")})
+    return index
 
 
 class DraftSessionManager:
@@ -484,6 +518,8 @@ class DraftSessionManager:
         self.approved_articles[current_item.madde_id] = self.get_current_version(
             current_item.madde_id
         )
+        if self.article_changed(current_item.madde_id):
+            self.extend_cascade_with_dependents(current_item.madde_id)
 
         next_pos = self.cascade_active_pos + 1
         if next_pos >= len(self.cascade_queue):
@@ -508,24 +544,225 @@ class DraftSessionManager:
         impact = cached.get("impact_analysis") or {}
         affected_dependents = impact.get("direct_dependents") or []
 
-        existing_map = {item.madde_id: item.status for item in self.cascade_queue}
-        self.cascade_queue = []
-        for idx, dep in enumerate(affected_dependents, start=1):
+        # Yeniden kurulumda var olan kayıtlar (karar, ön eleme sonucu, alt seviyeler) korunur
+        existing = {item.madde_id: item for item in self.cascade_queue}
+        first_level: List[CascadeQueueItem] = []
+        for dep in affected_dependents:
             dep_id = str(dep.get("madde_id") or "")
-            if not dep_id:
+            if not dep_id or dep_id == parent_id or any(i.madde_id == dep_id for i in first_level):
                 continue
-            self.cascade_queue.append(
-                CascadeQueueItem(
-                    order=idx,
+            if is_locked_article(dep_id):
+                continue  # Kanun / YÖK maddeleri değiştirilemez; uyum kuyruğuna girmez
+            first_level.append(
+                existing.get(dep_id)
+                or CascadeQueueItem(
+                    order=0,
                     madde_id=dep_id,
                     mevzuat_adi=str(dep.get("mevzuat_adi") or ""),
                     madde_no=str(dep.get("madde_no") or ""),
                     iliski_tipi=str(dep.get("iliski_tipi") or "DAYANAK_ALIR"),
                     parent_madde_id=parent_id,
-                    status=existing_map.get(dep_id, "BEKLIYOR"),
                 )
             )
+        first_ids = {i.madde_id for i in first_level}
+        deeper = [i for i in self.cascade_queue if i.depth > 1 and i.madde_id not in first_ids]
+        self.cascade_queue = first_level
+        # Alt seviyeler, ebeveynlerinin hemen arkasına (ağaç sırasıyla) yeniden yerleştirilir
+        for item in deeper:
+            if any(q.madde_id == item.parent_madde_id for q in self.cascade_queue):
+                self._insert_under_parent(item)
+        self._renumber_queue()
         return self.cascade_queue
+
+    # ---- Çok seviyeli domino yardımcıları ----
+
+    def _renumber_queue(self) -> None:
+        for idx, item in enumerate(self.cascade_queue, start=1):
+            item.order = idx
+
+    def _queue_item(self, madde_id: str) -> Optional[CascadeQueueItem]:
+        return next((q for q in self.cascade_queue if q.madde_id == madde_id), None)
+
+    def _descendant_ids(self, madde_id: str) -> List[str]:
+        """Kuyrukta, verilen maddenin altındaki (çocuk, torun...) tüm kayıtların kimlikleri."""
+        found: List[str] = []
+        frontier = [madde_id]
+        while frontier:
+            pid = frontier.pop()
+            for q in self.cascade_queue:
+                if q.parent_madde_id == pid and q.madde_id not in found and q.madde_id != madde_id:
+                    found.append(q.madde_id)
+                    frontier.append(q.madde_id)
+        return found
+
+    def _insert_under_parent(self, item: CascadeQueueItem) -> None:
+        """Kaydı, ebeveyninin ve ebeveyninin mevcut alt kayıtlarının hemen arkasına ekler."""
+        parent_pos = next(
+            (i for i, q in enumerate(self.cascade_queue) if q.madde_id == item.parent_madde_id), None
+        )
+        if parent_pos is None:
+            self.cascade_queue.append(item)
+            return
+        subtree = set(self._descendant_ids(item.parent_madde_id))
+        pos = parent_pos + 1
+        while pos < len(self.cascade_queue) and self.cascade_queue[pos].madde_id in subtree:
+            pos += 1
+        self.cascade_queue.insert(pos, item)
+
+    def extend_cascade_with_dependents(self, madde_id: str) -> List[CascadeQueueItem]:
+        """
+        Bağlı bir madde DEĞİŞTİRİLEREK onaylandığında, ona bağlı maddeler de (bir alt seviye
+        olarak) kuyruğa eklenir. Ziyaret edilmiş maddeler (ana madde, kuyrukta zaten olanlar)
+        tekrar eklenmez; değiştirilemez maddeler ve derinlik sınırını aşan seviyeler atlanır.
+        """
+        parent = self._queue_item(madde_id)
+        if parent is None or parent.depth >= MAX_CASCADE_DEPTH:
+            return []
+        visited = {q.madde_id for q in self.cascade_queue}
+        if self.primary_madde_id:
+            visited.add(self.primary_madde_id)
+        added: List[CascadeQueueItem] = []
+        for dep in _graph_dependents_index().get(madde_id, []):
+            dep_id = dep["madde_id"]
+            if dep_id in visited or is_locked_article(dep_id):
+                continue
+            art = self.doc_loader.get_article(dep_id)
+            if not art:
+                continue
+            visited.add(dep_id)
+            item = CascadeQueueItem(
+                order=0,
+                madde_id=dep_id,
+                mevzuat_adi=str(art.get("mevzuat_adi") or ""),
+                madde_no=str(art.get("madde_no") or ""),
+                iliski_tipi=dep["iliski_tipi"],
+                parent_madde_id=madde_id,
+                depth=parent.depth + 1,
+            )
+            self._insert_under_parent(item)
+            added.append(item)
+        self._renumber_queue()
+        return added
+
+    def prune_undecided_descendants(self, madde_id: str) -> List[str]:
+        """
+        Bir bağlı maddenin orijinal metni korunursa onun üzerinden gelen zincir kopar: altındaki
+        henüz karar verilmemiş kayıtlar kuyruktan çıkarılır. Karar verilmiş kayıtlar (kullanıcının
+        bilinçli kararı) korunur.
+        """
+        removed: List[str] = []
+        for d_id in self._descendant_ids(madde_id):
+            item = self._queue_item(d_id)
+            if item is not None and item.status not in DECIDED_STATUSES and d_id not in self.package_decisions:
+                removed.append(d_id)
+        if removed:
+            active_id = (
+                self.cascade_queue[self.cascade_active_pos].madde_id
+                if 0 <= self.cascade_active_pos < len(self.cascade_queue)
+                else None
+            )
+            self.cascade_queue = [q for q in self.cascade_queue if q.madde_id not in removed]
+            self._renumber_queue()
+            self.cascade_active_pos = next(
+                (i for i, q in enumerate(self.cascade_queue) if q.madde_id == active_id), -1
+            )
+        return removed
+
+    def article_changed(self, madde_id: str) -> bool:
+        """Maddenin aktif sürümü yürürlükteki metinden farklı mı?"""
+        if madde_id not in self.version_stacks:
+            return False
+        return (
+            self.get_current_version(madde_id).draft_text.strip()
+            != self.get_original_version(madde_id).draft_text.strip()
+        )
+
+    def chain_to_primary(self, madde_id: str) -> List[str]:
+        """Bağlı maddeden ana maddeye kadar olan ebeveyn zinciri: [ebeveyn, ebeveynin ebeveyni, ..., ana madde]."""
+        chain: List[str] = []
+        current = self._queue_item(madde_id)
+        while current is not None and current.parent_madde_id not in chain:
+            chain.append(current.parent_madde_id)
+            current = self._queue_item(current.parent_madde_id)
+        return chain
+
+    def apply_triage_results(self, results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Hızlı ön elemenin sonuçlarını kuyruğa işler. "Değişiklik gerekmiyor" denen ve henüz
+        taslağı/kararı olmayan maddelerin orijinal metni otomatik korunur (kullanıcı isterse
+        "Yine de uyum taslağı hazırla" ile geri açabilir). Aktif ekrandaki madde otomatik
+        karara bağlandıysa sıradaki karar bekleyen madde açılır.
+        """
+        auto_kept: List[str] = []
+        needed: List[str] = []
+        for madde_id, res in results.items():
+            item = self._queue_item(madde_id)
+            if item is None or item.status in DECIDED_STATUSES or item.triage is not None:
+                continue
+            karar = "GEREKLI" if res.get("gerekli", True) else "GEREKSIZ"
+            item.triage = karar
+            item.triage_gerekce = str(res.get("gerekce") or "").strip()
+            has_draft = len(self.version_stacks.get(madde_id, [])) > 1
+            if karar == "GEREKSIZ" and not has_draft and madde_id not in self.package_decisions:
+                self._record_auto_keep(item)
+                auto_kept.append(madde_id)
+            else:
+                needed.append(madde_id)
+
+        if auto_kept:
+            self.invalidate_full_check()
+            for madde_id in auto_kept:
+                self.prune_undecided_descendants(madde_id)
+            self._rebuild_consolidated_docx()
+            # Kullanıcı az önce otomatik korunan maddeye bakıyorsa sıradaki maddeye geçilir
+            if self.active_madde_id in auto_kept:
+                nxt = next((q for q in self.cascade_queue if q.status not in DECIDED_STATUSES), None)
+                if nxt is not None:
+                    nxt.status = "DUZENLENIYOR"
+                    self.cascade_active_pos = self.cascade_queue.index(nxt)
+                    self.open_article(nxt.madde_id, neighbor_count=2)
+        return {"auto_kept": auto_kept, "needed": needed}
+
+    def _record_auto_keep(self, item: CascadeQueueItem) -> None:
+        doc_info = self.doc_loader.get_article(item.madde_id) or {}
+        original = str(doc_info.get("tam_metin") or "")
+        if item.madde_id in self.version_stacks:
+            original = self.get_original_version(item.madde_id).draft_text
+        item.status = "ONAYLANMADI"
+        item.otomatik_karar = True
+        self.package_decisions[item.madde_id] = {
+            "madde_id": item.madde_id,
+            "mevzuat_adi": doc_info.get("mevzuat_adi", item.mevzuat_adi),
+            "madde_no": doc_info.get("madde_no", item.madde_no),
+            "madde_basligi": doc_info.get("madde_basligi", ""),
+            "is_primary": False,
+            "iliski_tipi": item.iliski_tipi,
+            "decision": "ONAYLANMADI",
+            "otomatik": True,
+            "original_text": original,
+            "proposed_text": original,
+            "rationale": item.triage_gerekce or "Ön değerlendirmeye göre bu maddede değişiklik gerekmiyor.",
+            "conflict_level": "YOK",
+            "audit_gerekce": "",
+            "ihlal_edilen_ust_norm_id": None,
+            "audited": False,
+        }
+
+    def reopen_auto_kept(self, madde_id: str) -> Optional[CascadeQueueItem]:
+        """"Yine de uyum taslağı hazırla": otomatik korunan maddenin kararı kaldırılır, madde açılır."""
+        item = self._queue_item(madde_id)
+        if item is None:
+            return None
+        self.package_decisions.pop(madde_id, None)
+        item.status = "DUZENLENIYOR"
+        item.otomatik_karar = False
+        item.triage = "GEREKLI"
+        item.triage_gerekce = "Kullanıcı uyum taslağı istedi."
+        self.invalidate_full_check()
+        self.cascade_active_pos = self.cascade_queue.index(item)
+        self.open_article(madde_id, neighbor_count=2)
+        self._rebuild_consolidated_docx()
+        return item
 
     def record_article_decision(
         self,
@@ -587,8 +824,18 @@ class DraftSessionManager:
         for q_item in self.cascade_queue:
             if q_item.madde_id == m_id:
                 q_item.status = decision
+                q_item.otomatik_karar = False  # kullanıcının kendi kararı
                 iliski_tipi = q_item.iliski_tipi
                 break
+
+        # Çok seviyeli domino: bağlı madde değiştirilerek onaylandıysa ona bağlı maddeler de kuyruğa
+        # girer; orijinali korunduysa (ya da metin değişmeden onaylandıysa) zincir burada durur.
+        added_children: List[CascadeQueueItem] = []
+        if not is_primary:
+            if decision == "ONAYLANDI" and self.article_changed(m_id):
+                added_children = self.extend_cascade_with_dependents(m_id)
+            else:
+                self.prune_undecided_descendants(m_id)
 
         if decision == "ONAYLANDI":
             self.approved_articles[m_id] = curr_ver
@@ -659,6 +906,12 @@ class DraftSessionManager:
                 msg = (
                     f"Etkilenen alt madde ({m_id}) için değişiklik önerisi ONAYLANMADI (orijinal hali korundu) "
                     f"ve bu durum birleşik Word (.docx) belgesine işlendi."
+                )
+            if added_children:
+                msg += (
+                    f" Bu maddeye bağlı {len(added_children)} madde daha listeye eklendi: "
+                    + ", ".join(f"{c.mevzuat_adi} {c.madde_no}" for c in added_children)
+                    + "."
                 )
             if next_opened_item is not None:
                 msg += (

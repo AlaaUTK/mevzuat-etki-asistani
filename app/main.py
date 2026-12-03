@@ -55,7 +55,7 @@ from app.auth import (  # noqa: E402
     RateLimitedError,
     registration_allowed,
 )
-from app.projects import ProjectNotFound  # noqa: E402
+from app.projects import ProjectNotFound, short_name  # noqa: E402
 from app.user_sessions import UserWorkspace, WorkspaceRegistry  # noqa: E402
 
 _LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
@@ -771,6 +771,69 @@ def post_adapt_cascade_article(req: OpenArticleRequest, ws: UserWorkspace = Depe
         t_art = prep.get("target_art") or {}
         t_label = f"{t_art.get('mevzuat_adi', '')} — {t_art.get('madde_no', madde_id)}".strip(" —")
         ws.record_turn(f"[Alt Madde Uyum Taslağı Üretildi] {t_label}", res)
+        return _finish(ws)
+
+
+@app.post("/api/triage_cascade")
+def post_triage_cascade(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """
+    Hızlı ön eleme: bekleyen bütün bağlı maddeler için TEK, kısa bir LLM çağrısıyla
+    "değişiklik gerekiyor mu?" kararı alınır. Gerekmeyenlerin orijinal metni otomatik korunur;
+    gerekenler için istemci tam uyum taslağını (/api/adapt_cascade_article) ister.
+    """
+    with ws_locked(ws):
+        if ws.triage_running or not ws.session.primary_approved:
+            return ws.build_client_state()
+        prep = ws.orchestrator.prepare_triage_inputs()
+        if not prep["items"]:
+            return ws.build_client_state()
+        ws.triage_running = True
+        epoch = ws.session_epoch
+
+    t_start = time.perf_counter()
+    try:
+        results = ws.orchestrator.run_triage(prep)  # uzun çağrı kilit dışında
+    finally:
+        with ws.lock:
+            ws.triage_running = False
+
+    with ws.lock:
+        if ws.session_epoch != epoch:
+            return ws.build_client_state()  # H15: bu sırada başka bir proje açıldı
+        applied = ws.session.apply_triage_results(results)
+        n_keep, n_need = len(applied["auto_kept"]), len(applied["needed"])
+        labels = {it["madde_id"]: short_name(it["etiket"]) for it in prep["items"]}
+        parts = []
+        if n_need:
+            parts.append(f"{n_need} maddede değişiklik gerekiyor; uyum taslakları hazırlanıyor")
+        if n_keep:
+            parts.append(
+                f"{n_keep} maddede değişiklik gerekmiyor, orijinal metin korundu ("
+                + ", ".join(labels.get(m, m) for m in applied["auto_kept"])
+                + ")"
+            )
+        if parts:
+            ms = round((time.perf_counter() - t_start) * 1000)
+            ws.last_turn_result = _simple_result(ws, "CASCADE_TRIAGED", "Ön değerlendirme: " + "; ".join(parts) + ".")
+            ws.last_turn_result["metrics"] = {"total_turn_latency_ms": ms}
+            ws.record_turn(f"[Domino Ön Eleme] {n_need} gerekli, {n_keep} gereksiz", ws.last_turn_result)
+        return _finish(ws)
+
+
+@app.post("/api/cascade_force_adapt")
+def post_cascade_force_adapt(req: OpenArticleRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """Ön elemede "değişiklik gerekmiyor" denip orijinali korunan madde için yine de uyum taslağı istenir."""
+    with ws_locked(ws):
+        madde_id = req.madde_id.strip()
+        item = ws.session.reopen_auto_kept(madde_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Madde bağlı maddeler listesinde yok.")
+        ws.pending_adaptation_madde_id = madde_id
+        ws.last_turn_result = _simple_result(
+            ws,
+            "CASCADE_ARTICLE_OPENING",
+            f"{item.mevzuat_adi} — {item.madde_no} için uyum taslağı hazırlanıyor...",
+        )
         return _finish(ws)
 
 

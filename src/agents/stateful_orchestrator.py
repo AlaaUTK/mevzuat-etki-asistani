@@ -21,11 +21,12 @@ Yönetilen Diyalog Akışları (`process_turn`):
 from __future__ import annotations
 
 import json
-import re
+import logging
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional
 
+from src.agents.cascade_triage_agent import CascadeTriageAgent, quantities
 from src.agents.conflict_auditor_agent import ConflictAuditorAgent
 from src.agents.intent_locator_agent import IntentLocatorAgent
 from src.agents.interactive_advisor_agent import InteractiveAdvisorAgent
@@ -44,16 +45,9 @@ from src.utils.docx_exporter import (
 from src.utils.pdf_exporter import export_comparison_pdf, export_document_pdf
 
 
-_QUANTITY_RE = re.compile(
-    r"(?<![a-zçğıöşü0-9])(\d+|on beş|bir|iki|üç|dört|beş|altı|yedi|sekiz|dokuz|on|on beş|otuz)\s*"
-    r"(iş günü|gün|hafta|ay|yıl|yarıyıl|dönem|kredi|akts|ders|sınav|ek sınav)(?![a-zçğıöşü])",
-    re.IGNORECASE,
-)
-
-
 def _quantities(text: str) -> set:
     """Metindeki "15 gün", "iki yarıyıl" gibi süre/sayı ifadelerini normalize küme olarak döndürür."""
-    return {f"{m.group(1).lower()} {m.group(2).lower()}" for m in _QUANTITY_RE.finditer(text or "")}
+    return quantities(text)
 
 
 def _changed_quantities(old_text: str, new_text: str) -> tuple:
@@ -89,6 +83,7 @@ class StatefulMevzuatOrchestrator:
         self.conflict_auditor = ConflictAuditorAgent(llm_client=self.llm_client)
         self.advisor_agent = InteractiveAdvisorAgent(llm_client=self.llm_client)
         self.drafter_agent = LegalDrafterAgent(llm_client=self.llm_client)
+        self.triage_agent = CascadeTriageAgent(llm_client=self.llm_client)
         self.local_graph_edges: List[Dict[str, Any]] = self._load_local_graph_edges()
         self._prepared_turn_cache: Optional[tuple[str, Any, float]] = None
 
@@ -306,11 +301,12 @@ class StatefulMevzuatOrchestrator:
         if draft_out is None:
             return None
         cascade_target_id = prep["cascade_target_id"]
-        parent_id = prep["parent_id"]
+        # Zincirdeki değişmiş maddelerin ESKİ metinleri denetim bağlamından çıkarılır (yenileri ctx_bundle'da)
+        replaced = set(prep.get("chain") or [prep["parent_id"]])
         context = [
             c
             for c in self._build_fast_local_context(target_madde_id=cascade_target_id)
-            if c.get("madde_id") != parent_id
+            if c.get("madde_id") not in replaced
         ] + list(prep["ctx_bundle"].get("context_articles") or [])
         try:
             return self.conflict_auditor.audit_proposed_text(
@@ -1152,17 +1148,17 @@ class StatefulMevzuatOrchestrator:
         `switch_active=False` olduğunda kullanıcının o an baktığı ekranı (`active_madde_id`) değiştirmez.
         """
         # H6: varsayılan madde yok; ana madde bilinmeden intibak taslağı üretilemez
-        parent_id = self.session.primary_madde_id
-        if not parent_id:
+        primary_id = self.session.primary_madde_id
+        if not primary_id:
             raise ValueError("Uyum taslağı için önce bir ana madde düzenlenip onaylanmalıdır.")
-        parent_ver = (
-            self.session.approved_articles.get(parent_id)
-            or (
-                self.session.get_current_version(parent_id)
-                if parent_id in self.session.version_stacks
-                else None
-            )
-        )
+        # Çok seviyeli domino: madde, kuyrukta bağlı olduğu (zincirdeki bir üst) maddeye uyumlanır.
+        # 2. seviyedeki bir madde için bu, ana madde değil onaylanmış 1. seviye maddedir.
+        chain = [
+            c for c in self.session.chain_to_primary(cascade_target_id)
+            if c in self.session.approved_articles
+        ] or [primary_id]
+        parent_id = chain[0]
+        parent_ver = self._approved_or_current(parent_id)
         parent_doc = self.session.doc_loader.get_article(parent_id) or {}
 
         for idx, q_item in enumerate(self.session.cascade_queue):
@@ -1182,13 +1178,28 @@ class StatefulMevzuatOrchestrator:
             f"hükmünde yapılan şu değişikliğe uyum (intibak) sağlayacak şekilde bu maddeyi güncelle:\n"
             f"Onaylanan Üst Madde Yeni Metni: \"{parent_ver.draft_text if parent_ver else ''}\""
         )
+        if len(chain) > 1:
+            labels = []
+            for c in reversed(chain):
+                c_doc = self.session.doc_loader.get_article(c) or {}
+                labels.append(f"{c_doc.get('mevzuat_adi', '')} {c_doc.get('madde_no', '')}".strip())
+            cascade_instruction += (
+                "\nDeğişiklik zinciri: " + " → ".join(labels) + " → bu madde. "
+                "Zincirdeki maddelerin onaylanan yeni metinleri bağlamda verilmiştir; bu maddeyi "
+                "doğrudan bağlı olduğu üst maddenin yeni metniyle tutarlı hâle getir."
+            )
 
+        # Zincirdeki her değişmiş maddenin (ana madde dahil) YENİ metni bağlama girer
         parent_context_list = []
-        if parent_doc:
-            parent_ctx = dict(parent_doc)
-            if parent_ver:
-                parent_ctx["tam_metin"] = parent_ver.draft_text
-            parent_context_list.append(parent_ctx)
+        for c in chain:
+            c_doc = self.session.doc_loader.get_article(c) or {}
+            if not c_doc:
+                continue
+            c_ctx = dict(c_doc)
+            c_ver = self._approved_or_current(c)
+            if c_ver:
+                c_ctx["tam_metin"] = c_ver.draft_text
+            parent_context_list.append(c_ctx)
 
         cached_cascade = self.session.get_cached_context(cascade_target_id)
         if cached_cascade is None:
@@ -1230,15 +1241,89 @@ class StatefulMevzuatOrchestrator:
         target_art["mevzuat_adi"] = doc_bundle.get("mevzuat_adi", "")
         orig_text = stack[0].draft_text if stack else str(target_art.get("tam_metin") or "")
 
+        # Önbellekteki bağlam eski olabilir: zincirdeki maddelerin eski metinleri yerine yenileri konur
+        chain_ids = {c.get("madde_id") for c in parent_context_list}
+        ctx_bundle = dict(ctx_bundle)
+        ctx_bundle["context_articles"] = parent_context_list + [
+            c for c in (ctx_bundle.get("context_articles") or []) if c.get("madde_id") not in chain_ids
+        ]
+
         return {
             "cascade_target_id": cascade_target_id,
             "parent_id": parent_id,
+            "chain": chain,
             "already_has_draft": len(stack) > 1,
             "cascade_instruction": cascade_instruction,
             "target_art": target_art,
             "orig_text": orig_text,
             "ctx_bundle": ctx_bundle,
         }
+
+    def _approved_or_current(self, madde_id: str) -> Optional[Any]:
+        return self.session.approved_articles.get(madde_id) or (
+            self.session.get_current_version(madde_id) if madde_id in self.session.version_stacks else None
+        )
+
+    # ---- Hızlı ön eleme (triage) ----
+
+    def prepare_triage_inputs(self) -> Dict[str, Any]:
+        """
+        Kuyrukta henüz ön elemeden geçmemiş, taslağı ve kararı olmayan bağlı maddeleri ve
+        bağlı oldukları değişen maddelerin eski/yeni metinlerini toplar (kilit altında, LLM'siz).
+        """
+        s = self.session
+        items: List[Dict[str, str]] = []
+        parents: Dict[str, Dict[str, str]] = {}
+        for q in s.cascade_queue:
+            if q.triage is not None or q.status in ("ONAYLANDI", "ONAYLANMADI"):
+                continue
+            if len(s.version_stacks.get(q.madde_id, [])) > 1 or q.madde_id in s.package_decisions:
+                continue
+            art = s.doc_loader.get_article(q.madde_id) or {}
+            parent_id = q.parent_madde_id if q.parent_madde_id in s.approved_articles else s.primary_madde_id
+            if not parent_id:
+                continue
+            if parent_id not in parents:
+                p_doc = s.doc_loader.get_article(parent_id) or {}
+                p_ver = self._approved_or_current(parent_id)
+                old = (
+                    s.get_original_version(parent_id).draft_text
+                    if parent_id in s.version_stacks
+                    else str(p_doc.get("tam_metin") or "")
+                )
+                parents[parent_id] = {
+                    "etiket": f"{p_doc.get('mevzuat_adi', '')} {p_doc.get('madde_no', '')}".strip(),
+                    "eski": old,
+                    "yeni": p_ver.draft_text if p_ver else old,
+                }
+            items.append(
+                {
+                    "madde_id": q.madde_id,
+                    "parent_id": parent_id,
+                    "etiket": f"{art.get('mevzuat_adi', q.mevzuat_adi)} {art.get('madde_no', q.madde_no)}".strip(),
+                    "iliski_tipi": q.iliski_tipi,
+                    "metin": str(art.get("tam_metin") or ""),
+                }
+            )
+        return {"items": items, "parents": parents}
+
+    def run_triage(self, prep: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        """Ön eleme LLM çağrısı (kilit dışında). Hata olursa bütün maddeler "gerekli" sayılır."""
+        items = prep.get("items") or []
+        if not items:
+            return {}
+        try:
+            return self.triage_agent.triage(prep["parents"], items)
+        except Exception:
+            logging.getLogger(__name__).exception("Domino ön elemesi yapılamadı; tüm maddeler taslağa gidiyor")
+            return {
+                it["madde_id"]: {
+                    "gerekli": True,
+                    "gerekce": "Ön değerlendirme yapılamadı; uyum taslağı hazırlanıyor.",
+                    "kaynak": "hata",
+                }
+                for it in items
+            }
 
     def finalize_cascade_adaptation(
         self,
@@ -1443,6 +1528,9 @@ class StatefulMevzuatOrchestrator:
                                     "alt_madde_basligi": dep_art.get("madde_basligi", ""),
                                     "alt_mevcut_metin": dep_orig_txt,
                                     "uyari_tipi": "ONAYLANMAYAN_ALT_MADDE",
+                                    # Ön elemede "değişiklik gerekmiyor" denip otomatik korunduysa gerekçesiyle gösterilir
+                                    "otomatik": bool(dep_dec.get("otomatik")),
+                                    "gerekce": dep_dec.get("rationale", "") if dep_dec.get("otomatik") else "",
                                     "aciklama": (
                                         f"Üst norm konumundaki '{dec.get('mevzuat_adi', '')} {dec.get('madde_no', '')}' maddesinde "
                                         f"değişiklik kabul edildi ancak ona bağlı '{dep_art.get('mevzuat_adi', '')} {dep_art.get('madde_no', '')}' "

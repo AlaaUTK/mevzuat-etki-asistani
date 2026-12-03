@@ -130,8 +130,12 @@ Proje ekranı altı adımdan oluşur. Etkilenen maddeler, son kontrol ve indirme
    - Onaydan önce "Bu değişiklik N maddeyi etkileyebilir" kutusu etkilenen maddeleri ilişki türüyle listeler; "İlişki haritası" grafı açılır pencerede gösterir.
    - Ana madde onaylanır ya da orijinal hali korunur.
 5. **Bağlı maddeler**
-   - Onaylanan maddeye atıf yapan maddeler listelenir.
-   - Her biri için arka planda uyum taslağı hazırlanır (aynı anda en fazla 2 madde). Bu taslaklar da denetimden geçer.
+   - Onaylanan maddeye atıf yapan maddeler listelenir. Değiştirilemez (Kanun / YÖK) maddeler listeye girmez.
+   - **Ön değerlendirme:** Bekleyen bütün bağlı maddeler için tek, kısa bir LLM çağrısıyla "bu değişiklik yüzünden metin değişmeli mi?" diye sorulur (genellikle birkaç saniye).
+     - Değişiklik gerekmeyen maddenin orijinal metni gerekçesiyle otomatik korunur; listede "Değişiklik gerekmedi" yazar. Madde açılıp **Yine de uyum taslağı hazırla** denebilir.
+     - Ana maddede çıkarılan bir süre/sayı ifadesi ("iki yarıyıl") bağlı maddede de geçiyorsa, model ne derse desin madde taslağa gönderilir. Ön değerlendirme yapılamazsa bütün maddeler için taslak hazırlanır.
+   - Değişiklik gereken maddeler için arka planda uyum taslağı hazırlanır (aynı anda en fazla 2 madde). Bu taslaklar da denetimden geçer.
+   - **Çok seviyeli domino:** Bir bağlı madde değiştirilerek onaylanırsa onun bağlı maddeleri de girintili olarak listeye eklenir (ör. Lisans m.10 → ÇAP m.7 → ÇAP Geçici 1, Geçici 2, m.19). Uyum taslağı, maddenin doğrudan bağlı olduğu üst maddenin yeni metnine göre hazırlanır; zincir ekranda gösterilir. Orijinali korunan maddede zincir durur. En fazla 3 seviyeye inilir, aynı madde iki kez listelenmez.
    - Kullanıcı her öneriyi onaylar ya da reddeder.
 6. **Bitir ve indir**
    - **Bütün Mevzuat Kontrolü** onaylanan her metni gerçek denetim sonucuna göre işaretler: *Uyumlu / Uyarı / İhlal / Denetlenmedi*.
@@ -239,6 +243,7 @@ StatefulOrchestrator (src/agents/stateful_orchestrator.py)
    ├── LegalDrafterAgent         resmi dilde artımlı taslak ve uyum taslağı yazar
    ├── ConflictAuditorAgent      talimatı ve üretilen metni üst normlarla karşılaştırır (Kırmızı Duvar)
    ├── InteractiveAdvisorAgent   Kırmızı Duvar'da üst norma uygun alternatif önerir
+   ├── CascadeTriageAgent        bağlı maddelerde değişiklik gerekip gerekmediğini tek çağrıda ön değerlendirir
    └── SessionState              sürümler, kararlar, bağlı madde kuyruğu, Word/PDF çıktıları
 ChatAgent (src/agents/chat_agent.py)       Sohbet Asistanı
 HybridRetriever (src/retrieval)            vektör arama + atıf grafı + rerank
@@ -318,7 +323,9 @@ Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer ve
 
 | Komut | Kapsam | LLM gerekir mi |
 |---|---|---|
-| `python -m src.agents.test_bulgu_duzeltmeleri` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar (32 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
+| `python -m src.agents.test_bulgu_duzeltmeleri` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar (38 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
+| `python -m src.agents.test_cok_seviyeli_domino` | Çok seviyeli domino (zincir, budama, döngü ve derinlik sınırı) ve ön değerlendirme (otomatik koruma, "yine de hazırla", kural güvencesi; 40 kontrol) | Hayır |
+| `python -m src.agents.test_proje_sistemi` | Proje kimlikleri, ad verme, kutucuk özeti, silinen proje (27 kontrol) | Hayır |
 | `python -m src.agents.test_phase1_foundation` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
 | `python -m src.agents.test_chat_agent` | Sohbet araması: beklenen maddenin ilk sonuçlarda gelmesi | Yalnızca embedding ve rerank |
 | `python -m src.agents.test_chat_agent --tam` | Sohbet senaryoları: takip sorusu, fikir danışma, kilitli üst norm, not dönüşümü | Evet |

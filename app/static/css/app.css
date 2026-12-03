@@ -275,6 +275,9 @@ details.more div{margin-top:6px}
 .queue-item{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;margin:7px 0;background:#fff;cursor:pointer;text-align:left;width:100%}
 .queue-item:hover{border-color:#d7aab1}
 .queue-item.active{border-color:var(--red);background:#fffafa}
+/* Çok seviyeli domino: alt seviyedeki bağlı maddeler girintili */
+.queue-item.nested{margin-left:calc(var(--depth,0) * 24px);width:calc(100% - var(--depth,0) * 24px);border-style:dashed}
+.queue-item .row-main small{display:block;margin-top:2px}
 .queue-num{width:26px;height:26px;border-radius:50%;background:#f0f1f3;display:grid;place-items:center;font-size:11px;font-weight:800;flex:none}
 .spinner{width:14px;height:14px;border:2px solid #e5c3c9;border-top-color:var(--red);border-radius:50%;display:inline-block;animation:spin .8s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}

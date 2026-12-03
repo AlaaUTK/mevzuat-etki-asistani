@@ -108,6 +108,7 @@ class UserWorkspace:
         self.last_turn_result: Optional[Dict[str, Any]] = None
         self.pending_adaptation_madde_id: Optional[str] = None
         self.adapting_cascade_ids: set[str] = set()
+        self.triage_running: bool = False  # domino ön elemesi (LLM) sürüyor mu
         # H15: masadaki oturum her değiştiğinde (taslağa devam, kayıt yükleme, sıfırlama) artar.
         # Kilit dışında süren LLM çağrısının sonucu, bu sayı değiştiyse yeni oturuma yazılmaz.
         self.session_epoch: int = 0
@@ -275,6 +276,7 @@ class UserWorkspace:
         self.chat_history = list(state.get("chat_history") or [])
         self.pending_adaptation_madde_id = None
         self.adapting_cascade_ids.clear()
+        self.triage_running = False
         self.session_epoch += 1
         self.current_project_id = raw["project_id"]
         self.project_origin = raw.get("origin", "Yeni proje")
@@ -374,6 +376,7 @@ class UserWorkspace:
         self.last_turn_result = None
         self.pending_adaptation_madde_id = None
         self.adapting_cascade_ids.clear()
+        self.triage_running = False
         self.session_epoch += 1
         self.current_project_id = None
         self.project_origin = "Yeni proje"
@@ -675,6 +678,7 @@ class UserWorkspace:
             "work_stage": self.work_stage(),
             "cascade_queue": cascade_queue_serialized,
             "cascade_active_pos": session.cascade_active_pos,
+            "cascade_triaging": self.triage_running,
             "package_decisions": session.package_decisions,
             "last_turn": self.serialize_turn_result(self.last_turn_result),
             "docx_filename": consolidated_filename,
