@@ -31,7 +31,7 @@ const UYUM = {
   UYUMLU: ['Üst norma uygun', 'green'], UYARI: ['Denetim uyarısı', 'amber'], IHLAL: ['Üst norma aykırı', 'red'],
   IHLAL_BASKA_NORM: ['Üst norma aykırı', 'red'], DENETLENMEDI: ['Denetlenmedi', 'amber']
 };
-const PAGES = { chat: 'Sohbet Asistanı', projects: 'Projeler', editor: 'Proje', library: 'Mevzuat Kütüphanesi' };
+const PAGES = { chat: 'Sohbet Asistanı', projects: 'Projeler', editor: 'Proje', library: 'Mevzuat Kütüphanesi', admin: 'Yönetici Paneli' };
 // Kaldırılan sayfaların eski bağlantıları (yer imleri, eski düğmeler) yeni yerlerine yönlenir
 const PAGE_ALIAS = { dashboard: 'projects', history: 'projects', impact: 'editor', check: 'editor' };
 const STEPS = ['Belge', 'Madde', 'Değişikliği yaz', 'Onay', 'Bağlı maddeler', 'Bitir ve indir'];
@@ -217,6 +217,9 @@ async function enterApp() {
   $('#userName').textContent = ME.full_name;
   $('#userRole').textContent = ME.role === 'yonetici' ? 'Yönetici' : ME.email;
   $('#userAvatar').textContent = initials(ME.full_name);
+  // Yönetici paneli yalnızca yöneticiye görünür; giriş yine Sohbet Asistanı ile açılır
+  ['#navAdmin', '#navAdminSep'].forEach((sel) => $(sel).classList.toggle('hidden', !isAdmin()));
+  ui.admin = null;
   $('#view').innerHTML = '<div class="empty"><span class="spinner"></span><p>Çalışma alanınız yükleniyor...</p></div>';
   // Önceki kullanıcının sohbet durumu yeni girişe taşınmasın
   Object.assign(ui.chat, { loaded: false, list: [], convId: null, conv: null, sending: false, pendingText: '', draft: '', focusIdx: null, focusLabel: null, openSources: new Set(), liveConvId: null, startedAck: false, followLive: false });
@@ -233,7 +236,8 @@ async function enterApp() {
 }
 
 /* ---------------------------- Yönlendirme ---------------------------- */
-function pageFromHash() { let p = (location.hash || '').replace('#/', ''); p = PAGE_ALIAS[p] || p; return PAGES[p] ? p : 'chat'; }
+function isAdmin() { return ME?.role === 'yonetici'; }
+function pageFromHash() { let p = (location.hash || '').replace('#/', ''); p = PAGE_ALIAS[p] || p; if (p === 'admin' && !isAdmin()) return 'chat'; return PAGES[p] ? p : 'chat'; }
 function navigate(page) { page = PAGE_ALIAS[page] || page; if (location.hash !== `#/${page}`) location.hash = `#/${page}`; else { ui.page = page; render(); } }
 window.addEventListener('hashchange', () => { ui.page = pageFromHash(); if (ME && S) render(); });
 
@@ -256,7 +260,7 @@ function render() {
   const listTop = $('#articleList')?.scrollTop;
   const winTop = window.scrollY;
   const v = $('#view');
-  const renderers = { projects: renderProjects, chat: renderChat, editor: renderEditor, library: renderLibrary };
+  const renderers = { projects: renderProjects, chat: renderChat, editor: renderEditor, library: renderLibrary, admin: renderAdmin };
   (renderers[ui.page] || renderChat)(v);
   setupViewers(keep);
   // Aynı ekranda yeniden çizimde sol madde listesi ve sayfa konumu korunur (zıplama olmasın)
@@ -429,12 +433,16 @@ function rawProjectLabel() {
    Her değişiklik kimlikli bir projedir (P-0001 …) ve otomatik kaydedilir.
    Kutucukta: kimlik, ad, ilk değişiklik komutu, ilerleme özeti, durum ve son güncelleme.
    ===================================================================== */
+/* Kutucuktaki kısa durum yazısı + alt şeridin rengi (done: yeşil, cascade: mavi, edit: turuncu) */
 function projectStatus(pr) {
   const st = Number(pr.stage || 0);
-  if (st >= 6) return ['Tamamlandı', 'green'];
-  if (st === 5) return ['Bağlı maddeler', 'blue'];
-  if (st === 4) return ['Onay bekliyor', 'amber'];
-  return ['Başlandı', ''];
+  const o = pr.overview || {};
+  if (st >= 6) return ['Tamamlandı', 'done'];
+  if (st === 5) return [o.linked_total ? `Bağlı maddeler ${o.linked_total - (o.linked_pending || 0)}/${o.linked_total}` : 'Bağlı maddeler', 'cascade'];
+  if (st === 4) return ['Düzenleniyor', 'edit'];
+  if (o.has_article) return ['Madde seçildi', ''];
+  if (o.has_document) return ['Belge seçildi', ''];
+  return ['Yeni proje', ''];
 }
 function projectProgress(pr) {
   const o = pr.overview || {};
@@ -460,15 +468,24 @@ function renderProjects(v) {
   const projects = S.projects || [];
   const card = (pr) => {
     const [label, cls] = projectStatus(pr);
-    const change = pr.overview?.first_change;
-    return `<div class="project-card ${pr.is_current ? 'current' : ''}">
-      <button class="project-open" data-act="openProject" data-arg="${esc(pr.project_id)}" title="${esc(pr.name)}">
+    const o = pr.overview || {};
+    const change = o.first_change;
+    // Ayrıntılar kutucukta değil, fareyle üzerine gelince açılan kutuda
+    const rows = [];
+    if (change) rows.push(`<div class="ph-row"><span>İlk istek</span><p>“${esc(change)}”</p></div>`);
+    if (o.edit_count > 1) rows.push(`<div class="ph-row"><span>Düzenleme</span><p>${o.edit_count} istek uygulandı</p></div>`);
+    const progress = projectProgress(pr);
+    rows.push(`<div class="ph-row"><span>Durum</span><p>${esc(progress)}</p></div>`);
+    if (o.impact_count && !progress.includes('etkileyebilir')) rows.push(`<div class="ph-row"><span>Etki</span><p>${o.impact_count} maddeyi etkileyebilir</p></div>`);
+    rows.push(`<div class="ph-row"><span>Kaynak</span><p>${esc(pr.origin || 'Yeni proje')}</p></div>`);
+    rows.push(`<div class="ph-dates">Açıldı: ${esc(pr.created_at || '-')} · Son: ${esc(pr.updated_at || '-')}</div>`);
+    return `<div class="project-card ${pr.is_current ? 'current' : ''} ${cls ? `stage-${cls}` : ''}">
+      <button class="project-open" data-act="openProject" data-arg="${esc(pr.project_id)}" aria-label="${esc(pr.name)} projesini aç">
         <span class="project-id">${esc(pr.project_id)}${pr.is_current ? '<span class="project-here">açık</span>' : ''}</span>
         <strong class="project-name">${esc(pr.name)}</strong>
-        ${change ? `<span class="project-change">“${esc(change)}”</span>` : ''}
-        <span class="project-progress">${esc(projectProgress(pr))}</span>
-        <span class="project-meta">${pill(label, cls)}<small>${esc(pr.updated_at || '')}</small></span>
+        <span class="project-meta"><span class="project-state">${esc(label)}</span><small>${esc(pr.updated_at || '')}</small></span>
       </button>
+      <div class="project-hover" role="tooltip">${rows.join('')}</div>
       <div class="project-tools">
         <button data-act="renameProject" data-arg="${esc(pr.project_id)}" title="Adını değiştir" aria-label="Adını değiştir">✎</button>
         <button class="del" data-act="deleteProject" data-arg="${esc(pr.project_id)}" title="Projeyi sil" aria-label="Projeyi sil">×</button>
@@ -838,7 +855,7 @@ function editorDoneHTML() {
   ${bannerHTML()}
   <div class="card done-card"><div><h3>Tüm kararlar verildi</h3>
     <div class="card-sub">${r ? 'Belgeleri aşağıdan indirebilirsiniz.' : 'Son kontrolü yapın; ardından belgeleri indirin.'}</div></div>
-    <div class="actions">${r ? '' : '<button class="btn btn-primary" data-act="runCheck">✓ Son kontrolü yap</button>'}</div></div>
+    <div class="actions">${r ? '<button class="btn btn-secondary btn-sm" data-act="runCheck">↻ Kontrolü yenile</button>' : '<button class="btn btn-primary" data-act="runCheck">✓ Son kontrolü yap</button>'}</div></div>
 
   <div class="card" style="margin-top:16px"><div class="card-head"><h3>İndir</h3></div>
     ${S.docx_filename || S.comparison_pdf_filename ? `<div class="list-row"><div class="row-main"><strong>Değişiklik paketi</strong><small>Tüm kararlarınız ve mevcut / önerilen metin karşılaştırması</small></div>
@@ -1208,17 +1225,48 @@ async function drawGraph() {
   });
 }
 
+/* ---- Gerçek son kontrol (04.12): bozuk atıflar, son metinlerin LLM denetimi, atıfı olmayan ilgili maddeler ---- */
+const FINAL_UYUM = { UYUMLU: ['Üst norma uygun', 'green'], UYARI: ['Uyarı', 'amber'], IHLAL: ['Aykırılık şüphesi', 'red'] };
+function finalReviewIssues(fr) {
+  if (!fr) return 0;
+  return (fr.bozuk_atiflar || []).length + (fr.tutarlilik_bulgulari || []).length + (fr.ilgili_maddeler || []).length;
+}
+function finalReviewHTML(fr) {
+  if (!fr) return '';
+  const broken = fr.bozuk_atiflar || [], cons = fr.tutarlilik_bulgulari || [], rel = fr.ilgili_maddeler || [], verdicts = fr.madde_degerlendirmeleri || [];
+  const open = (id) => `<button class="btn btn-outline btn-sm" data-act="openArticleAnywhere" data-arg="${esc(id)}">Maddeyi aç</button>`;
+  const row = (title, text, id) => `<div class="fr-item"><div><strong>${esc(title)}</strong><p>${text}</p></div>${id ? open(id) : ''}</div>`;
+  const llmNote = fr.llm_durumu === 'TAMAM' ? '' : fr.llm_durumu === 'HATA'
+    ? '<div class="banner amber" style="margin:0 0 10px">Yapay zekâ denetimi bu sefer yapılamadı (model yanıt vermedi); kural tabanlı denetimler yapıldı. "Kontrolü yenile" ile tekrar deneyebilirsiniz.</div>' : '';
+  const sections = [];
+  sections.push(`<div class="fr-sec"><h4>Bozuk fıkra / bent atıfları <span class="fr-count ${broken.length ? 'bad' : ''}">${broken.length}</span></h4>${broken.length
+    ? broken.map((b) => row(b.atif_yapan_etiket, `${esc(b.sorun)}<br><small>“${esc(b.alinti)}”</small>`, b.atif_yapan_id)).join('')
+    : '<p class="fr-ok">✓ Kaldırılan ya da numarası kayan fıkra/bende yapılmış atıf yok.</p>'}</div>`);
+  if (fr.llm_durumu === 'TAMAM') {
+    sections.push(`<div class="fr-sec"><h4>Son metinlerin üst norm denetimi</h4>${verdicts.map((v) => `<div class="fr-item"><div><strong>${esc(v.etiket)}</strong> ${pill(...(FINAL_UYUM[v.kod] || [v.kod, '']))}<p>${esc(v.gerekce)}</p></div></div>`).join('')}</div>`);
+    sections.push(`<div class="fr-sec"><h4>Değişen maddelerin birbiriyle tutarlılığı <span class="fr-count ${cons.length ? 'bad' : ''}">${cons.length}</span></h4>${cons.length
+      ? cons.map((c) => row((c.maddeler || []).join(' ↔ '), esc(c.aciklama))).join('')
+      : `<p class="fr-ok">✓ ${verdicts.length > 1 ? 'Değişen maddeler arasında çelişki bulunmadı.' : 'Tek madde değişti; karşılaştırılacak başka madde yok.'}</p>`}</div>`);
+  }
+  sections.push(`<div class="fr-sec"><h4>Atıfı olmayan ama ilgili maddeler <span class="fr-count ${rel.length ? 'bad' : ''}">${rel.length}</span></h4>${rel.length
+    ? rel.map((m) => row(`${m.etiket} — ${m.baslik}`, `${esc(m.gerekce)}<br><small>Benzediği değişiklik: ${esc(m.degisen_etiket)}</small>`, m.madde_id)).join('')
+    : `<p class="fr-ok">✓ ${fr.aday_sayisi ? `Anlamsal aramada ${fr.aday_sayisi} benzer madde incelendi; gözden geçirilmesi gereken çıkmadı.` : 'Atıf grafı dışında benzer madde bulunmadı.'}</p>`}</div>`);
+  return `<div class="card fr-card"><div class="card-head"><div><h3>Son kontrol</h3><div class="card-sub">Son metinler yapay zekâ ile yeniden okundu, atıflar kural ile tarandı${fr.sure_sn ? ` · ${String(fr.sure_sn).replace('.', ',')} sn` : ''}</div></div></div>
+    ${llmNote}${fr.genel_degerlendirme ? `<p class="fr-summary">${esc(fr.genel_degerlendirme)}</p>` : ''}${sections.join('')}</div>`;
+}
+
 /* ---- Son kontrol raporu (proje ekranının 6. adımında gösterilir) ---- */
 function checkReportHTML(r) {
   const warnings = r.cross_check_warnings || [];
   const items = r.comparison_items || [];
   const docs = r.modified_documents_preview || [];
   const gm = r.transitional_article_proposal || {};
-  const tabs = [['cross', 'Sonuç', warnings.length], ['docs', 'Değişen belgeler', ''], ['gm', 'Geçiş hükmü', gm.is_approved ? '✓' : ''], ['senate', 'Senato özeti', '']];
+  const tabs = [['cross', 'Sonuç', warnings.length + finalReviewIssues(r.final_review)], ['docs', 'Değişen belgeler', ''], ['gm', 'Geçiş hükmü', gm.is_approved ? '✓' : ''], ['senate', 'Senato özeti', '']];
   let body = '';
   if (ui.checkTab === 'cross') {
     body = `${warnings.length ? warnings.map((w) => `<div class="banner amber"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><h4>${esc(w.alt_mevzuat_adi)} — ${esc(w.alt_madde_no)}</h4>${w.uyari_tipi === 'ONAYLANMAYAN_ALT_MADDE' ? (w.otomatik ? `Ön değerlendirmede değişiklik gerekmediği için mevcut metin otomatik korundu${w.gerekce ? `: ${esc(w.gerekce)}` : '.'}` : 'Bu maddede mevcut metni korudunuz; ana değişiklikle çelişmediğinden emin olun.') : 'Bu madde henüz ana değişikliğe göre gözden geçirilmedi.'}</div>
       <button class="btn btn-outline btn-sm" data-act="openArticleAnywhere" data-arg="${esc(w.alt_madde_id)}">Maddeyi aç</button></div></div>`).join('') : '<div class="banner green">✓ Bağlı maddelerde eksik kalan bir şey görünmüyor.</div>'}
+      ${finalReviewHTML(r.final_review)}
       <div class="section-title" style="margin-top:8px"><h2>Değişiklikleriniz</h2></div>
       ${items.map((it) => `<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="mini-label">${esc(it.mevzuat_adi)}</div><h3>${esc(it.madde_no)} — ${esc(it.madde_basligi)}</h3></div>
         <div class="actions">${it.is_primary ? pill('Ana madde', 'red') : ''}${it.uyum_kodu && it.decision !== 'ONAYLANMADI' ? pill((UYUM[it.uyum_kodu] || [it.uyum_kodu])[0], (UYUM[it.uyum_kodu] || [, ''])[1]) : ''}${pill(it.decision === 'ONAYLANDI' ? 'Onaylandı' : it.decision === 'TASLAK_ACIK' ? 'Taslak (onaylanmadı)' : 'Orijinal korundu', it.decision === 'ONAYLANDI' ? 'green' : it.decision === 'TASLAK_ACIK' ? 'amber' : 'red')}</div></div>
@@ -1248,7 +1296,7 @@ function checkReportHTML(r) {
   }
   const auditProblems = r.audit_problem_items || [];
   const consistencyWarn = r.internal_consistency_status && r.internal_consistency_status !== 'TUTARLI';
-  const reviewCount = warnings.length + auditProblems.length + (consistencyWarn ? 1 : 0);
+  const reviewCount = warnings.length + auditProblems.length + (consistencyWarn ? 1 : 0) + finalReviewIssues(r.final_review);
   const statusOk = reviewCount === 0;
   return `
   <div class="banner ${statusOk ? 'green' : 'amber'}"><h4>${statusOk ? '✓ Kontrol tamamlandı, açık konu yok' : `Kontrol tamamlandı, ${reviewCount} konu gözden geçirilmeli`}</h4>
@@ -1260,13 +1308,114 @@ function checkReportHTML(r) {
 }
 
 /* =====================================================================
+   YÖNETİCİ PANELİ (yalnızca yönetici rolü)
+   Külliyat, kullanıcılar, projelerin aşama dağılımı, oturumlar ve teknik bilgiler.
+   ===================================================================== */
+const STAGE_COLOR = { tamamlandi: 'var(--st-done)', bagli: 'var(--st-cascade)', duzenleme: 'var(--st-edit)', baslandi: 'var(--st-start)' };
+const EVENT_LABEL = { GIRIS: 'Giriş', GIRIS_BASARISIZ: 'Başarısız giriş', GIRIS_ENGELLENDI: 'Giriş engellendi', CIKIS: 'Çıkış', KAYIT: 'Kayıt', KAYIT_BASARISIZ: 'Kayıt başarısız', KAYIT_REDDEDILDI: 'Kayıt reddedildi', SIFRE_DEGISTI: 'Şifre değişti', OTURUM_KAPATILDI: 'Oturum kapatıldı', HESAP_PASIF: 'Hesap pasif', HESAP_AKTIF: 'Hesap aktif', DEMO_HESAP: 'Demo hesap' };
+
+async function loadAdmin() {
+  ui.adminLoading = true;
+  try { ui.admin = await api('/api/admin/overview'); ui.adminError = ''; } catch (err) { ui.adminError = err.message; }
+  ui.adminLoading = false;
+  if (ui.page === 'admin') render();
+}
+
+function donutSVG(parts, total) {
+  const R = 62, r = 40, C = 80;
+  if (!total) return `<svg class="donut" viewBox="0 0 160 160"><circle cx="${C}" cy="${C}" r="${(R + r) / 2}" fill="none" stroke="#eef0f2" stroke-width="${R - r}"/><text x="${C}" y="${C + 5}" text-anchor="middle" font-size="13" fill="#7b828c">Proje yok</text></svg>`;
+  let a0 = -Math.PI / 2;
+  const gap = parts.filter((p) => p.count).length > 1 ? 0.025 : 0;
+  const pt = (rad, a) => `${(C + rad * Math.cos(a)).toFixed(2)} ${(C + rad * Math.sin(a)).toFixed(2)}`;
+  const paths = parts.filter((p) => p.count).map((p) => {
+    const sweep = (p.count / total) * Math.PI * 2;
+    if (sweep >= Math.PI * 2 - 1e-6) {
+      return `<circle cx="${C}" cy="${C}" r="${(R + r) / 2}" fill="none" stroke="${STAGE_COLOR[p.key]}" stroke-width="${R - r}"><title>${esc(p.label)}: ${p.count}</title></circle>`;
+    }
+    const s = a0 + gap / 2, e = a0 + sweep - gap / 2;
+    a0 += sweep;
+    const large = e - s > Math.PI ? 1 : 0;
+    return `<path d="M ${pt(R, s)} A ${R} ${R} 0 ${large} 1 ${pt(R, e)} L ${pt(r, e)} A ${r} ${r} 0 ${large} 0 ${pt(r, s)} Z" fill="${STAGE_COLOR[p.key]}"><title>${esc(p.label)}: ${p.count} proje (%${Math.round((p.count / total) * 100)})</title></path>`;
+  }).join('');
+  return `<svg class="donut" viewBox="0 0 160 160" role="img" aria-label="Projelerin aşamalara göre dağılımı">${paths}
+    <text x="${C}" y="${C + 2}" text-anchor="middle" font-size="26" font-weight="750" fill="#1f252d">${total}</text>
+    <text x="${C}" y="${C + 20}" text-anchor="middle" font-size="11" fill="#7b828c">proje</text></svg>`;
+}
+
+function renderAdmin(v) {
+  if (!isAdmin()) { navigate('chat'); return; }
+  const d = ui.admin;
+  if (!d) {
+    if (!ui.adminLoading) loadAdmin();
+    v.innerHTML = ui.adminError
+      ? `<div class="card empty"><h3>Panel yüklenemedi</h3><p>${esc(ui.adminError)}</p><button class="btn btn-primary" data-act="adminRefresh">Tekrar dene</button></div>`
+      : '<div class="empty"><span class="spinner"></span><p>Sistem bilgileri toplanıyor...</p></div>';
+    return;
+  }
+  const c = d.corpus, p = d.projects, sys = d.system;
+  const byKey = Object.fromEntries(p.by_stage.map((x) => [x.key, x.count]));
+  const stat = (label, value, sub) => `<div class="admin-stat"><span>${esc(label)}</span><b>${esc(value)}</b><small>${esc(sub)}</small></div>`;
+  const LVL_SHORT = { 1: 'kanun', 2: 'YÖK / CB düzenlemesi', 3: 'yönetmelik', 4: 'yönerge / esas' };
+  const levels = Object.entries(c.by_level).sort().map(([k, n]) => `${n} ${LVL_SHORT[k] || k}`).join(' · ');
+  const stageBar = (u) => {
+    const tot = u.project_count;
+    if (!tot) return '<span style="color:var(--muted)">—</span>';
+    return `<div class="stage-bar" title="${p.by_stage.map((s) => `${s.label}: ${u.projects_by_stage[s.key]}`).join(' · ')}">${p.by_stage.filter((s) => u.projects_by_stage[s.key]).map((s) => `<i style="flex:${u.projects_by_stage[s.key]};background:${STAGE_COLOR[s.key]}"></i>`).join('')}</div>`;
+  };
+  const users = d.users.map((u) => `<tr>
+      <td>${u.online ? '<span class="online-dot" title="Açık oturumu var"></span>' : ''}<strong>${esc(u.full_name)}</strong><br><small style="color:var(--muted)">${esc(u.email)}</small></td>
+      <td>${u.role === 'yonetici' ? pill('Yönetici', 'red') : pill('Kullanıcı', '')}${u.is_active ? '' : ' ' + pill('Pasif', 'amber')}</td>
+      <td class="num">${u.project_count}</td>
+      <td>${stageBar(u)}</td>
+      <td class="num">${u.chat_count}</td>
+      <td><small>${esc((u.last_login_at || '-').replace('T', ' ').slice(0, 16))}</small></td>
+      <td><small>${esc((u.created_at || '').slice(0, 10))}</small></td></tr>`).join('');
+  const recent = p.recent.map((r) => `<tr><td><small style="color:var(--muted)">${esc(r.project_id)}</small> ${esc(r.name)}</td><td>${esc(r.owner)}</td>
+      <td><span style="display:inline-flex;align-items:center;gap:6px"><i style="width:9px;height:9px;border-radius:3px;background:${STAGE_COLOR[r.group]};display:inline-block"></i>${esc(p.by_stage.find((s) => s.key === r.group)?.label || '')}</span></td>
+      <td><small>${esc(r.updated_at)}</small></td></tr>`).join('');
+  const events = d.events.map((e) => `<tr><td><small>${esc((e.ts || '').replace('T', ' ').slice(5, 16))}</small></td><td>${esc(EVENT_LABEL[e.event] || e.event)}</td><td><small>${esc(e.email || '-')}</small></td><td><small>${esc(e.ip || '-')}</small></td></tr>`).join('');
+  v.innerHTML = `
+  <div class="page-head"><div><h1>Yönetici Paneli</h1><p>Sistemin teknik özeti. Yalnızca yönetici hesapları görebilir.</p></div>
+    <button class="btn btn-secondary" data-act="adminRefresh">↻ Yenile</button></div>
+  <div class="admin-grid">
+    ${stat('Mevzuat belgesi', c.document_count, `${c.article_count} madde · ${c.raw_file_count} kaynak dosya`)}
+    ${stat('Kullanıcı', d.user_count, `${d.admin_count} yönetici · ${d.open_session_count} açık oturum`)}
+    ${stat('Proje', p.total, `${byKey.tamamlandi || 0} tamamlandı · ${(byKey.duzenleme || 0) + (byKey.bagli || 0)} sürüyor`)}
+    ${stat('Sohbet', d.chat_count, 'tüm kullanıcılarda kayıtlı sohbet')}
+  </div>
+  <div class="admin-row">
+    <div class="admin-card"><h3>Projelerin aşamaları</h3>
+      <div class="donut-wrap">${donutSVG(p.by_stage, p.total)}
+        <div class="donut-legend">${p.by_stage.map((s) => `<div><i style="background:${STAGE_COLOR[s.key]}"></i><span>${esc(s.label)}<small>${s.count} proje</small></span></div>`).join('')}</div></div></div>
+    <div class="admin-card"><h3>Son çalışılan projeler</h3>
+      <table class="admin-table"><thead><tr><th>Proje</th><th>Sahibi</th><th>Aşama</th><th>Son</th></tr></thead><tbody>${recent || '<tr><td colspan="4">Henüz proje yok.</td></tr>'}</tbody></table></div>
+  </div>
+  <div class="admin-card" style="margin-bottom:16px"><h3>Kullanıcılar</h3>
+    <table class="admin-table"><thead><tr><th>Ad / e-posta</th><th>Yetki</th><th style="text-align:right">Proje</th><th>Aşamalar</th><th style="text-align:right">Sohbet</th><th>Son giriş</th><th>Kayıt</th></tr></thead><tbody>${users}</tbody></table></div>
+  <div class="admin-row">
+    <div class="admin-card"><h3>Teknik bilgiler</h3><div class="kv">
+      <span>Dil modeli</span><b>${esc(sys.model_llm)}</b>
+      <span>Gömme modeli</span><b>${esc(sys.model_embedding)}</b>
+      <span>Sıralama modeli</span><b>${esc(sys.model_reranker)}</b>
+      <span>Belge seviyeleri</span><b>${esc(levels)}</b>
+      <span>Değiştirilemez belge</span><b>${c.locked_count} (Kanun, YÖK, Cumhurbaşkanlığı)</b>
+      <span>Atıf bağlantısı</span><b>${c.edge_count}</b>
+      <span>Kullanıcı verisi</span><b>${sys.user_data_mb} MB</b>
+      <span>Python / sistem</span><b>${esc(sys.python)} · ${esc(sys.platform)}</b>
+      <span>Sunucu çalışma süresi</span><b>${sys.uptime_min} dk</b></div></div>
+    <div class="admin-card"><h3>Son oturum olayları</h3>
+      <table class="admin-table"><thead><tr><th>Zaman</th><th>Olay</th><th>E-posta</th><th>IP</th></tr></thead><tbody>${events || '<tr><td colspan="4">Kayıt yok.</td></tr>'}</tbody></table></div>
+  </div>`;
+}
+
+/* =====================================================================
    MEVZUAT KÜTÜPHANESİ
    ===================================================================== */
 function renderLibrary(v) {
   if (ui.libDoc) { renderLibraryDoc(v); return; }
   v.innerHTML = `
   <div class="page-head"><div><div class="eyebrow">KURUMSAL KAYNAKLAR</div><h1>Mevzuat Kütüphanesi</h1>
-    <p>Mevzuat belgelerini okuyun, arayın ve değişiklik başlatın.</p></div></div>
+    <p>Mevzuat belgelerini okuyun ve arayın.</p></div></div>
   <div class="legend lib-legend">${[1, 2, 3, 4].map(lvl).join('')}<span class="lvl">🔒 Üst norm, değiştirilemez</span></div>
   <div class="card"><div class="searchbar"><input id="libSearch" class="input" placeholder="Mevzuat adında ara..." value="${esc(ui.libSearch)}">
     <select id="libLevel" class="input" style="max-width:220px"><option value="">Tüm norm seviyeleri</option>${[1, 2, 3, 4].map((l) => `<option value="${l}" ${String(ui.libLevel) === String(l) ? 'selected' : ''}>${esc(LEVEL[l])}</option>`).join('')}</select></div>
@@ -1279,8 +1428,7 @@ function libRowsHTML() {
     const locked = !!d.degistirilemez;
     return `<div class="list-row"><span class="lvl lvl-${d.norm_seviyesi}" title="${esc(LEVEL[d.norm_seviyesi] || '')}"><i></i></span>
       <div class="row-main"><strong>${esc(d.mevzuat_adi)}</strong><small>${d.article_count} madde${locked ? ' · 🔒' : ''}</small></div>
-      <div class="actions"><button class="btn btn-outline btn-sm" data-act="libOpen" data-arg="${esc(d.mevzuat_id)}">İncele</button>
-      ${locked ? '' : `<button class="btn btn-primary btn-sm" data-act="workInDoc" data-arg="${esc(d.mevzuat_id)}">Bu belgede çalış</button>`}</div></div>`;
+      <div class="actions"><button class="btn btn-outline btn-sm" data-act="libOpen" data-arg="${esc(d.mevzuat_id)}">İncele</button></div></div>`;
   }).join('') || '<div class="empty">Aramanızla eşleşen belge yok.</div>';
 }
 function renderLibraryDoc(v) {
@@ -1289,7 +1437,7 @@ function renderLibraryDoc(v) {
   v.innerHTML = `
   <div class="page-head"><div><div class="eyebrow"><button class="text-link" data-act="libBack">← Kütüphane</button> / BELGE</div><h1>${esc(d.mevzuat_adi)}</h1>
     <p>${d.article_count} madde</p></div>
-    <div class="actions">${lvl(d.norm_seviyesi)}${locked ? pill('Üst norm · değiştirilemez', 'amber') : `<button class="btn btn-primary" data-act="workInDoc" data-arg="${esc(d.mevzuat_id)}">Bu belgede değişiklik başlat</button>`}</div></div>
+    <div class="actions">${lvl(d.norm_seviyesi)}${locked ? pill('Üst norm · değiştirilemez', 'amber') : ''}</div></div>
   <div class="searchbar"><input id="libArticleSearch" class="input" placeholder="Bu belgede ara (madde no, başlık veya metin)..." value="${esc(ui.libArticleSearch)}"></div>
   <div class="viewer"><div class="viewer-scroll" style="height:auto;min-height:0;overflow:visible"><div class="pdf-page">
     <div class="pdf-doc-title">${esc(d.mevzuat_adi)}</div><div id="libArticles">${libArticlesHTML(d, locked)}</div></div></div></div>`;
@@ -1416,6 +1564,7 @@ async function runCascadeAdaptation(item) {
 const ACTIONS = {
   go: (page) => navigate(page),
   reload: () => location.reload(),
+  adminRefresh: () => { ui.admin = null; ui.adminError = ''; render(); },
   closeModal: () => closeModal(),
   modalBackdrop: (_, el, e) => { if (e.target === el) { if (confirmResolver) { const r = confirmResolver; confirmResolver = null; r(false); } else closeModal(); } },
   confirmYes: () => { if (confirmResolver) { const r = confirmResolver; confirmResolver = null; r(true); } },
@@ -1525,7 +1674,7 @@ const ACTIONS = {
     if (res) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '' }); ui.dismissedBanner = `${res.last_turn?.turn_action}|${res.last_turn?.status_message}`; S = res; navigate('editor'); render(); }
   },
   runCheck: async () => {
-    const r = await busy('Bütün mevzuat kontrolü yapılıyor...', 'Değişiklikler tüm külliyatla karşılaştırılıyor', () => api('/api/full_legislation_check', {}));
+    const r = await busy('Son kontrol yapılıyor...', 'Son metinler üst normlarla ve birbirleriyle karşılaştırılıyor, atıflar taranıyor', () => api('/api/full_legislation_check', {}));
     if (r) { ui.checkTab = 'cross'; S = r; navigate('editor'); render(); toast('Kontrol tamamlandı.', 'success'); }
   },
   checkTab: (t) => { ui.checkTab = t; render(); },
@@ -1541,13 +1690,6 @@ const ACTIONS = {
     if (doc) { ui.libDoc = doc; ui.libArticleSearch = ''; render(); window.scrollTo(0, 0); }
   },
   libBack: () => { ui.libDoc = null; render(); },
-  workInDoc: async (id) => {
-    const res = await busy('Yeni proje açılıyor...', '', async () => {
-      await api('/api/projects/new', {});
-      return api('/api/select_document', { mevzuat_id: id });
-    });
-    if (res) { ui.articleSearch = ''; ui.dismissedBanner = null; S = res; navigate('editor'); render(); }
-  },
   editArticle: async (maddeId, el) => {
     const docId = el.dataset.doc;
     const res = await busy('Madde hazırlanıyor...', '', async () => {

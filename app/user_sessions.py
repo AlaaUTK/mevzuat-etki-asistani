@@ -301,6 +301,24 @@ class UserWorkspace:
             # Açık proje silindiyse masa da temizlenir
             self.reset()
 
+    def discard_new_project(self, project_id: str, previous_project_id: Optional[str]) -> None:
+        """
+        Yeni açılan proje ilk adımda başarısız olduysa (LLM hatası) boş proje bırakılmaz:
+        proje kaldırılır ve kullanıcının önceden açık olan projesi geri yüklenir.
+        """
+        try:
+            self.projects.discard(project_id)
+        except Exception:  # temizlik başarısız olsa da asıl hata kullanıcıya iletilsin
+            logger.exception("Başarısız proje kaldırılamadı: %s", project_id)
+        self.current_project_id = None
+        self.reset()
+        if previous_project_id:
+            try:
+                self.open_project(previous_project_id)
+                self.last_turn_result = None
+            except ProjectNotFound:
+                self.current_project_id = None
+
     def start_fresh(self) -> None:
         """Girişte çağrılır: açık proje kaydedilir ve masa boş açılır (proje seçilmemiş)."""
         self.autosave()

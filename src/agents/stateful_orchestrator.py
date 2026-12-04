@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional
 
 from src.agents.cascade_triage_agent import CascadeTriageAgent, quantities
 from src.agents.conflict_auditor_agent import ConflictAuditorAgent
+from src.agents.final_check import run_final_review
 from src.agents.intent_locator_agent import IntentLocatorAgent
 from src.agents.interactive_advisor_agent import InteractiveAdvisorAgent
 from src.agents.legal_drafter_agent import LegalDrafterAgent
@@ -43,6 +45,13 @@ from src.utils.docx_exporter import (
     export_full_modified_document_docx,
 )
 from src.utils.pdf_exporter import export_comparison_pdf, export_document_pdf
+
+logger = logging.getLogger(__name__)
+
+
+def short_doc_name(name: str) -> str:
+    """Rapor etiketlerinde kurum adını kısaltır ("Orta Doğu Teknik Üniversitesi X" → "ODTÜ X")."""
+    return re.sub(r"^Orta Doğu Teknik Üniversitesi\s+", "ODTÜ ", (name or "").strip())
 
 
 def _quantities(text: str) -> set:
@@ -1407,6 +1416,43 @@ class StatefulMevzuatOrchestrator:
         report = self.audit_cascade_draft(prep, draft_out)
         return self.finalize_cascade_adaptation(prep, draft_out, t_start, conflict_report=report)
 
+    def _run_final_review(
+        self, approved_items: List[Dict[str, Any]], upper_norm_relations: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """Son kontrolün yeni denetimleri (src/agents/final_check.py). Hata olursa kontrolü durdurmaz."""
+        changed = []
+        for it in approved_items:
+            if it["madde_id"].endswith("_intibak_gm") or (it["final_text"] or "").strip() == (it["original_text"] or "").strip():
+                continue
+            art = self.session.doc_loader.get_article(it["madde_id"]) or {}
+            changed.append({
+                "madde_id": it["madde_id"],
+                "mevzuat_id": art.get("mevzuat_id", ""),
+                "etiket": f"{short_doc_name(it['mevzuat_adi'])} {it['madde_no']}".strip(),
+                "madde_no": it["madde_no"],
+                "karar": it["decision"],
+                "original_text": it["original_text"],
+                "final_text": it["final_text"],
+            })
+        uppers: Dict[str, List[Dict[str, Any]]] = {}
+        for u in upper_norm_relations:
+            uppers.setdefault(u["kaynak_madde_id"], []).append({
+                "etiket": f"{short_doc_name(u.get('ust_mevzuat_adi', ''))} {u.get('ust_madde_no', '')}".strip(),
+                "metin": u.get("ust_tam_metin", ""),
+            })
+        if not changed:
+            return {"bozuk_atiflar": [], "ilgili_maddeler": [], "madde_degerlendirmeleri": [], "tutarlilik_bulgulari": [],
+                    "genel_degerlendirme": "", "llm_durumu": "YAPILMADI", "aday_sayisi": 0, "sorun_sayisi": 0, "sure_sn": 0.0}
+        try:
+            return run_final_review(
+                changed, uppers, self.session.doc_loader, self.local_graph_edges,
+                retriever=self.retriever, llm_client=self.llm_client,
+            )
+        except Exception as exc:  # noqa: BLE001 - yeni denetim eski raporu bozmasın
+            logger.exception("Son kontrol denetimleri çalıştırılamadı: %s", exc)
+            return {"bozuk_atiflar": [], "ilgili_maddeler": [], "madde_degerlendirmeleri": [], "tutarlilik_bulgulari": [],
+                    "genel_degerlendirme": "", "llm_durumu": "HATA", "aday_sayisi": 0, "sorun_sayisi": 0, "sure_sn": 0.0}
+
     def run_full_legislation_check(self) -> Dict[str, Any]:
         """
         Kabul edilen tüm değişiklikleri (`package_decisions` + varsa açık taslak)
@@ -1657,6 +1703,14 @@ class StatefulMevzuatOrchestrator:
                     f"{one['uyum_durumu']}."
                 )
 
+        # 2b. Gerçek son kontrol (04.12): bozuk fıkra/bent atıfları (kural), atıfı olmayan ilgili maddeler
+        # (anlamsal arama) ve değişen maddelerin SON metinlerinin LLM ile birlikte denetimi.
+        final_review = self._run_final_review(approved_items, upper_norm_relations)
+        for v in final_review.get("madde_degerlendirmeleri", []):
+            if v["kod"] != "UYUMLU":
+                label = "üst norma aykırılık şüphesi" if v["kod"] == "IHLAL" else "son kontrol uyarısı"
+                audit_problem_items.append(f"{v['etiket']}: {label} ({v['gerekce']})")
+
         # 3. Otomatik Geçici Madde (İntibak Hükmü) Önerisi Hazırla
         primary_id = self.session.primary_madde_id or (
             comparison_items[0]["madde_id"] if comparison_items else None
@@ -1820,7 +1874,10 @@ class StatefulMevzuatOrchestrator:
         total_articles_in_db = len(self.session.doc_loader.article_index_map)
         overall_status = (
             "TAM_UYUMLU"
-            if (not cross_check_warnings and consistency_status == "TUTARLI" and not audit_problem_items)
+            if (
+                not cross_check_warnings and consistency_status == "TUTARLI" and not audit_problem_items
+                and not final_review.get("sorun_sayisi")
+            )
             else "INCELEME_ONERILEN_MADDELER_VAR"
         )
 
@@ -1917,6 +1974,7 @@ class StatefulMevzuatOrchestrator:
             "comparison_items": comparison_items,
             "upper_norm_relations": upper_norm_relations,
             "cross_check_warnings": cross_check_warnings,
+            "final_review": final_review,
             "transitional_article_proposal": transitional_proposal,
             "modified_documents_preview": modified_documents_preview,
             "senate_summary": senate_summary,

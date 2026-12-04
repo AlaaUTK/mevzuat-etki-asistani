@@ -46,6 +46,63 @@ def snapshot(edits: int = 0, approved: bool = False, queue: list | None = None, 
     }
 
 
+def test_sohbetten_proje_hatasi() -> None:
+    """
+    Sohbetten proje açılırken ilk taslak adımı hata verirse (LLM geçersiz yanıt):
+    boş proje kalmamalı, önceden açık olan proje geri gelmeli, sohbetteki öneri işaretlenmemeli.
+    Gerçek çalışma alanı geçici bir kullanıcı klasöründe kurulur; uç nokta fonksiyonu doğrudan çağrılır.
+    """
+    import app.user_sessions as us
+    from app import main as app_main
+    from fastapi import HTTPException  # noqa: F401
+
+    with tempfile.TemporaryDirectory() as tmp:
+        old_dir = us.USERS_DATA_DIR
+        us.USERS_DATA_DIR = Path(tmp)
+        try:
+            ws = app_main.registry.get({"id": 990001, "email": "test@example.com", "full_name": "Test", "role": "kullanici"})
+            # Önceden açık bir proje: belge seçilmiş
+            ws.new_project()
+            ws.session.select_document("mevzuat:odtu_lisans_yonetmeligi")
+            ws.autosave()
+            before = ws.current_project_id
+            conv = ws.new_conversation("Ek sınav başvurusunu elektronik ortama taşısak?")
+            conv["messages"] = [
+                {"role": "user", "content": "Ek sınav başvurusunu elektronik ortama taşısak?"},
+                {"role": "assistant", "content": "...", "proposal": {
+                    "madde_id": "madde:odtu_lisans_m35", "mevzuat_id": "mevzuat:odtu_lisans_yonetmeligi",
+                    "talimat": "Başvuruların elektronik ortamda yapılabileceğini ekle."}},
+            ]
+            ws.save_conversation(conv)
+
+            def boom(*_a, **_k):
+                raise RuntimeError("EvrenLLMClient: geçersiz yanıt")
+            ws.orchestrator.process_turn = boom
+            req = app_main.ChatStartDraftRequest(conversation_id=conv["conversation_id"], message_index=1)
+            try:
+                app_main.post_chat_start_draft(req, ws)
+                check("sohbetten proje: LLM hatası kullanıcıya iletilir", False)
+            except RuntimeError:
+                check("sohbetten proje: LLM hatası kullanıcıya iletilir", True)
+            ids = [p["project_id"] for p in ws.list_projects()]
+            check("sohbetten proje: hata sonrası boş proje kalmıyor", ids == [before])
+            check("sohbetten proje: önceden açık proje geri yüklenir",
+                  ws.current_project_id == before and ws.session.selected_mevzuat_id == "mevzuat:odtu_lisans_yonetmeligi")
+            msg = ws.get_conversation(conv["conversation_id"])["messages"][1]
+            check("sohbetten proje: öneri 'projede açıldı' diye işaretlenmez", not msg.get("project_id") and not msg.get("status"))
+            # Önceden açık proje yoksa masa boş kalır
+            ws.reset()
+            ws.orchestrator.process_turn = boom
+            try:
+                app_main.post_chat_start_draft(req, ws)
+            except RuntimeError:
+                pass
+            check("sohbetten proje: önceki proje yoksa masa boş, yeni proje yok",
+                  ws.current_project_id is None and [p["project_id"] for p in ws.list_projects()] == [before])
+        finally:
+            us.USERS_DATA_DIR = old_dir
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         store = ProjectStore(Path(tmp))
@@ -150,6 +207,15 @@ def main() -> int:
             check("geçersiz kimlik reddediliyor", False)
         except ProjectNotFound:
             check("geçersiz kimlik reddediliyor", True)
+
+        # --- Başarısız yeni projenin iz bırakmadan kaldırılması (04.12) ---
+        e = store.create()
+        store.discard(e["project_id"])
+        st = store.status(e["project_id"])
+        check("discard: proje yok ve 'silindi' kaydı bırakılmıyor", st["exists"] is False and st["deleted"] is False)
+        check("discard: kimlik tekrar verilmiyor", store.create()["project_id"] != e["project_id"])
+
+    test_sohbetten_proje_hatasi()
 
     failed = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} kontrol geçti.")

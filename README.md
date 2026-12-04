@@ -100,13 +100,14 @@ Ayar değişikliği, sunucu yeniden başlatılınca geçerli olur.
 
 ## Arayüz
 
-Menüde üç sayfa vardır. Girişte Sohbet Asistanı açılır.
+Menüde üç sayfa vardır; yönetici hesaplarında bunlara **Yönetici Paneli** eklenir. Girişte (yönetici dahil) Sohbet Asistanı açılır.
 
 | Sayfa | İçerik |
 |---|---|
 | **Sohbet Asistanı** | Mevzuat hakkında kaynak gösterimli soru-cevap ve değişiklik fikri danışma |
 | **Projeler** | Kimlikli projeler (P-0001, P-0002, …) kutucuklar hâlinde; "＋ Yeni proje" ile yeni proje. Bir projeye girince 6 adımlı proje ekranı açılır (aşağıda) |
 | **Mevzuat Kütüphanesi** | 36 belgenin tam metni, madde madde; renkli noktalar norm seviyesini gösterir |
+| **Yönetici Paneli** (yalnızca yönetici) | Belge/madde/atıf sayıları, kullanıcılar (ad, e-posta, yetki, son giriş, proje ve sohbet sayıları, açık oturum), projelerin aşamalara göre dağılımı (pasta grafiği), son çalışılan projeler, son oturum olayları ve teknik bilgiler (modeller, veri boyutu, çalışma süresi). Salt okunurdur; `GET /api/admin/overview` yalnızca yönetici rolüne açıktır |
 
 ---
 
@@ -138,8 +139,12 @@ Proje ekranı altı adımdan oluşur. Etkilenen maddeler, son kontrol ve indirme
    - **Çok seviyeli domino:** Bir bağlı madde değiştirilerek onaylanırsa onun bağlı maddeleri de girintili olarak listeye eklenir (ör. Lisans m.10 → ÇAP m.7 → ÇAP Geçici 1, Geçici 2, m.19). Uyum taslağı, maddenin doğrudan bağlı olduğu üst maddenin yeni metnine göre hazırlanır; zincir ekranda gösterilir. Orijinali korunan maddede zincir durur. En fazla 3 seviyeye inilir, aynı madde iki kez listelenmez.
    - Kullanıcı her öneriyi onaylar ya da reddeder.
 6. **Bitir ve indir**
-   - **Bütün Mevzuat Kontrolü** onaylanan her metni gerçek denetim sonucuna göre işaretler: *Uyumlu / Uyarı / İhlal / Denetlenmedi*.
+   - **Son kontrol** onaylanan her metni taslak aşamasındaki denetim sonucuna göre işaretler: *Uyumlu / Uyarı / İhlal / Denetlenmedi*.
    - Ana maddede değişen süre ve sayıların alt maddelerde eski değeriyle kalıp kalmadığına da bakar.
+   - **Bozuk fıkra/bent atıfları (kural ile):** Değişen maddeden bir fıkra ya da bent çıkarıldıysa veya numarası kaydıysa, ona atıf yapan maddeler bulunur. Örnek: ÇAP m.7'den 3. fıkra çıkarılırsa eski 4. fıkra 3. olur ve "7. maddesinin 4-b bendi" diyen Geçici Madde 1 yanlış yeri gösterir. Atıf yapan madde de değiştirildiyse son metni yeni numaralara göre denetlenir.
+   - **Atıfı olmayan ama ilgili maddeler (anlamsal arama):** Atıf grafında bağlı görünmeyen ama içerik olarak benzeyen maddeler vektör aramasıyla bulunur (değişen madde başına en fazla 3).
+   - **Son metinlerin LLM ile denetimi (tek, düşünmesiz çağrı):** Değişen bütün maddelerin son metinleri birlikte okunur: üst normlara uygunluk, maddelerin birbiriyle tutarlılığı ve anlamsal aramada bulunan maddelerin gözden geçirilmesi gerekip gerekmediği. LLM yanıt vermezse kural denetimleri yine yapılır, raporda not düşülür ve "Kontrolü yenile" ile tekrar denenebilir.
+   - LLM bir son metin için uyarı ya da aykırılık şüphesi bildirirse Senato özetindeki "emredici sınırları aşan husus tespit edilmemiştir" cümlesi yazılmaz; ilgili madde belirtilir.
    - Gerekirse kazanılmış hakları koruyan bir **geçici madde** önerilir.
    - Senato'ya sunulacak özet ve gerekçe hazırlanır.
 
@@ -155,8 +160,10 @@ Kanun ve YÖK belgeleri (seviye 1–2) kilitlidir. ODTÜ bunları değiştiremez
 - "＋ Yeni proje" her zaman yeni kimlikli bir proje açar. Sohbette "projede dene" denince de yeni kimlikli bir proje açılır ve sohbette "P-000x · Projeye git" düğmesi görünür.
 - Proje her işlemden sonra otomatik kaydedilir; "kaydet" düğmesi yoktur. Kullanıcı silmedikçe hiçbir proje kaybolmaz.
 - Proje adı ana maddeye göre otomatik verilir (ör. "ODTÜ Lisans Eğitim-Öğretim Yönetmeliği — Madde 35"). Ad, kutucuktaki ✎ ya da proje başlığının yanındaki ✎ ile değiştirilebilir. Kullanıcının verdiği ad bir daha otomatik değişmez; ad boş bırakılırsa otomatik ada dönülür.
-- Kutucukta projenin özeti görünür: ilk değişiklik komutu, düzenleme sayısı, kaç maddeyi etkileyebileceği ya da bağlı maddelerin ne kadarının karara bağlandığı, durum (Başlandı / Onay bekliyor / Bağlı maddeler / Tamamlandı) ve son güncelleme.
+- Kutucuk sade tutulur: kimlik, ad, kısa durum yazısı (ör. "Düzenleniyor", "Bağlı maddeler 1/3", "Tamamlandı") ve son güncelleme. Kutucuğun altındaki şerit aşamayı renkle gösterir: **yeşil** tamamlandı, **mavi** bağlı maddeler, **turuncu** düzenleniyor, gri henüz düzenleme yok.
+- Fareyle kutucuğun üzerine gelince ayrıntılar açılır: ilk değişiklik isteği, düzenleme sayısı, ilerleme, kaç maddeyi etkileyebileceği, projenin nereden açıldığı ve tarihler.
 - Proje silinirse sohbetteki "Projeye git" düğmesinin yerinde "P-000x · Bu deneme silindi" notu görünür.
+- Sohbetten proje açılırken ilk taslak yazılamazsa (ör. model geçersiz yanıt verdi) yeni proje iz bırakmadan kaldırılır, önceden açık olan proje geri gelir ve sohbetteki öneri tekrar denenebilir durumda kalır.
 - Her girişte proje ekranı boş açılır. Kullanıcı Projeler sayfasından istediği projeye kaldığı yerden devam eder.
 - İşlem geçmişi kullanıcıya özeldir ve kalıcıdır.
 
@@ -166,8 +173,9 @@ Kanun ve YÖK belgeleri (seviye 1–2) kilitlidir. ODTÜ bunları değiştiremez
 |---|---|---|
 | `degisiklik_paketi_*.docx` | Her karardan sonra güncellenir | Onaylanan bütün maddelerin 3 sütunlu karşılaştırma cetveli (mevcut metin, önerilen metin, gerekçe) |
 | `guncellenmis_tam_belge_<belge>_*.docx` | Her karardan sonra güncellenir | Değişikliklerin işlendiği tam belge |
-| `guncellenmis_orijinal_<belge>_*.pdf` | Her karardan sonra güncellenir | Orijinal PDF'in değişen maddeleri güncellenmiş hali (beta) |
-| `kontrol_*` | Bütün Mevzuat Kontrolü'nde | Kontrol anındaki tam belge Word ve PDF'i |
+| `guncel_metin_<belge>_*.pdf` | Her karardan sonra güncellenir | Değişikliklerin işlendiği tam metin; yapılandırılmış madde verisinden reportlab ile dizilir, değişen maddeler kenar çizgisi ve "(Değişik: Taslak, tarih)" notuyla işaretlenir |
+| `karsilastirma_cetveli_*.pdf` | Her karardan sonra güncellenir | Yatay sayfada Mevcut / Önerilen / Gerekçe cetveli (fıkra fıkra bölünür) |
+| `kontrol_*` | Son kontrolde | Kontrol anındaki tam belge Word ve PDF'i ile karşılaştırma cetveli |
 
 Dosya adlarında çalışmaya özgü bir etiket bulunur. Aynı adlı dosya Word'de açık olduğu için yazılamazsa, saat damgalı yeni bir adla kaydedilir.
 
@@ -237,6 +245,7 @@ FastAPI sunucusu (app/main.py)
    ├── auth.py            hesaplar, oturumlar, oturum günlüğü (SQLite)
    ├── user_sessions.py   kullanıcı başına çalışma alanı, projeler, sohbetler, işlem geçmişi
    ├── projects.py        kimlikli projeler (P-0001 …), otomatik kayıt, silinen proje kaydı
+   ├── admin.py           yönetici paneli özeti (salt okunur)
    ▼
 StatefulOrchestrator (src/agents/stateful_orchestrator.py)
    ├── IntentLocatorAgent        talimattan niyeti ve hedef maddeyi çözer
@@ -244,6 +253,7 @@ StatefulOrchestrator (src/agents/stateful_orchestrator.py)
    ├── ConflictAuditorAgent      talimatı ve üretilen metni üst normlarla karşılaştırır (Kırmızı Duvar)
    ├── InteractiveAdvisorAgent   Kırmızı Duvar'da üst norma uygun alternatif önerir
    ├── CascadeTriageAgent        bağlı maddelerde değişiklik gerekip gerekmediğini tek çağrıda ön değerlendirir
+   ├── final_check.py            son kontrol: bozuk atıflar (kural), ilgili maddeler (vektör), son metin denetimi (LLM)
    └── SessionState              sürümler, kararlar, bağlı madde kuyruğu, Word/PDF çıktıları
 ChatAgent (src/agents/chat_agent.py)       Sohbet Asistanı
 HybridRetriever (src/retrieval)            vektör arama + atıf grafı + rerank
@@ -325,7 +335,8 @@ Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer ve
 |---|---|---|
 | `python -m src.agents.test_bulgu_duzeltmeleri` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar (38 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
 | `python -m src.agents.test_cok_seviyeli_domino` | Çok seviyeli domino (zincir, budama, döngü ve derinlik sınırı) ve ön değerlendirme (otomatik koruma, "yine de hazırla", kural güvencesi; 40 kontrol) | Hayır |
-| `python -m src.agents.test_proje_sistemi` | Proje kimlikleri, ad verme, kutucuk özeti, silinen proje (27 kontrol) | Hayır |
+| `python -m src.agents.test_son_kontrol` | Son kontrol: fıkra/bent yapısı, bozuk atıflar (ÇAP m.7, Lisans m.28), atıf biçimleri, anlamsal aday süzgeci, LLM denetimi ve LLM hatası, orkestratör raporu (35 kontrol) | Hayır |
+| `python -m src.agents.test_proje_sistemi` | Proje kimlikleri, ad verme, kutucuk özeti, silinen proje; sohbetten proje açılırken LLM hatasında boş proje kalmaması (34 kontrol) | Hayır |
 | `python -m src.agents.test_phase1_foundation` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
 | `python -m src.agents.test_chat_agent` | Sohbet araması: beklenen maddenin ilk sonuçlarda gelmesi | Yalnızca embedding ve rerank |
 | `python -m src.agents.test_chat_agent --tam` | Sohbet senaryoları: takip sorusu, fikir danışma, kilitli üst norm, not dönüşümü | Evet |
@@ -339,7 +350,7 @@ Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer ve
 - **Hız:** Süre büyük ölçüde Evren sunucusunun anlık yüküne bağlıdır.
   - Bir düzenleme turu (taslak ve denetim) genellikle 1–2 dakika sürer.
   - Bilgi soruları 15–30 sn, fikir danışma 1–2 dakika sürer.
-- **PDF çıktısı (beta):** Değişen madde orijinal PDF'in içine yazılır. Orijinal yazı tipleri yeniden kullanılamadığı için yeni metin farklı görünebilir. PDF'in, Word çıktısıyla aynı veriden baştan dizilmesi planlanıyor.
+- **Son kontrol:** LLM denetimi otomatik bir ön incelemedir, hukuki incelemenin yerini tutmaz. Bozuk atıf kuralı "7. maddesinin 4-b bendi", "28 inci maddenin üçüncü fıkrası", "(4) numaralı fıkrası" gibi yaygın atıf biçimlerini tanır; alışılmadık yazımları kaçırabilir. Madde numarasının kendisinin değişmesi (madde ekleme/çıkarma) denetlenmez.
 - **İnternet:** Bağlantı grafı kütüphanesi unpkg.com'dan yüklenir; internet yoksa graf görünmez.
 - **Kayıt ekranı:** "Bu e-posta zaten kayıtlı" mesajı, e-postanın sistemde olup olmadığını gösterir. Kayıt sınırı bu taramayı yavaşlatır.
 - **Ağ:** Giriş sınırı IP'ye bağlıdır. Sistem bir ön sunucunun (proxy) arkasına alınırsa uvicorn'a `--proxy-headers` verilmelidir. Verilmezse bütün istekler tek IP'den geliyor görünür.

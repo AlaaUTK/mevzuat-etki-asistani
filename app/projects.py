@@ -265,6 +265,20 @@ class ProjectStore:
             index["deleted"][project_id] = {"name": raw.get("name", ""), "deleted_at": _now()}
             _write_json(self.index_path, index)
 
+    def discard(self, project_id: str) -> None:
+        """
+        Hiç kullanılamadan başarısız olan yeni projeyi iz bırakmadan kaldırır (ör. sohbetten proje
+        açılırken taslak adımı hata verdi). Mezar taşı yazılmaz: sohbet bu projeye hiç bağlanmadığı için
+        "Bu deneme silindi" gösterilecek bir yer yoktur. Sayaç geri alınmaz; kimlik tekrar verilmez.
+        """
+        with self._lock:
+            folder = self._dir(project_id)
+            if not folder.exists():
+                return
+            for f in sorted(folder.rglob("*"), reverse=True):
+                f.unlink() if f.is_file() else f.rmdir()
+            folder.rmdir()
+
     def status(self, project_id: str) -> Dict[str, Any]:
         """Sohbet geçmişindeki bağlantı için: proje var mı, silindi mi?"""
         try:

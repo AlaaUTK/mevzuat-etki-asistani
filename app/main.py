@@ -55,6 +55,7 @@ from app.auth import (  # noqa: E402
     RateLimitedError,
     registration_allowed,
 )
+from app.admin import build_admin_overview  # noqa: E402
 from app.projects import ProjectNotFound, short_name  # noqa: E402
 from app.user_sessions import UserWorkspace, WorkspaceRegistry  # noqa: E402
 
@@ -524,6 +525,20 @@ def get_corpus(_: Dict[str, Any] = Depends(current_user)) -> Dict[str, Any]:
     info = registry.corpus_info()
     info["full_graph_data"] = registry.full_graph_data
     return info
+
+
+# ----------------------------------------------------------------------
+# Yönetici paneli (yalnızca yönetici rolü; salt okunur)
+# ----------------------------------------------------------------------
+def admin_user(user: Dict[str, Any] = Depends(current_user)) -> Dict[str, Any]:
+    if user.get("role") != "yonetici":
+        raise HTTPException(status_code=403, detail="Bu sayfa yalnızca yöneticilere açıktır.")
+    return user
+
+
+@app.get("/api/admin/overview")
+def get_admin_overview(_: Dict[str, Any] = Depends(admin_user)) -> Dict[str, Any]:
+    return build_admin_overview(auth_store, registry.corpus_info())
 
 
 @app.get("/api/library/document")
@@ -1079,15 +1094,21 @@ def post_chat_start_draft(req: ChatStartDraftRequest, ws: UserWorkspace = Depend
         raise HTTPException(status_code=404, detail="Önerideki madde külliyatta bulunamadı.")
     talimat = proposal["talimat"]
     with ws_locked(ws):
+        previous_project_id = ws.current_project_id
         # Her deneme yeni kimlikli bir projedir; açık proje kendi klasöründe saklı kalır
         project = ws.new_project(
             origin=f"Sohbetten: {conv.get('title', '')[:50]}", conversation_id=req.conversation_id
         )
-        ws.session.select_document(proposal.get("mevzuat_id") or None)
-        ws.orchestrator._ensure_article_and_context_loaded(  # noqa: SLF001
-            target_madde_id=madde_id, search_query=talimat, top_n=5
-        )
-        res = ws.orchestrator.process_turn(talimat)
+        try:
+            ws.session.select_document(proposal.get("mevzuat_id") or None)
+            ws.orchestrator._ensure_article_and_context_loaded(  # noqa: SLF001
+                target_madde_id=madde_id, search_query=talimat, top_n=5
+            )
+            res = ws.orchestrator.process_turn(talimat)
+        except Exception:
+            # İlk taslak yazılamadıysa (ör. LLM geçersiz yanıt) boş proje bırakılmaz; önceki proje geri gelir
+            ws.discard_new_project(project["project_id"], previous_project_id)
+            raise
         ws.last_turn_result = res
         ws.record_turn(f"[Sohbetten] {talimat}", res)
         state = _finish(ws)
