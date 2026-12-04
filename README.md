@@ -367,13 +367,14 @@ mevzuat-etki-asistani/
 │   ├── auth.py                  # Hesaplar, oturumlar, giriş sınırları, oturum günlüğü (SQLite)
 │   ├── user_sessions.py         # Kullanıcı başına çalışma alanı, projeler, sohbetler, işlem geçmişi
 │   ├── projects.py              # Kimlikli projeler (P-0001 …) ve silinen proje kaydı
+│   ├── admin.py                 # Yönetici paneli özeti (salt okunur)
 │   ├── manage_users.py          # Komut satırından hesap yönetimi
 │   ├── components/
 │   │   ├── graph_view.py        # Atıf grafı verisi (odak ve tam ağ)
 │   │   └── pdf_diff_viewer.py   # Yan yana karşılaştırma görünümü verisi
 │   └── static/                  # index.html, css/app.css, js/app.js
 ├── src/
-│   ├── agents/                  # Orkestratör, ajanlar, sohbet ajanı, LLM istemcisi, oturum durumu, testler
+│   ├── agents/                  # Orkestratör, ajanlar, son kontrol, sohbet ajanı, LLM istemcisi, oturum durumu, testler
 │   ├── ingestion/               # PDF ayrıştırma, atıf çıkarma, embedding, külliyat derleme
 │   ├── retrieval/               # Hibrit arama, etki puanlama
 │   ├── utils/                   # Kelime farkı, Word/PDF üretimi, not dönüşümü, uzun madde özeti
