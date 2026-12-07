@@ -59,11 +59,6 @@ class FakeRetriever:
         pass
 
 
-class FakeImpact:
-    def close(self) -> None:
-        pass
-
-
 class FakeDrafter:
     """Talimatta 'YASAKLI' geçerse yasak ifadeyi içeren metin üretir (halüsinasyon benzetimi)."""
 
@@ -116,7 +111,6 @@ def build() -> StatefulMevzuatOrchestrator:
         session_manager=DraftSessionManager(exports_dir=tmp),
         llm_client=FakeLLM(),
         retriever=FakeRetriever(),
-        impact_scorer=FakeImpact(),
     )
     orch.drafter_agent = FakeDrafter()
     orch.conflict_auditor = FakeAuditor()
@@ -328,6 +322,12 @@ def test_pdf_ciktilari() -> None:
     revise(orch, "pdf denemesi ekle")
     s.record_article_decision("ONAYLANDI")
     exports = s.modified_document_exports
+    early = exports[0]["updated_pdf_filename"] if exports else None
+    check("07.12: onayda dosya yazılmaz, adlar hemen bilinir (çıktı indirmede üretilir)",
+          s.exports_dirty and bool(early) and not (s.exports_dir / early).exists())
+    s.ensure_exports()
+    exports = s.modified_document_exports
+    check("07.12: ensure_exports sonrası çıktılar güncel", not s.exports_dirty)
     pdf_name = exports[0]["updated_pdf_filename"] if exports else None
     check("PDF: onay sonrası güncel metin PDF'i üretilir", bool(pdf_name) and (s.exports_dir / pdf_name).exists())
     if pdf_name:
@@ -346,11 +346,178 @@ def test_pdf_ciktilari() -> None:
     check("PDF: son kontrol raporu cetvel dosyasını verir", bool(rep.get("comparison_pdf_filename")))
 
 
+def test_0712() -> None:
+    """07.12.2026 inceleme bulguları: domino komutu, kilitli madde, ana madde reddi, proje açılışı, rapor boyutu."""
+    from src.agents.session_state import DraftSessionManager as _DSM
+    from src.retrieval.hybrid_retriever import HybridRetriever
+
+    # 1) "Etkilenen maddeleri de düzelt" komutu kuyruğu silmez, onay düğmesiyle aynı işi yapar
+    p_id = "madde:odtu_lisans_m10"
+    orch = build()
+    orch._ensure_article_and_context_loaded(target_madde_id=p_id, search_query=p_id)  # noqa: SLF001
+    orch.session.apply_edit_for_article(p_id, "test", orch.session.get_original_version(p_id).draft_text + " [x]")
+    cls = TurnIntentClassificationResult(
+        turn_intent=SessionTurnIntentType.DOMINO_ETKILENENLERE_GEC, target_mevzuat="odtu_lisans",
+        target_madde_no="10", target_madde_id=p_id, kullanici_talimati_ozeti="domino",
+        requires_db_retrieval=False, confidence_score=1.0,
+    )
+    orch.intent_agent.classify_turn = lambda **_: cls
+    res = orch.process_turn("Tamam beğendim, etkilenen maddeleri de düzelt")
+    s = orch.session
+    dep_ids = [q.madde_id for q in s.cascade_queue]
+    check("07.12: domino komutu ana maddeyi onaylar", s.primary_approved and res["turn_action"] in ("PRIMARY_APPROVED", "ALL_COMPLETED"))
+    check("07.12: domino komutu bağlı madde kuyruğunu silmez", "madde:odtu_cift_anadal_m7" in dep_ids)
+    check("07.12: bağlı madde incelenmeden 'onaylandı' sayılmaz",
+          "madde:odtu_cift_anadal_m7" not in s.approved_articles and not s.is_all_cascade_completed())
+    res2 = orch.process_turn("Tamam beğendim, etkilenen maddeleri de düzelt")
+    check("07.12: ikinci domino komutu yalnızca bilgi verir", res2["turn_action"] == "INFO_RESPONSE" and len(s.cascade_queue) == len(dep_ids))
+
+    # 2) Kilitli (Kanun / YÖK) madde elle de değiştirilemez
+    orch2 = build()
+    orch2.session.open_article("madde:kanun_2547_m44")
+    try:
+        orch2.apply_manual_edit("Değiştirilmiş metin", "")
+        locked_ok = False
+    except ValueError:
+        locked_ok = True
+    check("07.12: kilitli madde elle düzenlenemez", locked_ok and len(orch2.session.version_stacks["madde:kanun_2547_m44"]) == 1)
+
+    # 3) Ana madde için 'orijinal hâlini koru' yok; çalışma bozulmaz
+    orch3 = build()
+    revise(orch3, "ana madde reddi denemesi")
+    try:
+        orch3.session.record_article_decision("ONAYLANMADI")
+        rej = False
+    except ValueError:
+        rej = True
+    check("07.12: ana madde reddi istenirse çalışma silinmez", rej and len(orch3.session.version_stacks[TARGET]) == 2)
+
+    # 4) Proje açılışı çıktıları baştan üretmez; çıktılar güncelse tekrar yazılmaz
+    orch3.session.record_article_decision("ONAYLANDI")
+    orch3.session.ensure_exports()
+    snap = orch3.session.export_session_snapshot()
+    s4 = _DSM(exports_dir=orch3.session.exports_dir)
+    s4.load_session_snapshot(snap)
+    check("07.12: güncel çıktılı proje açılınca dosyalar yeniden üretilmez", not s4.exports_dirty)
+    snap["exports_dirty"] = True
+    s5 = _DSM(exports_dir=orch3.session.exports_dir)
+    s5.load_session_snapshot(snap)
+    check("07.12: güncel olmayan çıktılar indirmede üretilmek üzere işaretlenir", s5.exports_dirty)
+
+    # 5) Son kontrol raporu yalnızca değişen maddeleri tutar (eskiden belge iki kez saklanıyordu)
+    rep = orch3.run_full_legislation_check()
+    docs = rep["modified_documents_preview"]
+    check("07.12: raporda belge maddeleri tekrar saklanmaz",
+          docs and all("articles" not in d and all(m.get("is_modified") for m in d["maddeler"]) for d in docs))
+    rep2 = orch3.run_full_legislation_check(reuse_final_review=True)
+    check("07.12: geçici madde onayında önceki son inceleme kullanılır", rep2["final_review"] is rep["final_review"])
+
+    # 6) Arama motoru ölçümleri iş parçacığına özel; sıralamada yayma kararı parametreyle verilir
+    import threading
+    r = HybridRetriever.__new__(HybridRetriever)
+    r._metrics_local = threading.local()
+    r.last_metrics = {"target_madde_id": "x"}
+    seen: List[Any] = []
+    t = threading.Thread(target=lambda: seen.append(dict(r.last_metrics)))
+    t.start(); t.join()
+    check("07.12: arama ölçümleri kullanıcılar (iş parçacıkları) arasında paylaşılmaz", seen == [{}])
+
+
+def test_hedef_adaylari() -> None:
+    """07.12.2026 (2. tur): belge/madde seçilmeden yazılan komutta hedef, arama adaylarından seçilir."""
+    M24, M34, KILITLI = "madde:odtu_lisans_m24", "madde:odtu_lisans_m34", "madde:kanun_2547_m44"
+
+    class RecLLM(FakeLLM):
+        def __init__(self) -> None:
+            super().__init__()
+            self.kwargs: Dict[str, Any] = {}
+
+        def generate_structured_output(self, **kwargs: Any) -> Any:
+            self.kwargs = kwargs
+            return super().generate_structured_output(**kwargs)
+
+    def cls_for(target: Any) -> TurnIntentClassificationResult:
+        return TurnIntentClassificationResult(
+            turn_intent=SessionTurnIntentType.YENI_MADDE_AC_VE_DUZENLE,
+            target_mevzuat=None, target_madde_no=None, target_madde_id=target,
+            kullanici_talimati_ozeti="x", requires_db_retrieval=True, confidence_score=0.8,
+        )
+
+    cands = [
+        {"madde_id": M24, "mevzuat_adi": "Lisans", "madde_no": "Madde 24", "madde_basligi": "Dersten çekilme",
+         "degistirilemez": False, "ozet": "Dersten çekilme işlemi onuncu hafta içinde yapılır"},
+        {"madde_id": KILITLI, "mevzuat_adi": "2547", "madde_no": "Madde 44", "madde_basligi": "Öğrenim süresi",
+         "degistirilemez": True, "ozet": "..."},
+    ]
+    msg = "dersten çekilme süresini onuncu haftanın sonuna kadar uzat"
+
+    agent = IntentLocatorAgent(llm_client=RecLLM(), retriever=FakeRetriever())
+    agent.llm_client.next_structured = cls_for(M24)
+    out = agent.classify_turn(msg, candidate_provider=lambda: cands)
+    check("Hedef: listedeki aday seçilirse kabul edilir", out.target_madde_id == M24, str(out.target_madde_id))
+    up = agent.llm_client.kwargs.get("user_prompt", "")
+    check("Hedef: adaylar prompt'a yazılır", M24 in up and "ARAMA İLE BULUNAN ADAY" in up)
+    check("Hedef: kilitli aday prompt'ta işaretlenir", "hedef seçilemez" in up)
+    check("Hedef: sınıflandırma düşünmesiz çalışır", agent.llm_client.kwargs.get("thinking") is False)
+
+    agent.llm_client.next_structured = cls_for(M34)
+    out = agent.classify_turn(msg, candidate_provider=lambda: cands)
+    check("Hedef: liste dışı tahmin reddedilir (yanlış madde sessizce düzenlenmez)", out.target_madde_id is None, str(out.target_madde_id))
+
+    agent.llm_client.next_structured = cls_for(KILITLI)
+    out = agent.classify_turn(msg, candidate_provider=lambda: cands)
+    check("Hedef: kilitli aday hedef olamaz", out.target_madde_id is None, str(out.target_madde_id))
+
+    agent.llm_client.next_structured = cls_for(M34)
+    out = agent.classify_turn("34. maddede çekilme süresini uzat", candidate_provider=lambda: cands)
+    check("Hedef: açık madde numarası liste dışında da geçerlidir", out.target_madde_id == M34, str(out.target_madde_id))
+
+    called: List[int] = []
+    out = agent.classify_turn("lisans yönetmeliği madde 24 çekilme süresini uzat",
+                              candidate_provider=lambda: called.append(1) or cands)
+    check("Hedef: belge + madde no yazılınca arama yapılmaz (hızlı yol)", out.target_madde_id == M24 and not called,
+          f"{out.target_madde_id} {called}")
+
+    # Orkestratör: arama yalnızca aktif madde ve seçili belge yokken yapılır; "hangi madde?" yanıtı aramayı tekrarlamaz
+    class CountRetriever(FakeRetriever):
+        n = 0
+
+        def retrieve(self, query_text: str, target_madde_id: Any = None, top_n: int = 5, **_: Any) -> List[Dict[str, Any]]:
+            CountRetriever.n += 1
+            return [{"madde_id": M24}, {"madde_id": KILITLI}, {"madde_id": M34}]
+
+    orch = build()
+    orch.retriever = CountRetriever()
+    seen: Dict[str, Any] = {}
+
+    def fake_classify(**kw: Any) -> TurnIntentClassificationResult:
+        prov = kw.get("candidate_provider")
+        seen["provider"] = prov
+        seen["cands"] = prov() if prov else None
+        return cls_for(None)
+
+    orch.intent_agent.classify_turn = fake_classify  # type: ignore[assignment]
+    orch.prepare_turn_target(msg)
+    check("Hedef: belge seçili değilken aday arama yapılır",
+          bool(seen["cands"]) and seen["cands"][0]["madde_id"] == M24 and "ozet" in seen["cands"][0])
+    res = orch.process_turn(msg)
+    names = [c["madde_id"] for c in res.get("target_candidates") or []]
+    check("Hedef: 'hangi madde?' yanıtı önbellekteki adayları kullanır (tek arama)", CountRetriever.n == 1, str(CountRetriever.n))
+    check("Hedef: önerilerde düzenlenebilir maddeler önce gelir", names[:2] == [M24, M34], str(names))
+
+    orch2 = build()
+    orch2.retriever = CountRetriever()
+    orch2.intent_agent.classify_turn = fake_classify  # type: ignore[assignment]
+    orch2.session.select_document("mevzuat:odtu_lisans_yonetmeligi")
+    orch2.prepare_turn_target(msg)
+    check("Hedef: belge seçiliyken aday araması yapılmaz (belgenin madde listesi yeterli)", seen["provider"] is None)
+
+
 def main() -> None:
     print("=" * 80)
     print("KOD İNCELEME BULGULARI (H) — LLM'SİZ REGRESYON TESTİ")
     print("=" * 80)
-    for fn in (test_h1, test_h3_h16, test_h4, test_h6_h11, test_h9_h10, test_h2, test_h5_h7, test_h12_h15_h19_h22, test_pdf_ciktilari):
+    for fn in (test_h1, test_h3_h16, test_h4, test_h6_h11, test_h9_h10, test_h2, test_h5_h7, test_h12_h15_h19_h22, test_pdf_ciktilari, test_0712, test_hedef_adaylari):
         print(f"\n{fn.__name__}")
         fn()
     failed = [n for n, ok in results if not ok]

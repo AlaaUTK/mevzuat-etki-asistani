@@ -36,8 +36,8 @@ from src.agents.llm_client import EvrenLLMClient
 from src.agents.session_state import DraftSessionManager
 from src.agents.stateful_orchestrator import StatefulMevzuatOrchestrator
 from src.ingestion.document_context_loader import DocumentContextLoader, corpus_document_index
+from src.retrieval import citation_graph
 from src.retrieval.hybrid_retriever import HybridRetriever
-from src.retrieval.impact_scorer import ImpactScorer
 
 logger = logging.getLogger("mevzuat.workspace")
 
@@ -64,7 +64,6 @@ class UserWorkspace:
         user: Dict[str, Any],
         doc_loader: DocumentContextLoader,
         retriever: HybridRetriever,
-        impact_scorer: ImpactScorer,
         full_graph_data: Dict[str, Any],
         doc_index: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> None:
@@ -98,7 +97,6 @@ class UserWorkspace:
             session_manager=session,
             llm_client=EvrenLLMClient(),
             retriever=retriever,
-            impact_scorer=impact_scorer,
         )
         self.full_graph_data = full_graph_data
         self.chat_agent = MevzuatChatAgent(retriever=retriever, llm_client=EvrenLLMClient(), doc_index=doc_index)
@@ -117,6 +115,56 @@ class UserWorkspace:
         self.current_project_id: Optional[str] = None
         self.project_origin: str = "Yeni proje"
         self.audit_logs = self._load_logs()
+        self._sweep_orphan_exports()
+
+    # ------------------------------------------------------------------
+    # Çıktı klasörü temizliği (07.12.2026)
+    # ------------------------------------------------------------------
+    def _sweep_orphan_exports(self) -> None:
+        """
+        Hiçbir projeye ait olmayan Word/PDF çıktılarını siler (silinmiş projeler, eski sürümün
+        kalıntıları). Çıktılar her zaman proje verisinden yeniden üretilebildiği için kayıp olmaz;
+        eskiden klasör hiç temizlenmiyordu (bir kullanıcıda 62 MB birikmişti). Çalışma alanı oluşurken
+        masada açık bir çalışma olmadığından yalnızca kayıtlı projelerin etiketleri korunur.
+        """
+        try:
+            tags = self.projects.export_tags()
+            removed = 0
+            for f in self.exports_dir.iterdir():
+                if f.is_file() and f.suffix.lower() in (".docx", ".pdf") and not any(t in f.name for t in tags):
+                    f.unlink()
+                    removed += 1
+            if removed:
+                logger.info("Kullanıcı %s: projesiz %d çıktı dosyası silindi", self.user.get("id"), removed)
+        except OSError:
+            logger.exception("Çıktı klasörü temizlenemedi (kullanıcı %s)", self.user.get("id"))
+
+    def _remove_exports_with_tag(self, tag: Optional[str]) -> None:
+        if not tag:
+            return
+        for f in self.exports_dir.glob(f"*{tag}*"):
+            try:
+                f.unlink()
+            except OSError:
+                logger.warning("Çıktı dosyası silinemedi: %s", f.name)
+
+    def resolve_export(self, filename: str) -> Optional[Path]:
+        """
+        İndirilecek dosyayı hazırlar: çıktılar güncel değilse şimdi üretilir (her kararda değil,
+        yalnızca indirmede). Kilitli dosya yüzünden farklı adla kaydedildiyse gerçek ad kullanılır.
+        """
+        safe = Path(filename).name  # dizin gezinmesine (../) karşı koruma
+        session = self.session
+        current = {Path(p).name for p in (session.consolidated_docx_path, session.comparison_pdf_path) if p}
+        for d in session.modified_document_exports:
+            current |= {n for n in (d.get("full_docx_filename"), d.get("updated_pdf_filename")) if n}
+        if safe in current:
+            if session.exports_dirty:
+                session.ensure_exports()
+                self.autosave()  # "çıktılar güncel" bilgisi projeye yazılsın; tekrar açılışta yeniden üretilmez
+            safe = session.resolve_export_name(safe)
+        path = self.exports_dir / safe
+        return path if path.exists() else None
 
     # ------------------------------------------------------------------
     # İşlem geçmişi (kalıcı, kullanıcıya özel)
@@ -225,13 +273,21 @@ class UserWorkspace:
         s = self.session
         return bool(s.active_madde_id or s.primary_madde_id or s.preselected_madde_id or s.selected_mevzuat_id)
 
-    def new_project(self, origin: str = "Yeni proje", conversation_id: Optional[str] = None) -> Dict[str, Any]:
-        """Açık projeyi kaydeder, masayı boşaltır ve yeni kimlikli bir proje açar."""
+    def new_project(
+        self, origin: str = "Yeni proje", conversation_id: Optional[str] = None, lazy: bool = False
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Açık projeyi kaydeder, masayı boşaltır ve yeni bir proje başlatır.
+        lazy=True (07.12.2026): proje kimliği hemen verilmez; ilk iş yapıldığında (belge/madde seçimi)
+        autosave projeyi oluşturur. Eskiden "Yeni proje"ye basıp vazgeçmek boş projeler bırakıyordu.
+        """
         self.autosave()
         self.reset()
+        self.project_origin = origin
+        if lazy:
+            return None
         info = self.projects.create(origin=origin, conversation_id=conversation_id)
         self.current_project_id = info["project_id"]
-        self.project_origin = origin
         return info
 
     def autosave(self) -> None:
@@ -296,7 +352,9 @@ class UserWorkspace:
         return self.projects.rename(project_id, name)
 
     def delete_project(self, project_id: str) -> None:
+        tag = self.projects.export_tag_of(project_id)
         self.projects.delete(project_id)
+        self._remove_exports_with_tag(tag)
         if project_id == self.current_project_id:
             # Açık proje silindiyse masa da temizlenir
             self.reset()
@@ -624,11 +682,8 @@ class UserWorkspace:
             else None
         )
 
-        consolidated_filename = None
-        if session.consolidated_docx_path:
-            cp = Path(session.consolidated_docx_path)
-            if cp.exists():
-                consolidated_filename = cp.name
+        # Çıktı adları dosya üretilmeden bilinir; dosyalar ilk indirmede üretilir (resolve_export)
+        consolidated_filename = Path(session.consolidated_docx_path).name if session.consolidated_docx_path else None
 
         selected_doc_id = session.selected_mevzuat_id
         selected_doc_view = (
@@ -701,11 +756,7 @@ class UserWorkspace:
             "last_turn": self.serialize_turn_result(self.last_turn_result),
             "docx_filename": consolidated_filename,
             "modified_document_exports": session.modified_document_exports,
-            "comparison_pdf_filename": (
-                Path(session.comparison_pdf_path).name
-                if session.comparison_pdf_path and Path(session.comparison_pdf_path).exists()
-                else None
-            ),
+            "comparison_pdf_filename": Path(session.comparison_pdf_path).name if session.comparison_pdf_path else None,
             "chat_history": self.chat_history[-60:],
             "audit_logs": self.audit_logs[:200],
         }
@@ -719,12 +770,9 @@ class WorkspaceRegistry:
         self._workspaces: Dict[int, UserWorkspace] = {}
         self.doc_loader = DocumentContextLoader()
         self.retriever = HybridRetriever()
-        self.impact_scorer = ImpactScorer()
         self.full_graph_data = build_full_corpus_graph_data(self.doc_loader)
         self.doc_index = corpus_document_index()
-        self.edge_count = len(
-            StatefulMevzuatOrchestrator._load_local_graph_edges()  # noqa: SLF001 - salt okunur yardımcı
-        )
+        self.edge_count = len(citation_graph.all_edges())
 
     def get(self, user: Dict[str, Any]) -> UserWorkspace:
         uid = int(user["id"])
@@ -735,7 +783,6 @@ class WorkspaceRegistry:
                     user=user,
                     doc_loader=self.doc_loader,
                     retriever=self.retriever,
-                    impact_scorer=self.impact_scorer,
                     full_graph_data=self.full_graph_data,
                     doc_index=self.doc_index,
                 )

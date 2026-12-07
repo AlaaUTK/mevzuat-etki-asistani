@@ -5,7 +5,7 @@ Durum Bilgili (Stateful), Versiyon Hafızalı ve Çok Turlu Ana Orkestratör
 
 Yönetilen Diyalog Akışları (`process_turn`):
   1. `YENI_MADDE_AC_VE_DUZENLE` : Hedef maddeyi ve yarı şeffaf komşu maddeleri yükler,
-     SurrealDB + Reranker + Domino Etki bağlamını önbelleğe alır, Kırmızı Duvar denetiminden
+     atıf grafı bağlamını ve domino etkisini önbelleğe alır, Kırmızı Duvar denetiminden
      geçerse `v1` taslağını üretir.
   2. `AKTIF_TASLAGI_REVIZE_ET`  : Önbellekteki bağlamı kullanarak (veritabanına tekrar gitmeden)
      son aktif taslak (`v_n`) üzerine yeni düzenlemeyi uygular (`v_{n+1}`). Eğer ara adımda
@@ -20,7 +20,6 @@ Yönetilen Diyalog Akışları (`process_turn`):
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from pathlib import Path
@@ -37,8 +36,9 @@ from src.agents.llm_client import EvrenLLMClient
 from src.agents.schemas import ConflictLevel, SessionTurnIntentType
 from src.agents.session_state import DraftSessionManager
 from src.ingestion.document_context_loader import is_locked_article
+from src.retrieval import citation_graph
 from src.retrieval.hybrid_retriever import HybridRetriever
-from src.retrieval.impact_scorer import ImpactScorer
+from src.retrieval.impact_rules import RELATION_WEIGHTS, classify_impact_level, is_procedural_change
 from src.utils.diff_engine import generate_split_diff_html, get_diff_statistics
 from src.utils.docx_exporter import (
     export_comparison_table,
@@ -75,16 +75,13 @@ class StatefulMevzuatOrchestrator:
         session_manager: Optional[DraftSessionManager] = None,
         llm_client: Optional[EvrenLLMClient] = None,
         retriever: Optional[HybridRetriever] = None,
-        impact_scorer: Optional[ImpactScorer] = None,
     ) -> None:
         self._owns_llm = llm_client is None
         self._owns_retriever = retriever is None
-        self._owns_impact = impact_scorer is None
 
         self.session = session_manager or DraftSessionManager()
         self.llm_client = llm_client or EvrenLLMClient()
         self.retriever = retriever or HybridRetriever()
-        self.impact_scorer = impact_scorer or ImpactScorer()
 
         self.intent_agent = IntentLocatorAgent(
             llm_client=self.llm_client, retriever=self.retriever
@@ -93,18 +90,14 @@ class StatefulMevzuatOrchestrator:
         self.advisor_agent = InteractiveAdvisorAgent(llm_client=self.llm_client)
         self.drafter_agent = LegalDrafterAgent(llm_client=self.llm_client)
         self.triage_agent = CascadeTriageAgent(llm_client=self.llm_client)
-        self.local_graph_edges: List[Dict[str, Any]] = self._load_local_graph_edges()
         self._prepared_turn_cache: Optional[tuple[str, Any, float]] = None
+        # 07.12.2026: hedef bulmada aranan aday maddeler (mesaj, adaylar); "hangi madde?" yanıtında yeniden kullanılır
+        self._target_candidates_cache: Optional[tuple[str, List[Dict[str, Any]]]] = None
 
-    @staticmethod
-    def _load_local_graph_edges() -> List[Dict[str, Any]]:
-        cpath = Path(__file__).resolve().parents[2] / "data" / "processed" / "citations_graph.json"
-        if not cpath.exists():
-            return []
-        try:
-            return json.loads(cpath.read_text(encoding="utf-8")).get("edges", [])
-        except Exception:
-            return []
+    @property
+    def local_graph_edges(self) -> List[Dict[str, Any]]:
+        """Atıf grafının bütün kenarları (süreç başına bir kez yüklenir, kullanıcılar arasında ortak)."""
+        return citation_graph.all_edges()
 
     def _build_selected_doc_summary(self, mevzuat_id: Optional[str]) -> Optional[str]:
         if not mevzuat_id:
@@ -149,17 +142,13 @@ class StatefulMevzuatOrchestrator:
         _add_article(target_madde_id, "target_self")
 
         # 2. Doğrudan ve 2. derece üst normlar (target -> üst norm -> en üst norm)
-        direct_uppers: List[tuple[str, str]] = []
-        for e in self.local_graph_edges:
-            if e.get("kaynak_madde_id") == target_madde_id:
-                direct_uppers.append((e["hedef_madde_id"], e.get("iliski_tipi", "DAYANAK_ALIR")))
-
-        for up_id, rel in direct_uppers:
-            _add_article(up_id, "graph_upper_norm", rel)
-            for e2 in self.local_graph_edges:
+        for e in citation_graph.out_edges(target_madde_id):
+            up_id = e["hedef_madde_id"]
+            _add_article(up_id, "graph_upper_norm", e.get("iliski_tipi", "DAYANAK_ALIR"))
+            for e2 in citation_graph.out_edges(up_id):
                 # 2. derecede yalnızca daha üst belgeye giden atıflar izlenir; üst normun kendi
                 # içindeki madde atıfları (örn. 2547 m.44 -> m.36) bağlamı gereksiz şişirir.
-                if e2.get("kaynak_madde_id") == up_id and e2.get("yon", "ust_norma") != "belge_ici":
+                if e2.get("yon", "ust_norma") != "belge_ici":
                     _add_article(
                         e2["hedef_madde_id"],
                         "graph_upper_norm",
@@ -167,13 +156,12 @@ class StatefulMevzuatOrchestrator:
                     )
 
         # 3. Doğrudan bağımlı alt normlar (alt norm -> target)
-        for e in self.local_graph_edges:
-            if e.get("hedef_madde_id") == target_madde_id:
-                _add_article(
-                    e["kaynak_madde_id"],
-                    "graph_dependent",
-                    e.get("iliski_tipi", "DAYANAK_ALIR"),
-                )
+        for e in citation_graph.in_edges(target_madde_id):
+            _add_article(
+                e["kaynak_madde_id"],
+                "graph_dependent",
+                e.get("iliski_tipi", "DAYANAK_ALIR"),
+            )
 
         # 4. Konu bazlı emredici üst norm güvencesi (Kanun 2547 & YÖK Yönetmeliği)
         low_q = f"{target_madde_id} {search_query}".lower()
@@ -207,8 +195,6 @@ class StatefulMevzuatOrchestrator:
         return context_list
 
     def close(self) -> None:
-        if self._owns_impact:
-            self.impact_scorer.close()
         if self._owns_retriever:
             self.retriever.close()
         if self._owns_llm:
@@ -237,6 +223,73 @@ class StatefulMevzuatOrchestrator:
             return madde_id
         return None
 
+    TARGET_CANDIDATE_LIMIT = 8
+
+    def _search_target_candidates(self, user_message: str) -> List[Dict[str, Any]]:
+        """
+        07.12.2026: Aktif madde ve seçili belge yokken hedef bulma ajanına verilecek aday maddeler.
+        Eskiden ajan madde numarasını ezberden tahmin ediyordu (ör. dersten çekilme komutu Lisans m.34'e
+        yazılıyordu). Arama (embedding + rerank) ~2 sn sürer; sonuç "hangi madde?" yanıtında da kullanılır.
+        """
+        key = user_message.strip()
+        if self._target_candidates_cache and self._target_candidates_cache[0] == key:
+            return self._target_candidates_cache[1]
+        try:
+            hits = self.retriever.retrieve(query_text=key, top_n=self.TARGET_CANDIDATE_LIMIT)
+        except Exception:  # arama servisi erişilemezse ajan aday listesi olmadan çalışır
+            hits = []
+        candidates: List[Dict[str, Any]] = []
+        for h in hits:
+            m_id = h.get("madde_id")
+            art = self.session.doc_loader.get_article(m_id) if m_id else None
+            if not art or any(c["madde_id"] == m_id for c in candidates):
+                continue
+            metin = " ".join((art.get("tam_metin") or "").split())
+            candidates.append(
+                {
+                    "madde_id": m_id,
+                    "mevzuat_adi": art.get("mevzuat_adi", ""),
+                    "madde_no": art.get("madde_no", ""),
+                    "madde_basligi": art.get("madde_basligi", ""),
+                    "degistirilemez": is_locked_article(m_id),
+                    "ozet": metin[:160],
+                }
+            )
+        self._target_candidates_cache = (key, candidates)
+        return candidates
+
+    def _classify_user_turn(
+        self,
+        user_message: str,
+        active_id: Optional[str],
+        active_ver_label: str,
+        selected_doc_id: Optional[str],
+    ) -> tuple[Any, float]:
+        """prepare_turn_target ve process_turn'ün ortak niyet sınıflandırması."""
+        selected_doc_summary = (
+            self._build_selected_doc_summary(selected_doc_id)
+            if not active_id and selected_doc_id
+            else None
+        )
+        candidate_provider = (
+            (lambda: self._search_target_candidates(user_message))
+            if not active_id and not selected_doc_id
+            else None
+        )
+        turn_cls = self.intent_agent.classify_turn(
+            user_text=user_message,
+            active_madde_id=active_id,
+            active_version_label=active_ver_label,
+            recent_instructions=self._get_recent_instructions(active_id),
+            selected_mevzuat_id=selected_doc_id,
+            selected_doc_articles_summary=selected_doc_summary,
+            candidate_provider=candidate_provider,
+        )
+        intent_latency_ms = round(
+            float(self.intent_agent.last_diagnostics.get("llm_latency_ms", 0.0)), 2
+        )
+        return turn_cls, intent_latency_ms
+
     def _target_needed_response(
         self,
         user_message: str,
@@ -248,29 +301,13 @@ class StatefulMevzuatOrchestrator:
         H6: Komutun hangi maddeye ait olduğu belirlenemediğinde hiçbir madde açılmaz;
         kullanıcıya hangi maddeyi kastettiği sorulur ve arama ile bulunan aday maddeler önerilir.
         """
-        candidates: List[Dict[str, Any]] = []
-        try:
-            hits = self.retriever.retrieve(
-                query_text=turn_cls.kullanici_talimati_ozeti or user_message, top_n=5
-            )
-        except Exception:  # arama servisi erişilemezse soru yine de sorulur
-            hits = []
-        for h in hits:
-            m_id = h.get("madde_id")
-            art = self.session.doc_loader.get_article(m_id) if m_id else None
-            if not art or any(c["madde_id"] == m_id for c in candidates):
-                continue
-            candidates.append(
-                {
-                    "madde_id": m_id,
-                    "mevzuat_adi": art.get("mevzuat_adi", ""),
-                    "madde_no": art.get("madde_no", ""),
-                    "madde_basligi": art.get("madde_basligi", ""),
-                    "degistirilemez": is_locked_article(m_id),
-                }
-            )
-            if len(candidates) >= 3:
-                break
+        # 07.12.2026: hedef bulmada yapılan arama varsa yeniden kullanılır (ikinci embedding+rerank yok).
+        # Düzenlenebilir maddeler önce gösterilir; kilitli üst normlar hedef olamaz.
+        found = self._search_target_candidates(user_message)
+        candidates = [
+            {k: c[k] for k in ("madde_id", "mevzuat_adi", "madde_no", "madde_basligi", "degistirilemez")}
+            for c in sorted(found, key=lambda c: c["degistirilemez"])
+        ][:3]
 
         msg = (
             "Komutunuzun hangi maddeye uygulanacağını belirleyemedim, bu yüzden hiçbir madde değiştirilmedi. "
@@ -401,48 +438,42 @@ class StatefulMevzuatOrchestrator:
     ) -> Dict[str, Any]:
         """
         Hafızadaki yerel `local_graph_edges` (91 kenar) ve `doc_loader` (390 madde) üzerinden
-        uzak SurrealDB HTTP çağrısı beklemeden (<0.2 ms) 1. ve 2. derece Domino Etki
+        uzak bir servise gitmeden (<0.2 ms) 1. ve 2. derece Domino Etki
         Puanını ve etkilenen alt maddeleri birebir aynı ağırlık kurallarıyla hesaplar.
         """
-        weights = {
-            "SURE_VEYA_SAYI_BAGLAR": 25,
-            "DAYANAK_ALIR": 15,
-            "USUL_BELIRLER": 10,
-            "ISTISNA_GETIRIR": 10,
-        }
-        is_proc = ImpactScorer._is_procedural_change(change_description)
+        weights = RELATION_WEIGHTS
+        is_proc = is_procedural_change(change_description)
 
         deg1_items: List[Dict[str, Any]] = []
         deg1_ids: set[str] = set()
         raw_score = 0.0
         rev_list: List[str] = []
 
-        for e in self.local_graph_edges:
-            if e.get("hedef_madde_id") == target_madde_id:
-                src_id = e["kaynak_madde_id"]
-                if src_id == target_madde_id or src_id in deg1_ids:
-                    continue
-                deg1_ids.add(src_id)
-                rel = e.get("iliski_tipi", "DAYANAK_ALIR")
-                art = self.session.doc_loader.get_article(src_id) or {}
-                w = 10 if (is_proc and rel == "SURE_VEYA_SAYI_BAGLAR") else weights.get(rel, 10)
-                raw_score += w * 1.0
-                item = {
-                    "madde_id": src_id,
-                    "madde_no": art.get("madde_no", ""),
-                    "madde_basligi": art.get("madde_basligi", ""),
-                    "mevzuat_adi": art.get("mevzuat_adi", ""),
-                    "norm_seviyesi": art.get("norm_seviyesi", 4),
-                    "norm_turu": art.get("norm_turu", ""),
-                    "iliski_tipi": rel,
-                    "aciklama": e.get("aciklama", ""),
-                    "degree": 1,
-                    "katki_puani": float(w),
-                }
-                deg1_items.append(item)
-                rev_list.append(
-                    f"[1. Derece - {rel}] {item['mevzuat_adi']} | {item['madde_no']} - {item['madde_basligi']} ({src_id})"
-                )
+        for e in citation_graph.in_edges(target_madde_id):
+            src_id = e["kaynak_madde_id"]
+            if src_id == target_madde_id or src_id in deg1_ids:
+                continue
+            deg1_ids.add(src_id)
+            rel = e.get("iliski_tipi", "DAYANAK_ALIR")
+            art = self.session.doc_loader.get_article(src_id) or {}
+            w = 10 if (is_proc and rel == "SURE_VEYA_SAYI_BAGLAR") else weights.get(rel, 10)
+            raw_score += w * 1.0
+            item = {
+                "madde_id": src_id,
+                "madde_no": art.get("madde_no", ""),
+                "madde_basligi": art.get("madde_basligi", ""),
+                "mevzuat_adi": art.get("mevzuat_adi", ""),
+                "norm_seviyesi": art.get("norm_seviyesi", 4),
+                "norm_turu": art.get("norm_turu", ""),
+                "iliski_tipi": rel,
+                "aciklama": e.get("aciklama", ""),
+                "degree": 1,
+                "katki_puani": float(w),
+            }
+            deg1_items.append(item)
+            rev_list.append(
+                f"[1. Derece - {rel}] {item['mevzuat_adi']} | {item['madde_no']} - {item['madde_basligi']} ({src_id})"
+            )
 
         deg2_items: List[Dict[str, Any]] = []
         deg2_ids: set[str] = set()
@@ -474,7 +505,7 @@ class StatefulMevzuatOrchestrator:
                 )
 
         final_score = int(round(min(raw_score, 100.0)))
-        lvl = ImpactScorer._classify_impact_level(final_score).value
+        lvl = classify_impact_level(final_score).value
         return {
             "target_madde_id": target_madde_id,
             "impact_score": final_score,
@@ -495,7 +526,7 @@ class StatefulMevzuatOrchestrator:
     ) -> Dict[str, Any]:
         """
         Madde henüz açılmamışsa veya önbellekte bağlamı yoksa yerel graf bağlamını (<1 ms)
-        ve yerel ImpactScorer'ı (<0.2 ms) çalıştırıp `self.session` içine kaydeder.
+        ve yerel atıf grafiği etki hesabını (<0.2 ms) çalıştırıp `self.session` içine kaydeder.
         """
         if self.session.active_madde_id != target_madde_id:
             self.session.open_article(target_madde_id, neighbor_count=2)
@@ -550,23 +581,8 @@ class StatefulMevzuatOrchestrator:
             if (effective_active_id and effective_active_id in self.session.version_stacks)
             else "v0 (Orijinal)"
         )
-        recent_history = self._get_recent_instructions(effective_active_id)
-        selected_doc_summary = (
-            self._build_selected_doc_summary(selected_doc_id)
-            if not effective_active_id and selected_doc_id
-            else None
-        )
-
-        turn_cls = self.intent_agent.classify_turn(
-            user_text=user_message,
-            active_madde_id=effective_active_id,
-            active_version_label=active_ver_label,
-            recent_instructions=recent_history,
-            selected_mevzuat_id=selected_doc_id,
-            selected_doc_articles_summary=selected_doc_summary,
-        )
-        intent_latency_ms = round(
-            float(self.intent_agent.last_diagnostics.get("llm_latency_ms", 0.0)), 2
+        turn_cls, intent_latency_ms = self._classify_user_turn(
+            user_message, effective_active_id, active_ver_label, selected_doc_id
         )
         self._prepared_turn_cache = (user_message.strip(), turn_cls, intent_latency_ms)
 
@@ -583,6 +599,49 @@ class StatefulMevzuatOrchestrator:
             "target_madde_id": self.session.active_madde_id or target_id,
             "turn_intent": turn_cls.turn_intent.value,
             "is_fast_undo": is_fast_undo,
+        }
+
+    def _domino_command_response(self, turn_cls: Any, t_start: float, intent_latency_ms: float) -> Dict[str, Any]:
+        """Sohbet benzeri "etkilenen maddeleri de düzelt" komutu: ana maddeyi onaylar ya da durumu bildirir."""
+        s = self.session
+        active_id = s.active_madde_id
+        needs_adaptation: Optional[str] = None
+        if s.primary_approved:
+            pending = sum(1 for q in s.cascade_queue if q.status not in ("ONAYLANDI", "ONAYLANMADI"))
+            action = "INFO_RESPONSE"
+            msg = (
+                "Ana madde zaten onaylandı. Bağlı maddeler listede; "
+                + (f"{pending} madde kararınızı bekliyor." if pending else "hepsi için karar verildi.")
+            )
+        elif active_id and active_id == (s.primary_madde_id or active_id) and s.article_changed(active_id):
+            dec = s.record_article_decision("ONAYLANDI")  # Kırmızı Duvar'daki metin için ValueError fırlatır
+            needs_adaptation = dec.get("needs_llm_adaptation_for")
+            action = dec["action"]
+            msg = dec["message"] + (
+                " Bağlı maddeler için uyum taslakları otomatik hazırlanıyor." if s.cascade_queue else ""
+            )
+        else:
+            action = "INFO_RESPONSE"
+            msg = (
+                "Bağlı maddelere geçmek için önce ana maddede bir değişiklik yapıp onaylamanız gerekir. "
+                "Onaydan sonra etkilenen maddeler otomatik listelenir."
+            )
+        cached = (s.get_cached_context(s.primary_madde_id) if s.primary_madde_id else None) or {}
+        return {
+            "turn_action": action,
+            "turn_classification": turn_cls.model_dump(mode="json"),
+            "status_message": msg,
+            "needs_llm_adaptation_for": needs_adaptation,
+            "comparison_view": s.get_active_comparison_view() if s.active_madde_id else None,
+            "impact_analysis": cached.get("impact_analysis") or {},
+            "conflict_report": None,
+            "advisor_response": None,
+            "draft_output": None,
+            "docx_path": s.consolidated_docx_path,
+            "metrics": {
+                "intent_llm_latency_ms": intent_latency_ms,
+                "total_turn_latency_ms": round((time.perf_counter() - t_start) * 1000, 2),
+            },
         }
 
     def process_turn(
@@ -605,29 +664,15 @@ class StatefulMevzuatOrchestrator:
             if (active_id and active_id in self.session.version_stacks)
             else "v0 (Orijinal)"
         )
-        recent_history = self._get_recent_instructions(active_id)
-
         # Eğer `prepare_turn_target` az önce bu mesaj için çalıştıysa tekrar sınıflandırma yapma
         if self._prepared_turn_cache and self._prepared_turn_cache[0] == user_message.strip():
             _, turn_cls, intent_latency_ms = self._prepared_turn_cache
             self._prepared_turn_cache = None
         else:
-            selected_doc_summary = (
-                self._build_selected_doc_summary(selected_doc_id)
-                if not active_id and selected_doc_id
-                else None
+            turn_cls, intent_latency_ms = self._classify_user_turn(
+                user_message, active_id, active_ver_label, selected_doc_id
             )
-            turn_cls = self.intent_agent.classify_turn(
-                user_text=user_message,
-                active_madde_id=active_id,
-                active_version_label=active_ver_label,
-                recent_instructions=recent_history,
-                selected_mevzuat_id=selected_doc_id,
-                selected_doc_articles_summary=selected_doc_summary,
-            )
-            intent_latency_ms = round(
-                float(self.intent_agent.last_diagnostics.get("llm_latency_ms", 0.0)), 2
-            )
+        recent_history = self._get_recent_instructions(active_id)
 
         # ---------------------------------------------------------------------
         # DURUM 1: GERİ ALMA (UNDO) — "Beğenmedim, bir önceki haline getir" veya "2 düzenleme öncesine git"
@@ -656,150 +701,14 @@ class StatefulMevzuatOrchestrator:
             }
 
         # ---------------------------------------------------------------------
-        # DURUM 2: DOMİNO GEÇİŞİ — "Bu düzenlemeyi beğendim, etkilenen maddeleri de düzelt"
+        # DURUM 2: DOMİNO KOMUTU — "Bu düzenlemeyi beğendim, etkilenen maddeleri de düzelt"
+        # 07.12.2026: Eski yol kuyruğu ikinci kez (eski bir fonksiyonla) kuruyor, o an açık olan bağlı
+        # maddeyi ana madde sanıp kuyruğu siliyor ve projeyi "tamamlandı" gösteriyordu. Artık komut,
+        # "Düzenlemeyi onayla" düğmesiyle aynı işi yapar; uyum taslakları her zamanki gibi arka planda
+        # (ön eleme + /api/adapt_cascade_article) hazırlanır.
         # ---------------------------------------------------------------------
         if turn_cls.turn_intent == SessionTurnIntentType.DOMINO_ETKILENENLERE_GEC:
-            parent_id = self.session.primary_madde_id or self.session.active_madde_id
-            parent_ver = self.session.get_current_version(parent_id) if parent_id else None
-            parent_doc = (
-                self.session.doc_loader.get_article(parent_id) if parent_id else {}
-            )
-
-            # Kuyruk henüz başlamamışsa ana maddeyi onayla (birleşik docx'e yaz) ve kuyruğu başlat
-            if not self.session.cascade_queue or self.session.cascade_active_pos < 0:
-                if self.session.active_madde_id == parent_id:
-                    self.session.record_article_decision("ONAYLANDI")
-                next_cascade = self.session.approve_current_and_start_cascade()
-            else:
-                curr_pos = self.session.cascade_active_pos
-                curr_item = (
-                    self.session.cascade_queue[curr_pos]
-                    if 0 <= curr_pos < len(self.session.cascade_queue)
-                    else None
-                )
-                curr_stack = (
-                    self.session.version_stacks.get(curr_item.madde_id, [])
-                    if curr_item
-                    else []
-                )
-                # Eğer mevcut kuyruk öğesinde henüz v1 üretilmemişse (örn. önceki deneme yarıda kaldıysa) onu tamamla
-                if curr_item and len(curr_stack) <= 1:
-                    next_cascade = curr_item
-                    self.session.open_article(curr_item.madde_id, neighbor_count=2)
-                else:
-                    next_cascade = self.session.advance_cascade_queue()
-
-            if not next_cascade:
-                comp_view = self.session.get_active_comparison_view()
-                total_ms = round((time.perf_counter() - t_start) * 1000, 2)
-                return {
-                    "turn_action": "CASCADE_COMPLETED",
-                    "turn_classification": turn_cls.model_dump(mode="json"),
-                    "status_message": "Etkilenen tüm alt maddelerin düzenlemesi tamamlandı ve onaylandı.",
-                    "comparison_view": comp_view,
-                    "impact_analysis": {},
-                    "conflict_report": None,
-                    "advisor_response": None,
-                    "draft_output": None,
-                    "docx_path": None,
-                    "metrics": {"total_turn_latency_ms": total_ms},
-                }
-
-            # Yeni açılan etkilenen alt madde için gereksiz uzak vektör/reranker araması yapmadan
-            # doğrudan onaylanan üst madde bağlamıyla hızlı intibak taslağı (v1) üret
-            cascade_target_id = next_cascade.madde_id
-            if self.session.active_madde_id != cascade_target_id:
-                self.session.open_article(cascade_target_id, neighbor_count=2)
-
-            cascade_instruction = (
-                f"Üst norm konumundaki {parent_doc.get('mevzuat_adi', '')} {parent_doc.get('madde_no', '')} "
-                f"hükmünde yapılan şu değişikliğe uyum (intibak) sağlayacak şekilde bu maddeyi güncelle:\n"
-                f"Onaylanan Üst Madde Yeni Metni: \"{parent_ver.draft_text if parent_ver else ''}\""
-            )
-
-            parent_context_list = []
-            if parent_doc:
-                parent_ctx = dict(parent_doc)
-                if parent_ver:
-                    parent_ctx["tam_metin"] = parent_ver.draft_text
-                parent_context_list.append(parent_ctx)
-
-            cached_cascade = self.session.get_cached_context(cascade_target_id)
-            if cached_cascade is None:
-                impact_data = self._calculate_fast_local_impact(
-                    target_madde_id=cascade_target_id,
-                    change_description=cascade_instruction,
-                )
-                self.session.cache_retrieval_context(
-                    madde_id=cascade_target_id,
-                    context_articles=parent_context_list,
-                    impact_analysis=impact_data,
-                )
-                ctx_bundle = {
-                    "context_articles": parent_context_list,
-                    "impact_analysis": impact_data,
-                }
-            else:
-                ctx_bundle = cached_cascade
-
-            cascade_comp = self.session.get_active_comparison_view()
-            cascade_target_art = dict(cascade_comp["document_bundle"]["target_article"])
-            cascade_target_art["mevzuat_adi"] = cascade_comp["document_bundle"]["mevzuat_adi"]
-            orig_cascade_text = cascade_comp["original_version"].draft_text
-
-            draft_out = self.drafter_agent.draft_incremental(
-                user_instruction=cascade_instruction,
-                target_madde=cascade_target_art,
-                current_draft_text=orig_cascade_text,
-                current_version_label="v0 (Orijinal)",
-                previous_edit_history=[],
-                context_maddeler=ctx_bundle["context_articles"],
-                impact_analysis=ctx_bundle["impact_analysis"],
-            )
-            # H2: intibak taslağı da üst norm denetiminden geçer
-            cascade_report = self.audit_cascade_draft(
-                {
-                    "cascade_target_id": cascade_target_id,
-                    "parent_id": parent_id,
-                    "orig_text": orig_cascade_text,
-                    "cascade_instruction": cascade_instruction,
-                    "ctx_bundle": ctx_bundle,
-                },
-                draft_out,
-            )
-            self.session.apply_edit(
-                user_instruction=f"[Domino İntibak - {parent_id}] Üst madde değişikliğine uyumlaştırıldı.",
-                new_draft_text=draft_out.onerilen_metin,
-                rationale=draft_out.degisiklik_gerekcesi,
-                conflict_report=cascade_report,
-            )
-            updated_comp = self.session.get_active_comparison_view()
-            docx_path = self.session.consolidated_docx_path
-            total_ms = round((time.perf_counter() - t_start) * 1000, 2)
-            return {
-                "turn_action": "CASCADE_TRANSITIONED",
-                "turn_classification": turn_cls.model_dump(mode="json"),
-                "status_message": (
-                    f"Ana madde ({parent_id}) onaylandı. Karşılaştırma ekranı etkilenen alt maddeye "
-                    f"({cascade_target_id} — {next_cascade.mevzuat_adi} {next_cascade.madde_no}) geçirildi "
-                    f"ve uyum taslağı (v1) oluşturuldu. "
-                    + self._cascade_audit_note(cascade_report)
-                ),
-                "cascade_item": next_cascade.model_dump(mode="json"),
-                "comparison_view": updated_comp,
-                "impact_analysis": ctx_bundle["impact_analysis"],
-                "conflict_report": cascade_report.model_dump(mode="json") if cascade_report else None,
-                "advisor_response": None,
-                "draft_output": draft_out.model_dump(mode="json"),
-                "docx_path": docx_path,
-                "metrics": {
-                    "intent_llm_latency_ms": intent_latency_ms,
-                    "drafter_llm_latency_ms": self.drafter_agent.last_drafter_metrics.get(
-                        "llm_latency_ms", 0.0
-                    ),
-                    "total_turn_latency_ms": total_ms,
-                },
-            }
+            return self._domino_command_response(turn_cls, t_start, intent_latency_ms)
 
         # ---------------------------------------------------------------------
         # DURUM 3: YENİ MADDE AÇMA VEYA AKTİF TASLAĞI REVİZE ETME
@@ -1054,6 +963,10 @@ class StatefulMevzuatOrchestrator:
         if not cleaned_new:
             raise ValueError("Madde metni boş bırakılamaz.")
 
+        # 07.12.2026: Kanun / YÖK maddeleri elle de değiştirilemez (eskiden yalnızca arayüz düğmeyi gizliyordu)
+        if is_locked_article(target_id):
+            raise ValueError("Bu madde üst norm (Kanun / YÖK düzenlemesi) olduğu için değiştirilemez.")
+
         curr_ver = self.session.get_current_version(target_id)
         comp_before = self.session.get_active_comparison_view()
 
@@ -1213,17 +1126,16 @@ class StatefulMevzuatOrchestrator:
         cached_cascade = self.session.get_cached_context(cascade_target_id)
         if cached_cascade is None:
             direct_deps = []
-            for e in self.local_graph_edges:
-                if e.get("hedef_madde_id") == cascade_target_id:
-                    dep_art = self.session.doc_loader.get_article(e["kaynak_madde_id"]) or {}
-                    direct_deps.append(
-                        {
-                            "madde_id": e["kaynak_madde_id"],
-                            "mevzuat_adi": dep_art.get("mevzuat_adi", ""),
-                            "madde_no": dep_art.get("madde_no", ""),
-                            "iliski_tipi": e.get("iliski_tipi", "DAYANAK_ALIR"),
-                        }
-                    )
+            for e in citation_graph.in_edges(cascade_target_id):
+                dep_art = self.session.doc_loader.get_article(e["kaynak_madde_id"]) or {}
+                direct_deps.append(
+                    {
+                        "madde_id": e["kaynak_madde_id"],
+                        "mevzuat_adi": dep_art.get("mevzuat_adi", ""),
+                        "madde_no": dep_art.get("madde_no", ""),
+                        "iliski_tipi": e.get("iliski_tipi", "DAYANAK_ALIR"),
+                    }
+                )
             impact_data = {
                 "target_madde_id": cascade_target_id,
                 "impact_score": min(100, 25 + 20 * len(direct_deps)),
@@ -1388,34 +1300,6 @@ class StatefulMevzuatOrchestrator:
             "metrics": {"total_turn_latency_ms": total_ms},
         }
 
-    def open_and_adapt_cascade_article(
-        self,
-        cascade_target_id: str,
-        switch_active: bool = False,
-    ) -> Dict[str, Any]:
-        """
-        Alt madde için henüz v1 uyumlaştırma (intibak) taslağı üretilmemişse,
-        onaylanan ana madde metnine göre v1 taslağını üretir.
-        """
-        t_start = time.perf_counter()
-        prep = self.prepare_cascade_adaptation_inputs(
-            cascade_target_id=cascade_target_id,
-            switch_active=switch_active,
-        )
-        draft_out = None
-        if not prep["already_has_draft"]:
-            draft_out = self.drafter_agent.draft_incremental(
-                user_instruction=prep["cascade_instruction"],
-                target_madde=prep["target_art"],
-                current_draft_text=prep["orig_text"],
-                current_version_label="v0 (Orijinal)",
-                previous_edit_history=[],
-                context_maddeler=prep["ctx_bundle"]["context_articles"],
-                impact_analysis=prep["ctx_bundle"]["impact_analysis"],
-            )
-        report = self.audit_cascade_draft(prep, draft_out)
-        return self.finalize_cascade_adaptation(prep, draft_out, t_start, conflict_report=report)
-
     def _run_final_review(
         self, approved_items: List[Dict[str, Any]], upper_norm_relations: List[Dict[str, Any]]
     ) -> Dict[str, Any]:
@@ -1453,11 +1337,14 @@ class StatefulMevzuatOrchestrator:
             return {"bozuk_atiflar": [], "ilgili_maddeler": [], "madde_degerlendirmeleri": [], "tutarlilik_bulgulari": [],
                     "genel_degerlendirme": "", "llm_durumu": "HATA", "aday_sayisi": 0, "sorun_sayisi": 0, "sure_sn": 0.0}
 
-    def run_full_legislation_check(self) -> Dict[str, Any]:
+    def run_full_legislation_check(self, reuse_final_review: bool = False) -> Dict[str, Any]:
         """
-        Kabul edilen tüm değişiklikleri (`package_decisions` + varsa açık taslak)
-        15 mevzuat belgesinden (390 madde, 91 graf kenarı) oluşan tüm mevzuat ağıyla
-        bütüncül olarak karşılaştırır ve genel mevzuat uyumluluk raporu üretir.
+        Kabul edilen tüm değişiklikleri (`package_decisions` + varsa açık taslak) bütün mevzuat ağıyla
+        karşılaştırır ve genel mevzuat uyumluluk raporu üretir.
+
+        reuse_final_review=True: önceki raporun LLM son incelemesi (final_review) yeniden kullanılır.
+        Geçici madde onayında kullanılır: geçici madde son incelemeye girmediği için sonuç değişmez,
+        ama eskiden her onayda LLM çağrısı baştan yapılıyordu (07.12.2026).
         """
         t_start = time.perf_counter()
         decisions_map: Dict[str, Dict[str, Any]] = dict(self.session.package_decisions)
@@ -1522,102 +1409,101 @@ class StatefulMevzuatOrchestrator:
 
             # Bu maddenin dayandığı üst normları bul
             uppers_for_item: List[Dict[str, Any]] = []
-            for e in self.local_graph_edges:
-                if e.get("kaynak_madde_id") == m_id:
-                    up_id = e["hedef_madde_id"]
-                    up_art = self.session.doc_loader.get_article(up_id) or {}
-                    up_entry = {
-                        "ust_madde_id": up_id,
-                        "ust_mevzuat_adi": up_art.get("mevzuat_adi", ""),
-                        "ust_madde_no": up_art.get("madde_no", ""),
-                        "ust_madde_basligi": up_art.get("madde_basligi", ""),
-                        "ust_tam_metin": up_art.get("tam_metin", ""),
-                        "ust_norm_seviyesi": up_art.get("norm_seviyesi", 1),
-                        "iliski_tipi": e.get("iliski_tipi", "DAYANAK_ALIR"),
-                        "uyum_durumu": self._uyum_durumu(dec, up_id)["etiket"],
-                        "uyum_kodu": self._uyum_durumu(dec, up_id)["kod"],
+            for e in citation_graph.out_edges(m_id):
+                up_id = e["hedef_madde_id"]
+                up_art = self.session.doc_loader.get_article(up_id) or {}
+                uyum = self._uyum_durumu(dec, up_id)
+                up_entry = {
+                    "ust_madde_id": up_id,
+                    "ust_mevzuat_adi": up_art.get("mevzuat_adi", ""),
+                    "ust_madde_no": up_art.get("madde_no", ""),
+                    "ust_madde_basligi": up_art.get("madde_basligi", ""),
+                    "ust_tam_metin": up_art.get("tam_metin", ""),
+                    "ust_norm_seviyesi": up_art.get("norm_seviyesi", 1),
+                    "iliski_tipi": e.get("iliski_tipi", "DAYANAK_ALIR"),
+                    "uyum_durumu": uyum["etiket"],
+                    "uyum_kodu": uyum["kod"],
+                }
+                uppers_for_item.append(up_entry)
+                upper_norm_relations.append(
+                    {
+                        "kaynak_madde_id": m_id,
+                        "kaynak_etiket": f"{dec.get('mevzuat_adi', '')} — {dec.get('madde_no', '')}",
+                        **up_entry,
                     }
-                    uppers_for_item.append(up_entry)
-                    upper_norm_relations.append(
-                        {
-                            "kaynak_madde_id": m_id,
-                            "kaynak_etiket": f"{dec.get('mevzuat_adi', '')} — {dec.get('madde_no', '')}",
-                            **up_entry,
-                        }
-                    )
+                )
 
             # Bu maddeye bağlı alt maddelerin durumunu kontrol et
             dependents_for_item: List[Dict[str, Any]] = []
-            for e in self.local_graph_edges:
-                if e.get("hedef_madde_id") == m_id:
-                    dep_id = e["kaynak_madde_id"]
-                    dep_art = self.session.doc_loader.get_article(dep_id) or {}
-                    dep_orig_txt = dep_art.get("tam_metin", "")
-                    dep_dec = decisions_map.get(dep_id)
-                    if dep_dec and dep_dec.get("decision") == "ONAYLANDI":
-                        dep_status = "UYUMLAŞTIRILDI VE ONAYLANDI"
-                        dep_ok = True
-                        dep_curr_txt = dep_dec.get("proposed_text", dep_orig_txt)
-                    elif dep_dec and dep_dec.get("decision") == "ONAYLANMADI":
-                        dep_status = "ORİJİNAL METİN KORUNDU (ONAYLANMADI)"
-                        dep_ok = False
-                        dep_curr_txt = dep_orig_txt
-                        if decision_status in ("ONAYLANDI", "TASLAK_ACIK"):
-                            cross_check_warnings.append(
-                                {
-                                    "ust_madde_id": m_id,
-                                    "ust_etiket": f"{dec.get('mevzuat_adi', '')} — {dec.get('madde_no', '')}",
-                                    "ust_right_diff_html": split_diff["right_html"],
-                                    "alt_madde_id": dep_id,
-                                    "alt_mevzuat_adi": dep_art.get("mevzuat_adi", ""),
-                                    "alt_madde_no": dep_art.get("madde_no", ""),
-                                    "alt_madde_basligi": dep_art.get("madde_basligi", ""),
-                                    "alt_mevcut_metin": dep_orig_txt,
-                                    "uyari_tipi": "ONAYLANMAYAN_ALT_MADDE",
-                                    # Ön elemede "değişiklik gerekmiyor" denip otomatik korunduysa gerekçesiyle gösterilir
-                                    "otomatik": bool(dep_dec.get("otomatik")),
-                                    "gerekce": dep_dec.get("rationale", "") if dep_dec.get("otomatik") else "",
-                                    "aciklama": (
-                                        f"Üst norm konumundaki '{dec.get('mevzuat_adi', '')} {dec.get('madde_no', '')}' maddesinde "
-                                        f"değişiklik kabul edildi ancak ona bağlı '{dep_art.get('mevzuat_adi', '')} {dep_art.get('madde_no', '')}' "
-                                        f"maddesinde orijinal metin korundu. İki metin arasında uygulama farkı oluşmaması için kontrol edilmesi önerilir."
-                                    ),
-                                }
-                            )
-                    else:
-                        dep_status = "HENÜZ İNCELENMEDİ (BEKLİYOR)"
-                        dep_ok = False
-                        dep_curr_txt = dep_orig_txt
-                        if decision_status in ("ONAYLANDI", "TASLAK_ACIK"):
-                            cross_check_warnings.append(
-                                {
-                                    "ust_madde_id": m_id,
-                                    "ust_etiket": f"{dec.get('mevzuat_adi', '')} — {dec.get('madde_no', '')}",
-                                    "ust_right_diff_html": split_diff["right_html"],
-                                    "alt_madde_id": dep_id,
-                                    "alt_mevzuat_adi": dep_art.get("mevzuat_adi", ""),
-                                    "alt_madde_no": dep_art.get("madde_no", ""),
-                                    "alt_madde_basligi": dep_art.get("madde_basligi", ""),
-                                    "alt_mevcut_metin": dep_orig_txt,
-                                    "uyari_tipi": "BEKLEYEN_ALT_MADDE",
-                                    "aciklama": (
-                                        f"'{dec.get('mevzuat_adi', '')} {dec.get('madde_no', '')}' maddesine bağlı olan "
-                                        f"'{dep_art.get('mevzuat_adi', '')} {dep_art.get('madde_no', '')}' maddesi henüz bu değişikliğe göre uyarlanmadı."
-                                    ),
-                                }
-                            )
-                    dependents_for_item.append(
-                        {
-                            "alt_madde_id": dep_id,
-                            "alt_mevzuat_adi": dep_art.get("mevzuat_adi", ""),
-                            "alt_madde_no": dep_art.get("madde_no", ""),
-                            "alt_madde_basligi": dep_art.get("madde_basligi", ""),
-                            "alt_mevcut_metin": dep_curr_txt,
-                            "iliski_tipi": e.get("iliski_tipi", "DAYANAK_ALIR"),
-                            "durum": dep_status,
-                            "is_harmonized": dep_ok,
-                        }
-                    )
+            for e in citation_graph.in_edges(m_id):
+                dep_id = e["kaynak_madde_id"]
+                dep_art = self.session.doc_loader.get_article(dep_id) or {}
+                dep_orig_txt = dep_art.get("tam_metin", "")
+                dep_dec = decisions_map.get(dep_id)
+                if dep_dec and dep_dec.get("decision") == "ONAYLANDI":
+                    dep_status = "UYUMLAŞTIRILDI VE ONAYLANDI"
+                    dep_ok = True
+                    dep_curr_txt = dep_dec.get("proposed_text", dep_orig_txt)
+                elif dep_dec and dep_dec.get("decision") == "ONAYLANMADI":
+                    dep_status = "ORİJİNAL METİN KORUNDU (ONAYLANMADI)"
+                    dep_ok = False
+                    dep_curr_txt = dep_orig_txt
+                    if decision_status in ("ONAYLANDI", "TASLAK_ACIK"):
+                        cross_check_warnings.append(
+                            {
+                                "ust_madde_id": m_id,
+                                "ust_etiket": f"{dec.get('mevzuat_adi', '')} — {dec.get('madde_no', '')}",
+                                "ust_right_diff_html": split_diff["right_html"],
+                                "alt_madde_id": dep_id,
+                                "alt_mevzuat_adi": dep_art.get("mevzuat_adi", ""),
+                                "alt_madde_no": dep_art.get("madde_no", ""),
+                                "alt_madde_basligi": dep_art.get("madde_basligi", ""),
+                                "alt_mevcut_metin": dep_orig_txt,
+                                "uyari_tipi": "ONAYLANMAYAN_ALT_MADDE",
+                                # Ön elemede "değişiklik gerekmiyor" denip otomatik korunduysa gerekçesiyle gösterilir
+                                "otomatik": bool(dep_dec.get("otomatik")),
+                                "gerekce": dep_dec.get("rationale", "") if dep_dec.get("otomatik") else "",
+                                "aciklama": (
+                                    f"Üst norm konumundaki '{dec.get('mevzuat_adi', '')} {dec.get('madde_no', '')}' maddesinde "
+                                    f"değişiklik kabul edildi ancak ona bağlı '{dep_art.get('mevzuat_adi', '')} {dep_art.get('madde_no', '')}' "
+                                    f"maddesinde orijinal metin korundu. İki metin arasında uygulama farkı oluşmaması için kontrol edilmesi önerilir."
+                                ),
+                            }
+                        )
+                else:
+                    dep_status = "HENÜZ İNCELENMEDİ (BEKLİYOR)"
+                    dep_ok = False
+                    dep_curr_txt = dep_orig_txt
+                    if decision_status in ("ONAYLANDI", "TASLAK_ACIK"):
+                        cross_check_warnings.append(
+                            {
+                                "ust_madde_id": m_id,
+                                "ust_etiket": f"{dec.get('mevzuat_adi', '')} — {dec.get('madde_no', '')}",
+                                "ust_right_diff_html": split_diff["right_html"],
+                                "alt_madde_id": dep_id,
+                                "alt_mevzuat_adi": dep_art.get("mevzuat_adi", ""),
+                                "alt_madde_no": dep_art.get("madde_no", ""),
+                                "alt_madde_basligi": dep_art.get("madde_basligi", ""),
+                                "alt_mevcut_metin": dep_orig_txt,
+                                "uyari_tipi": "BEKLEYEN_ALT_MADDE",
+                                "aciklama": (
+                                    f"'{dec.get('mevzuat_adi', '')} {dec.get('madde_no', '')}' maddesine bağlı olan "
+                                    f"'{dep_art.get('mevzuat_adi', '')} {dep_art.get('madde_no', '')}' maddesi henüz bu değişikliğe göre uyarlanmadı."
+                                ),
+                            }
+                        )
+                dependents_for_item.append(
+                    {
+                        "alt_madde_id": dep_id,
+                        "alt_mevzuat_adi": dep_art.get("mevzuat_adi", ""),
+                        "alt_madde_no": dep_art.get("madde_no", ""),
+                        "alt_madde_basligi": dep_art.get("madde_basligi", ""),
+                        "alt_mevcut_metin": dep_curr_txt,
+                        "iliski_tipi": e.get("iliski_tipi", "DAYANAK_ALIR"),
+                        "durum": dep_status,
+                        "is_harmonized": dep_ok,
+                    }
+                )
 
             comparison_items.append(
                 {
@@ -1705,7 +1591,8 @@ class StatefulMevzuatOrchestrator:
 
         # 2b. Gerçek son kontrol (04.12): bozuk fıkra/bent atıfları (kural), atıfı olmayan ilgili maddeler
         # (anlamsal arama) ve değişen maddelerin SON metinlerinin LLM ile birlikte denetimi.
-        final_review = self._run_final_review(approved_items, upper_norm_relations)
+        previous_review = (self.session.full_check_report or {}).get("final_review") if reuse_final_review else None
+        final_review = previous_review or self._run_final_review(approved_items, upper_norm_relations)
         for v in final_review.get("madde_degerlendirmeleri", []):
             if v["kod"] != "UYUMLU":
                 label = "üst norma aykırılık şüphesi" if v["kod"] == "IHLAL" else "son kontrol uyarısı"
@@ -1766,6 +1653,7 @@ class StatefulMevzuatOrchestrator:
                 modified_mevzuat_ids.append(mev_id)
 
         modified_documents_preview: List[Dict[str, Any]] = []
+        export_bundles: List[Dict[str, Any]] = []  # tam madde listeli kopyalar (karşılaştırma cetveli için)
         for mev_id in modified_mevzuat_ids:
             full_doc = self.session.doc_loader.get_full_document(mev_id)
             if not full_doc:
@@ -1848,6 +1736,7 @@ class StatefulMevzuatOrchestrator:
                 "maddeler": merged_articles,
                 "articles": merged_articles,
             }
+            export_bundles.append(dict(doc_preview_entry))
             doc_slug = mev_id.split(":")[-1]
             full_docx_path = export_full_modified_document_docx(
                 doc_preview_entry,
@@ -1868,6 +1757,11 @@ class StatefulMevzuatOrchestrator:
             doc_preview_entry["updated_pdf_filename"] = (
                 Path(updated_pdf_path).name if updated_pdf_path else None
             )
+            # 07.12.2026: Word/PDF tam belgeden üretildi; raporda (proje dosyasına ve her ekran yenilemesine
+            # giden) yalnızca değişen maddeler tutulur. Eskiden belgenin bütün maddeleri "maddeler" ve
+            # "articles" anahtarlarında iki kez saklanıyor, rapor proje dosyasının ~%80'ini oluşturuyordu.
+            doc_preview_entry["maddeler"] = [m for m in merged_articles if m.get("is_modified")]
+            doc_preview_entry.pop("articles", None)
             modified_documents_preview.append(doc_preview_entry)
 
         total_docs_in_db = len(self.session.doc_loader.documents_by_id)
@@ -1983,7 +1877,7 @@ class StatefulMevzuatOrchestrator:
         cetvel_path = (
             self.session._safe_pdf(
                 export_comparison_pdf,
-                modified_documents_preview,
+                export_bundles,
                 output_filename=self.session.export_filename("kontrol_karsilastirma_cetveli", ".pdf"),
                 output_dir=self.session.exports_dir,
             )

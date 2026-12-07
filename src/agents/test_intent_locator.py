@@ -61,8 +61,6 @@ def print_test_report(scenario_no: int, title: str, output: Dict[str, Any]) -> N
     print(
         f"      - HybridRetriever Toplam Süre     : {metrics['retriever_total_latency_ms']} ms "
         f"[Embedding={rb['embedding_latency_ms']} ms | "
-        f"SurrealDB Vektör={rb['surreal_vector_latency_ms']} ms | "
-        f"SurrealDB Graf={rb['surreal_graph_latency_ms']} ms | "
         f"Qwen3 Reranker={rb['rerank_latency_ms']} ms]"
     )
     print(f"      - UÇTAN UCA TOPLAM SÜRE           : {metrics['end_to_end_latency_ms']} ms")

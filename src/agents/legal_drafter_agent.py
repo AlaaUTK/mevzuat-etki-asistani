@@ -155,7 +155,7 @@ class LegalDrafterAgent:
         if original_full_text and len(draft_result.orijinal_metin.strip()) < len(original_full_text) // 2:
             draft_result.orijinal_metin = original_full_text
 
-        # Eğer model etkilenen_alt_maddeler listesini boş bıraktıysa ImpactScorer bağımlılarını ekle
+        # Eğer model etkilenen_alt_maddeler listesini boş bıraktıysa atıf grafiğindeki bağımlıları ekle
         if not draft_result.etkilenen_alt_maddeler and dependent_ids:
             draft_result.etkilenen_alt_maddeler = dependent_ids
 

@@ -10,7 +10,7 @@ Test edilen modüller:
   2. DraftSessionManager (`src/agents/session_state.py`):
      - `v0 (Orijinal) -> v1 -> v2` çok adımlı düzenleme hafızası,
      - `"Beğenmedim, bir önceki haline getir"` (`undo()`) ile `v2`'den `v1`'e anlık dönüş,
-     - `"Bu düzenlemeyi beğendim, etkilenen maddelere geç"` (`approve_current_and_start_cascade()`)
+     - `"Bu düzenlemeyi onayla"` (`record_article_decision("ONAYLANDI")`)
        ile karşılaştırma ekranının `madde:azami_sureler_m4` (Senato Esasları Madde 4) belgesine geçişi.
   3. VS Code Yan Yana Diff Motoru (`generate_split_diff_html` - `src/utils/diff_engine.py`):
      - Sol pencerede şeffaf kırmızı (`diff-removed`), sağ pencerede şeffaf yeşil (`diff-added`)
@@ -131,7 +131,14 @@ def main() -> None:
             "iliski_tipi": "USUL_BELIRLER",
         },
     ]
-    first_cascade_item = session.approve_current_and_start_cascade(sample_dependents)
+    # 07.12.2026: eski approve_current_and_start_cascade kaldırıldı; onay düğmesiyle aynı yol kullanılır.
+    session.cache_retrieval_context(
+        madde_id="madde:odtu_lisans_m35",
+        context_articles=[],
+        impact_analysis={"direct_dependents": sample_dependents},
+    )
+    session.record_article_decision("ONAYLANDI")
+    first_cascade_item = session.cascade_queue[session.cascade_active_pos]
     new_screen_view = session.get_active_comparison_view(neighbor_count=1)
     new_bundle = new_screen_view["document_bundle"]
 

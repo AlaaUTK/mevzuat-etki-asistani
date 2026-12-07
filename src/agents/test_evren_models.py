@@ -9,9 +9,7 @@ Test edilen modeller:
 
 import json
 import os
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 import httpx
@@ -24,7 +22,6 @@ if hasattr(sys.stdout, "reconfigure"):
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
 
-SURREALDB_URL = os.getenv("SURREALDB_URL", "http://localhost:8000").rstrip("/")
 EVREN_BASE_URL = os.getenv("EVREN_BASE_URL", "https://evren-llmapi.ssyz.org.tr/v1").rstrip("/")
 EVREN_API_KEY = os.getenv("EVREN_API_KEY", "")
 MODEL_EMBEDDING = os.getenv("MODEL_EMBEDDING", "qwen3-embedding-8b")
@@ -49,27 +46,6 @@ def test_evren_models() -> int:
     print(f"LLM Model       : {MODEL_LLM}\n")
 
     with httpx.Client(timeout=60.0) as client:
-        # 0. SurrealDB Docker 8000 Portu Kontrolü
-        try:
-            sdb_resp = client.get(f"{SURREALDB_URL}/version")
-            print(f"[0/4] SurrealDB (Port 8000) Aktif -> Versiyon: {sdb_resp.text.strip()}")
-        except Exception:
-            print("[0/4] SurrealDB/Docker kontrol ediliyor ve başlatılıyor...")
-            docker_desktop_exe = r"C:\Users\Utku\AppData\Local\Programs\DockerDesktop\Docker Desktop.exe"
-            if os.path.exists(docker_desktop_exe):
-                subprocess.Popen([docker_desktop_exe])
-            for attempt in range(40):
-                subprocess.run(["docker", "stop", "staj_backend"], capture_output=True)
-                subprocess.run(["docker", "start", "mevzuat_surrealdb"], capture_output=True)
-                try:
-                    sdb_resp = client.get(f"{SURREALDB_URL}/version")
-                    if sdb_resp.status_code == 200:
-                        print(f"[0/4] SurrealDB (Port 8000) Aktif -> Versiyon: {sdb_resp.text.strip()}")
-                        break
-                except Exception:
-                    pass
-                time.sleep(2)
-
         # 1. Aktif Modellerin Listelenmesi (/v1/models)
         try:
             models_resp = client.get(f"{EVREN_BASE_URL}/models", headers=get_headers())

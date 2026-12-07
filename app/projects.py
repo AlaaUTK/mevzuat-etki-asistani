@@ -97,6 +97,10 @@ class ProjectStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self.index_path = self.root / "_index.json"
         self._lock = threading.Lock()
+        # 07.12.2026: liste önbelleği (proje kimliği -> (dosya zamanı, özet, çıktı etiketi)). Durum paketi her
+        # istekte proje listesini içerdiği için eskiden bütün proje dosyaları (çalışma durumu dahil) her
+        # istekte baştan okunuyordu; artık yalnızca değişen dosya okunur.
+        self._list_cache: Dict[str, tuple] = {}
 
     # ------------------------------------------------------------------
     # İç yardımcılar
@@ -199,18 +203,61 @@ class ProjectStore:
             _write_json(self.index_path, index)
         return self._summary(raw)
 
+    def _cached_entry(self, path: Path) -> Optional[tuple]:
+        """(dosya zamanı, özet, çıktı etiketi); dosya değişmediyse önbellekten, değiştiyse okuyarak."""
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return None
+        pid = path.parent.name
+        hit = self._list_cache.get(pid)
+        if hit is not None and hit[0] == mtime:
+            return hit
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        raw = self._backfill(path, raw)
+        tag = str((((raw.get("state") or {}).get("snapshot") or {}).get("export_tag")) or "")
+        entry = (mtime, self._summary(raw), tag)
+        self._list_cache[pid] = entry
+        return entry
+
+    def _forget(self, project_id: str) -> None:
+        self._list_cache.pop(project_id, None)
+
     def list(self) -> List[Dict[str, Any]]:
         """Projeler, en son güncellenen en üstte."""
         items: List[tuple[float, Dict[str, Any]]] = []
+        live = set()
         for path in self.root.glob(f"P-*/{PROJECT_FILE}"):
-            try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            entry = self._cached_entry(path)
+            if entry is None:
                 continue
-            raw = self._backfill(path, raw)
-            items.append((path.stat().st_mtime, self._summary(raw)))
+            live.add(path.parent.name)
+            items.append((entry[0], dict(entry[1])))
+        for pid in list(self._list_cache):
+            if pid not in live:
+                self._forget(pid)
         items.sort(key=lambda t: t[0], reverse=True)
         return [summary for _, summary in items]
+
+    def export_tags(self) -> set:
+        """Kayıtlı projelerin Word/PDF çıktı etiketleri (çıktı klasörü temizliği için)."""
+        tags = set()
+        for path in self.root.glob(f"P-*/{PROJECT_FILE}"):
+            entry = self._cached_entry(path)
+            if entry and entry[2]:
+                tags.add(entry[2])
+        return tags
+
+    def export_tag_of(self, project_id: str) -> Optional[str]:
+        try:
+            path = self._dir(project_id) / PROJECT_FILE
+        except ProjectNotFound:
+            return None
+        entry = self._cached_entry(path)
+        return (entry[2] or None) if entry else None
 
     def get(self, project_id: str) -> Dict[str, Any]:
         """Projenin tamamı (çalışma durumu dahil). Yoksa / silindiyse ProjectNotFound."""
@@ -234,6 +281,7 @@ class ProjectStore:
             raw["overview"] = build_overview((state or {}).get("snapshot"), label or "")
             raw["updated_at"] = _now()
             _write_json(self._dir(project_id) / PROJECT_FILE, raw)
+            self._forget(project_id)
         return self._summary(raw)
 
     def rename(self, project_id: str, name: str) -> Dict[str, Any]:
@@ -251,6 +299,7 @@ class ProjectStore:
                 raw["name"] = (raw.get("overview") or {}).get("auto_label") or f"Proje {project_id}"
                 raw["auto_name"] = True
             self._write_keep_mtime(self._dir(project_id) / PROJECT_FILE, raw)
+            self._forget(project_id)  # dosya zamanı korunduğu için önbellek elle düşürülür
         return self._summary(raw)
 
     def delete(self, project_id: str) -> None:
@@ -264,6 +313,7 @@ class ProjectStore:
             index = self._index()
             index["deleted"][project_id] = {"name": raw.get("name", ""), "deleted_at": _now()}
             _write_json(self.index_path, index)
+            self._forget(project_id)
 
     def discard(self, project_id: str) -> None:
         """
@@ -278,6 +328,7 @@ class ProjectStore:
             for f in sorted(folder.rglob("*"), reverse=True):
                 f.unlink() if f.is_file() else f.rmdir()
             folder.rmdir()
+            self._forget(project_id)
 
     def status(self, project_id: str) -> Dict[str, Any]:
         """Sohbet geçmişindeki bağlantı için: proje var mı, silindi mi?"""

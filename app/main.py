@@ -618,6 +618,8 @@ def post_turn(req: TurnRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict
     with ws_locked(ws):
         ws.pending_adaptation_madde_id = None
         res = ws.orchestrator.process_turn(msg, selected_quote=quote)
+        # "Etkilenen maddeleri de düzelt" komutu ana maddeyi onayladıysa ilk bağlı maddenin taslağı istenir
+        ws.pending_adaptation_madde_id = res.get("needs_llm_adaptation_for")
         ws.last_turn_result = res
         logged_msg = f"[Seçili Alıntı: \"{quote[:80]}\"] {msg}" if quote else msg
         ws.record_turn(logged_msg, res)
@@ -645,16 +647,6 @@ def post_undo(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
         res = ws.orchestrator.undo_step()
         ws.last_turn_result = res
         ws.record_turn("[Geri Al] Bir önceki versiyona dönüldü", res)
-        return _finish(ws)
-
-
-@app.post("/api/domino_next")
-def post_domino_next(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws_locked(ws):
-        msg = "Tamam bu düzenlemeyi beğendim, etkilenen maddeleri de bu düzenlemeye göre düzelt."
-        res = ws.orchestrator.process_turn(msg)
-        ws.last_turn_result = res
-        ws.record_turn(msg, res)
         return _finish(ws)
 
 
@@ -917,19 +909,13 @@ def post_approve_transitional_article(
             gecici_madde_text=req.gecici_madde_text,
             rationale=req.rationale or "",
         )
-        report = ws.orchestrator.run_full_legislation_check()
+        # Son kontroldeki LLM incelemesi geçici maddeyi kapsamadığı için önceki sonucu yeniden kullanılır
+        report = ws.orchestrator.run_full_legislation_check(reuse_final_review=True)
         res_bundle = _simple_result(ws, "TRANSITIONAL_ARTICLE_APPROVED", gm_res["message"])
         res_bundle["docx_path"] = gm_res.get("consolidated_docx_path")
         res_bundle["metrics"] = {"total_turn_latency_ms": report.get("latency_ms", 0.0)}
         ws.last_turn_result = res_bundle
         ws.record_turn(f"[Geçici Madde Onaylandı] {req.gecici_madde_no}", res_bundle)
-        return _finish(ws)
-
-
-@app.post("/api/reset")
-def post_reset(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    with ws_locked(ws):
-        ws.reset()
         return _finish(ws)
 
 
@@ -1130,9 +1116,36 @@ def post_chat_start_draft(req: ChatStartDraftRequest, ws: UserWorkspace = Depend
 # ----------------------------------------------------------------------
 @app.post("/api/projects/new")
 def post_project_new(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
-    """Yeni kimlikli boş bir proje açar; açık proje kendi klasöründe saklı kalır."""
+    """
+    Yeni bir proje başlatır; açık proje kendi klasöründe saklı kalır. Kimlik, ilk iş yapıldığında
+    (belge veya madde seçilince) verilir; böylece açılıp bırakılan boş projeler birikmez.
+    """
     with ws_locked(ws):
-        ws.new_project(origin="Yeni proje")
+        ws.new_project(origin="Yeni proje", lazy=True)
+        return _finish(ws)
+
+
+@app.post("/api/projects/start_article")
+def post_project_start_article(req: OpenArticleRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """
+    Kütüphane veya graftan "Bu maddede değişiklik yap": yeni proje + belgeyi aç + maddeyi seç tek
+    istekte yapılır (eskiden üç ayrı istekti; her biri durumu ve proje listesini baştan gönderiyordu).
+    """
+    madde_id = req.madde_id.strip()
+    art = registry.doc_loader.get_article(madde_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="Madde bulunamadı.")
+    with ws_locked(ws):
+        ws.new_project(origin="Kütüphaneden", lazy=True)
+        ws.session.select_document(art.get("mevzuat_id"))
+        ws.session.preselect_article(madde_id)
+        ws.last_turn_result = _simple_result(
+            ws,
+            "ARTICLE_PRESELECTED",
+            f"{art.get('madde_no', '')} ({art.get('madde_basligi', '')}) seçildi. "
+            "Yapmak istediğiniz değişikliği aşağıdaki alana yazın.",
+            with_view=False,
+        )
         return _finish(ws)
 
 
@@ -1173,10 +1186,14 @@ def get_project_status(project_id: str, ws: UserWorkspace = Depends(current_ws))
     return ws.projects.status(project_id)
 
 
+# Çıktılar indirme anında üretildiği için (birkaç saniye) kilit daha uzun beklenir
+DOWNLOAD_LOCK_WAIT_SEC = 60.0
+
+
 def _user_file(ws: UserWorkspace, filename: str) -> Path:
-    safe_name = Path(filename).name  # dizin gezinmesine (../) karşı koruma
-    file_path = ws.exports_dir / safe_name
-    if not file_path.exists():
+    with ws_locked(ws, wait=DOWNLOAD_LOCK_WAIT_SEC):
+        file_path = ws.resolve_export(filename)
+    if file_path is None:
         raise HTTPException(status_code=404, detail="Dosya bulunamadı. Lütfen çıktıyı yeniden oluşturun.")
     return file_path
 

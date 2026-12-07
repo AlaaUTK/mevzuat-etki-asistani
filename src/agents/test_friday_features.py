@@ -74,15 +74,17 @@ def main() -> None:
     )
     assert cls_selective.undo_and_replace is False
 
-    # Ana Madde Red Senaryosu (Panel Kapanma Testi)
+    # 07.12.2026: Ana madde için "orijinal hâlini koru" kaldırıldı; istek reddedilir, çalışma bozulmaz
     print("\n" + "-" * 96)
-    print("[TEST 3 - ANA MADDEDE 'ORİJİNAL HALİNİ KORU (ONAYLAMA)' -> PANEL KAPANMA TESTİ]")
-    rej_primary = session.record_article_decision("ONAYLANMADI")
-    print(f"  -> Aksiyon      : {rej_primary['action']}")
-    print(f"  -> Sistem Mesajı: {rej_primary['message']}")
-    print(f"  -> Aktif Madde  : {session.active_madde_id} (Panel Kapandı)")
-    assert rej_primary["action"] == "PRIMARY_REJECTED_PANEL_CLOSED"
-    assert session.active_madde_id is None
+    print("[TEST 3 - ANA MADDEDE 'ORİJİNAL HALİNİ KORU' ARTIK YOK -> İSTEK REDDEDİLİR]")
+    active_before = session.active_madde_id
+    try:
+        session.record_article_decision("ONAYLANMADI")
+        rejected = False
+    except ValueError as exc:
+        rejected = True
+        print(f"  -> Sistem Mesajı: {exc}")
+    assert rejected and session.active_madde_id == active_before
 
     # Ana Madde Onay + Etkilenen Maddelerde Onay/Red + Birleşik Tekil .docx Paketi Testi
     print("\n" + "-" * 96)
@@ -141,7 +143,8 @@ def main() -> None:
     print(f"  3) Alt Madde 2 (madde:azami_sureler_m1) ONAYLANMADI -> Tüm Liste Tamamlandı mı?: {res_sub2['all_completed']}")
     print(f"  4) Üretilen Tekil Birleşik Word Dosyası: {res_sub2['consolidated_docx_path']}")
 
-    doc = Document(res_sub2["consolidated_docx_path"])
+    session.ensure_exports()  # 07.12.2026: Word/PDF çıktıları indirme anında üretilir
+    doc = Document(session.consolidated_docx_path)
     rows_count = len(doc.tables[0].rows)
     row3_col2_text = doc.tables[0].rows[3].cells[1].text
     print(f"  5) Birleşik Word Tablosu Satır Sayısı: {rows_count} (1 Başlık + 1 Ana Madde + 2 Alt Madde)")

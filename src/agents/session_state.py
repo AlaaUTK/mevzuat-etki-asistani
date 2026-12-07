@@ -6,16 +6,15 @@ Domino Uyumlaştırma Kuyruğu Yöneticisi (src/agents/session_state.py).
 
 from __future__ import annotations
 
-import json
 import logging
 
 from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from src.ingestion.document_context_loader import DocumentContextLoader, is_locked_article
+from src.retrieval import citation_graph
 from src.utils.diff_engine import generate_split_diff_html, get_diff_statistics
 from src.utils.docx_exporter import (
     export_consolidated_package_docx,
@@ -24,13 +23,15 @@ from src.utils.docx_exporter import (
 from src.utils.pdf_exporter import export_comparison_pdf, export_document_pdf
 from src.utils.export_paths import new_export_tag, tagged_name
 
+DEFAULT_EXPORTS_DIR = Path(__file__).resolve().parents[2] / "data" / "processed" / "exports"
+
 
 class DraftVersion(BaseModel):
     """Bir madde üzerinde yapılan her bir düzenleme adımının versiyon kaydı (v0, v1, v2...)."""
 
     version_no: int = Field(..., description="0: Orijinal metin, 1..N: Düzenleme adımları.")
     version_label: str = Field(..., description="Örn: 'v0 (Orijinal)', 'v1', 'v2'")
-    madde_id: str = Field(..., description="Düzenlenen maddenin SurrealDB kimliği.")
+    madde_id: str = Field(..., description="Düzenlenen maddenin kimliği.")
     user_instruction: str = Field(..., description="Bu versiyonu oluşturan kullanıcı komutu.")
     draft_text: str = Field(..., description="Bu versiyondaki tam madde metni.")
     rationale: str = Field(default="", description="Değişikliğin hukuki/idari gerekçesi.")
@@ -71,23 +72,24 @@ MAX_CASCADE_DEPTH = 3
 DECIDED_STATUSES = ("ONAYLANDI", "ONAYLANMADI")
 
 
-@lru_cache(maxsize=1)
 def _graph_dependents_index() -> Dict[str, List[Dict[str, str]]]:
-    """citations_graph.json'dan hedef madde -> ona atıf yapan (bağlı) maddeler dizini."""
-    cpath = Path(__file__).resolve().parents[2] / "data" / "processed" / "citations_graph.json"
+    """Hedef madde -> ona atıf yapan (bağlı) maddeler dizini (ortak atıf grafından, tekilleştirilmiş)."""
+    global _DEPENDENTS_CACHE
+    if _DEPENDENTS_CACHE is not None:
+        return _DEPENDENTS_CACHE
     index: Dict[str, List[Dict[str, str]]] = {}
-    try:
-        edges = json.loads(cpath.read_text(encoding="utf-8")).get("edges", [])
-    except Exception:
-        return index
-    for e in edges:
+    for e in citation_graph.all_edges():
         src, dst = e.get("kaynak_madde_id"), e.get("hedef_madde_id")
         if not src or not dst or src == dst:
             continue
         bucket = index.setdefault(dst, [])
         if all(d["madde_id"] != src for d in bucket):
             bucket.append({"madde_id": src, "iliski_tipi": e.get("iliski_tipi", "DAYANAK_ALIR")})
+    _DEPENDENTS_CACHE = index
     return index
+
+
+_DEPENDENTS_CACHE: Optional[Dict[str, List[Dict[str, str]]]] = None
 
 
 class DraftSessionManager:
@@ -95,7 +97,7 @@ class DraftSessionManager:
     Çok turlu (multi-turn) mevzuat düzenleme oturumunun tüm hafızasını yönetir:
       1. Aktif madde ve komşu maddeleri (`DocumentContextLoader`)
       2. Madde bazlı versiyon yığını (`v0 -> v1 -> v2...`) ve anlık Geri Al (`undo()`)
-      3. SurrealDB + Reranker bağlam önbelleği (`cached_contexts`)
+      3. Atıf grafı + arama bağlam önbelleği (`cached_contexts`)
       4. Etkilenen maddeler için Domino Düzenleme Kuyruğu (`cascade_queue`)
     """
 
@@ -118,7 +120,7 @@ class DraftSessionManager:
         self.version_stacks: Dict[str, List[DraftVersion]] = {}
         self.active_version_index: Dict[str, int] = {}
 
-        # Madde bazlı SurrealDB/Reranker/Impact önbelleği (ara adımlarda tekrar arama yapmamak için)
+        # Madde bazlı bağlam ve etki önbelleği (ara adımlarda tekrar arama yapmamak için)
         self.cached_contexts: Dict[str, Dict[str, Any]] = {}
 
         # Onaylanan nihai madde taslakları (madde_id -> DraftVersion)
@@ -138,6 +140,11 @@ class DraftSessionManager:
 
         # H19: bu çalışmanın Word/PDF dosya adlarına eklenen etiket (çalışmalar birbirini ezmez)
         self.export_tag: str = new_export_tag()
+        # 07.12.2026: Word/PDF çıktıları her kararda değil, ilk indirmede üretilir (ensure_exports).
+        # exports_dirty: kararlar değişti, dosyalar henüz güncel değil. export_aliases: dosya Word'de açık
+        # olduğu için farklı adla kaydedildiyse beklenen ad -> gerçek ad.
+        self.exports_dirty: bool = False
+        self.export_aliases: Dict[str, str] = {}
 
     def invalidate_full_check(self) -> None:
         """Çalışma değişince eski "Bütün Mevzuat Kontrolü" raporu geçersizdir; kullanıcı kontrolü yeniden yapar."""
@@ -165,6 +172,8 @@ class DraftSessionManager:
         self.cascade_queue.clear()
         self.cascade_active_pos = -1
         self.export_tag = new_export_tag()
+        self.exports_dirty = False
+        self.export_aliases = {}
 
     def select_document(self, mevzuat_id: Optional[str]) -> Optional[Dict[str, Any]]:
         """
@@ -446,7 +455,7 @@ class DraftSessionManager:
         context_articles: List[Dict[str, Any]],
         impact_analysis: Dict[str, Any],
     ) -> None:
-        """İlk sorguda çekilen SurrealDB + Reranker + Domino Etki verisini önbelleğe alır."""
+        """İlk sorguda kurulan bağlam ve domino etki verisini önbelleğe alır."""
         self.cached_contexts[madde_id] = {
             "context_articles": context_articles,
             "impact_analysis": impact_analysis,
@@ -457,79 +466,6 @@ class DraftSessionManager:
         if not m_id:
             return None
         return self.cached_contexts.get(m_id)
-
-    def approve_current_and_start_cascade(
-        self,
-        affected_dependents: Optional[List[Dict[str, Any]]] = None,
-    ) -> Optional[CascadeQueueItem]:
-        """
-        Kullanıcı 'Bu düzenlemeleri beğendim, etkilenen maddeleri de buna göre düzelt' dediğinde:
-          1. Aktif maddenin son versiyonunu `approved_articles` içine kaydeder.
-          2. Etkilenen alt maddeler için Domino Kuyruğunu (`cascade_queue`) başlatır.
-          3. İlk etkilenen maddeyi aktif çalışma alanına (`open_article`) yükleyip döndürür.
-        """
-        if not self.active_madde_id:
-            return None
-
-        parent_id = self.active_madde_id
-        self.approved_articles[parent_id] = self.get_current_version(parent_id)
-
-        if affected_dependents is None:
-            cached = self.get_cached_context(parent_id) or {}
-            impact = cached.get("impact_analysis") or {}
-            affected_dependents = impact.get("direct_dependents") or []
-
-        self.cascade_queue = []
-        for idx, dep in enumerate(affected_dependents, start=1):
-            dep_id = str(dep.get("madde_id") or "")
-            if not dep_id:
-                continue
-            self.cascade_queue.append(
-                CascadeQueueItem(
-                    order=idx,
-                    madde_id=dep_id,
-                    mevzuat_adi=str(dep.get("mevzuat_adi") or ""),
-                    madde_no=str(dep.get("madde_no") or ""),
-                    iliski_tipi=str(dep.get("iliski_tipi") or "DAYANAK_ALIR"),
-                    parent_madde_id=parent_id,
-                    status="DUZENLENIYOR" if idx == 1 else "BEKLIYOR",
-                )
-            )
-
-        if not self.cascade_queue:
-            self.cascade_active_pos = -1
-            return None
-
-        self.cascade_active_pos = 0
-        first_item = self.cascade_queue[0]
-        self.open_article(first_item.madde_id)
-        return first_item
-
-    def advance_cascade_queue(self) -> Optional[CascadeQueueItem]:
-        """
-        Üzerinde çalışılan etkilenen alt maddeyi onaylayıp kuyruktaki bir sonraki
-        etkilenen alt maddeye geçiş yapar.
-        """
-        if not self.cascade_queue or self.cascade_active_pos < 0:
-            return None
-
-        current_item = self.cascade_queue[self.cascade_active_pos]
-        current_item.status = "ONAYLANDI"
-        self.approved_articles[current_item.madde_id] = self.get_current_version(
-            current_item.madde_id
-        )
-        if self.article_changed(current_item.madde_id):
-            self.extend_cascade_with_dependents(current_item.madde_id)
-
-        next_pos = self.cascade_active_pos + 1
-        if next_pos >= len(self.cascade_queue):
-            return None
-
-        self.cascade_active_pos = next_pos
-        next_item = self.cascade_queue[next_pos]
-        next_item.status = "DUZENLENIYOR"
-        self.open_article(next_item.madde_id)
-        return next_item
 
     def init_cascade_queue_for_primary(self) -> List[CascadeQueueItem]:
         """
@@ -713,7 +649,7 @@ class DraftSessionManager:
             self.invalidate_full_check()
             for madde_id in auto_kept:
                 self.prune_undecided_descendants(madde_id)
-            self._rebuild_consolidated_docx()
+            self.mark_exports_dirty()
             # Kullanıcı az önce otomatik korunan maddeye bakıyorsa sıradaki maddeye geçilir
             if self.active_madde_id in auto_kept:
                 nxt = next((q for q in self.cascade_queue if q.status not in DECIDED_STATUSES), None)
@@ -761,7 +697,7 @@ class DraftSessionManager:
         self.invalidate_full_check()
         self.cascade_active_pos = self.cascade_queue.index(item)
         self.open_article(madde_id, neighbor_count=2)
-        self._rebuild_consolidated_docx()
+        self.mark_exports_dirty()
         return item
 
     def record_article_decision(
@@ -782,20 +718,14 @@ class DraftSessionManager:
         if is_primary and self.primary_madde_id is None:
             self.primary_madde_id = m_id
 
-        # SENARYO 1: Ana Maddede 'Orijinal Halini Koru (Onaylama)' seçildiyse
+        # 07.12.2026: Ana madde için "Değişiklikten vazgeç / orijinal hâlini koru" kaldırıldı. Eskiden bütün
+        # oturum sıfırlanıyor, proje kimliği kalırken içi boşalıyordu. Vazgeçmek için taslak geri alınır
+        # (Önceki hâline dön) ya da proje Projeler sayfasından silinir.
         if is_primary and decision == "ONAYLANMADI":
-            self.reset_session()
-            return {
-                "action": "PRIMARY_REJECTED_PANEL_CLOSED",
-                "is_primary": True,
-                "decision": "ONAYLANMADI",
-                "all_completed": False,
-                "consolidated_docx_path": None,
-                "message": (
-                    "Düzenleme onaylanmadı ve yürürlükteki orijinal metin korundu. "
-                    "Karşılaştırma paneli kapatıldı; başka bir değişiklik yapmak isterseniz aşağıdaki alandan yazabilirsiniz."
-                ),
-            }
+            raise ValueError(
+                "Ana madde için 'orijinal hâlini koru' seçeneği yok. Değişikliği geri almak için "
+                "'Önceki hâline dön'ü kullanın; projeyi tamamen bırakmak için Projeler sayfasından silebilirsiniz."
+            )
 
         doc_info = self.doc_loader.get_article(m_id) or {}
         orig_ver = self.get_original_version(m_id)
@@ -864,8 +794,8 @@ class DraftSessionManager:
             "audited": latest_proposed_ver.audited,
         }
 
-        # Birleşik .docx belgesini oluştur / güncelle
-        self._rebuild_consolidated_docx()
+        # Word/PDF çıktıları ilk indirmede üretilir (her kararda baştan yazılmaz)
+        self.mark_exports_dirty()
 
         all_done = self.is_all_cascade_completed()
         remaining_count = sum(
@@ -929,7 +859,84 @@ class DraftSessionManager:
             "message": msg,
         }
 
+    # ------------------------------------------------------------------
+    # Word / PDF çıktıları (ilk indirmede üretilir)
+    # ------------------------------------------------------------------
+    def _output_dir(self) -> Path:
+        return self.exports_dir or DEFAULT_EXPORTS_DIR
+
+    def _modified_doc_counts(self) -> List[tuple]:
+        """Üzerinde ONAYLANAN değişiklik bulunan belgeler: [(mevzuat_id, değişen madde sayısı)], belge sırasıyla."""
+        counts: Dict[str, int] = {}
+        for m_id, dec in self.package_decisions.items():
+            if m_id.endswith("_intibak_gm") or dec.get("decision") != "ONAYLANDI":
+                continue
+            art_info = self.doc_loader.get_article(m_id)
+            mev_id = art_info.get("mevzuat_id") if art_info else None
+            if mev_id:
+                counts[mev_id] = counts.get(mev_id, 0) + 1
+        for mev_id in counts:
+            gm = self.package_decisions.get(f"madde:{mev_id.split(':')[-1]}_intibak_gm")
+            if gm and gm.get("decision") == "ONAYLANDI":
+                counts[mev_id] += 1
+        return list(counts.items())
+
+    def _expected_exports(self) -> Dict[str, Any]:
+        """Dosyaları yazmadan, kararların üreteceği çıktıların adlarını hesaplar."""
+        out = self._output_dir()
+        docs = []
+        for mev_id, count in self._modified_doc_counts():
+            full_doc = self.doc_loader.get_full_document(mev_id)
+            if not full_doc:
+                continue
+            slug = mev_id.split(":")[-1]
+            docs.append(
+                {
+                    "mevzuat_id": mev_id,
+                    "mevzuat_adi": full_doc["mevzuat_adi"],
+                    "modified_count": count,
+                    "full_docx_filename": self.export_filename(f"guncellenmis_tam_belge_{slug}", ".docx"),
+                    "updated_pdf_filename": self.export_filename(f"guncel_metin_{slug}", ".pdf"),
+                }
+            )
+        return {
+            "docx": str(out / self.export_filename("degisiklik_paketi", ".docx")) if self.package_decisions else None,
+            "docs": docs,
+            "cetvel": str(out / self.export_filename("karsilastirma_cetveli", ".pdf")) if docs else None,
+        }
+
+    def mark_exports_dirty(self) -> None:
+        """Kararlar değişti: çıktı adları hemen güncellenir, dosyalar ilk indirmede (ensure_exports) yazılır."""
+        exp = self._expected_exports()
+        self.consolidated_docx_path = exp["docx"]
+        self.modified_document_exports = exp["docs"]
+        self.comparison_pdf_path = exp["cetvel"]
+        self.export_aliases = {}
+        self.exports_dirty = bool(self.package_decisions)
+
+    def _expected_files_exist(self) -> bool:
+        out = self._output_dir()
+        names = [Path(p).name for p in (self.consolidated_docx_path, self.comparison_pdf_path) if p]
+        for d in self.modified_document_exports:
+            names += [n for n in (d.get("full_docx_filename"), d.get("updated_pdf_filename")) if n]
+        return all((out / n).exists() for n in names)
+
+    def ensure_exports(self) -> None:
+        """Çıktılar güncel değilse şimdi üretir (indirme anında çağrılır)."""
+        if self.exports_dirty:
+            self._rebuild_consolidated_docx()
+
+    def resolve_export_name(self, filename: str) -> str:
+        """Beklenen dosya adı, kilitli dosya yüzünden farklı adla kaydedildiyse gerçek adı döndürür."""
+        return self.export_aliases.get(filename, filename)
+
+    def _note_alias(self, expected_name: Optional[str], actual_path: Optional[str]) -> None:
+        if expected_name and actual_path and Path(actual_path).name != expected_name:
+            self.export_aliases[expected_name] = Path(actual_path).name
+
     def _rebuild_consolidated_docx(self) -> Optional[str]:
+        expected = self._expected_exports()
+        self.export_aliases = {}
         ordered_items: List[Dict[str, Any]] = []
         seen_keys: set = set()
         if self.primary_madde_id and self.primary_madde_id in self.package_decisions:
@@ -949,6 +956,9 @@ class DraftSessionManager:
                 output_filename=self.export_filename("degisiklik_paketi", ".docx"),
                 output_dir=self.exports_dir,
             )
+            self._note_alias(Path(expected["docx"]).name if expected["docx"] else None, self.consolidated_docx_path)
+        else:
+            self.consolidated_docx_path = None
 
         # Üzerinde değişiklik ONAYLANAN her mevzuat belgesi için hem Tam Belge Word (.docx)
         # hem de Orijinal Tasarımı Korunmuş Güncellenmiş PDF (.pdf) üret
@@ -1045,13 +1055,17 @@ class DraftSessionManager:
                 output_filename=self.export_filename(f"guncel_metin_{doc_slug}", ".pdf"),
                 output_dir=self.exports_dir,
             )
+            exp_doc = next((d for d in expected["docs"] if d["mevzuat_id"] == mev_id), {})
+            self._note_alias(exp_doc.get("full_docx_filename"), full_docx_path)
+            self._note_alias(exp_doc.get("updated_pdf_filename"), updated_pdf_path)
             exports_list.append(
                 {
                     "mevzuat_id": mev_id,
                     "mevzuat_adi": full_doc["mevzuat_adi"],
                     "modified_count": mod_count,
-                    "full_docx_filename": Path(full_docx_path).name if full_docx_path else None,
-                    "updated_pdf_filename": Path(updated_pdf_path).name if updated_pdf_path else None,
+                    # Ekranda hep beklenen ad gösterilir; farklı adla kaydedildiyse indirmede çevrilir
+                    "full_docx_filename": exp_doc.get("full_docx_filename") or (Path(full_docx_path).name if full_docx_path else None),
+                    "updated_pdf_filename": (exp_doc.get("updated_pdf_filename") if updated_pdf_path else None),
                 }
             )
         self.modified_document_exports = exports_list
@@ -1065,6 +1079,12 @@ class DraftSessionManager:
             if bundles
             else None
         )
+        self._note_alias(Path(expected["cetvel"]).name if expected["cetvel"] else None, self.comparison_pdf_path)
+        if self.consolidated_docx_path and Path(self.consolidated_docx_path).name in self.export_aliases.values():
+            self.consolidated_docx_path = expected["docx"]
+        if self.comparison_pdf_path and expected["cetvel"]:
+            self.comparison_pdf_path = expected["cetvel"]
+        self.exports_dirty = False
         return self.consolidated_docx_path
 
     @staticmethod
@@ -1104,7 +1124,8 @@ class DraftSessionManager:
             "rationale": rationale.strip()
             or "Yapılan mevzuat değişikliğinin mevcut kayıtlı öğrencilerin kazanılmış haklarını koruyarak uygulanması amacıyla eklenmiştir.",
         }
-        docx_path = self._rebuild_consolidated_docx()
+        self.mark_exports_dirty()
+        docx_path = self.consolidated_docx_path
         return {
             "madde_id": gm_id,
             "consolidated_docx_path": docx_path,
@@ -1142,6 +1163,7 @@ class DraftSessionManager:
             "cascade_queue": [item.model_dump(mode="json") for item in self.cascade_queue],
             "full_check_report": self.full_check_report,
             "export_tag": self.export_tag,
+            "exports_dirty": self.exports_dirty,
         }
 
     def load_session_snapshot(self, snapshot: Dict[str, Any]) -> None:
@@ -1172,5 +1194,9 @@ class DraftSessionManager:
         self.full_check_report = snapshot.get("full_check_report")
         # H19: devam edilen çalışma kendi dosya adlarını korur (eski kayıtlarda etiket yoksa yeni etiket)
         self.export_tag = str(snapshot.get("export_tag") or self.export_tag)
+        # 07.12.2026: proje açılırken çıktılar artık baştan üretilmez. Adlar hesaplanır; dosyalar daha önce
+        # üretilmiş ve güncelse yeniden yazılmaz, değilse ilk indirmede üretilir.
         if self.package_decisions:
-            self._rebuild_consolidated_docx()
+            was_dirty = bool(snapshot.get("exports_dirty", True))
+            self.mark_exports_dirty()
+            self.exports_dirty = was_dirty or not self._expected_files_exist()

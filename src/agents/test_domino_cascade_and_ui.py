@@ -66,22 +66,32 @@ def main() -> None:
         print("\n" + "-" * 96)
         print(f"[ADIM 2 - DOMİNO GEÇİŞ TESTİ] Kullanıcı: \"{domino_msg}\"")
         domino_res = orchestrator.process_turn(domino_msg)
-        cv_domino = domino_res["comparison_view"]
-        ver_domino = cv_domino["current_version"]
-        cascade_item = domino_res.get("cascade_item") or {}
-
+        # 07.12.2026: komut artık "Düzenlemeyi onayla" ile aynı işi yapar: ana madde onaylanır, ilk bağlı
+        # madde açılır; uyum taslağı (v1) her zamanki gibi ayrıca (/api/adapt_cascade_article) hazırlanır.
         print(f"  -> Aksiyon (`turn_action`) : {domino_res['turn_action']}")
         print(f"  -> Sistem Durum Mesajı     : {domino_res['status_message']}")
-        print(f"  -> Yeni Açılan Alt Madde   : {cv_domino['madde_id']} ({cascade_item.get('mevzuat_adi')} — {cascade_item.get('madde_no')})")
-        print(f"  -> İlişki Türü             : {cascade_item.get('iliski_tipi')}")
-        print(f"  -> Üretilen İntibak Taslağı ({ver_domino.version_label}):\n     \"{ver_domino.draft_text}\"")
-        print(f"  -> Word Cetveli Dosyası    : {domino_res['docx_path']}")
+        cv_first = orchestrator.session.get_active_comparison_view()
+        prep = orchestrator.prepare_cascade_adaptation_inputs(cascade_target_id=cv_first["madde_id"])
+        draft_out = orchestrator.drafter_agent.draft_incremental(
+            user_instruction=prep["cascade_instruction"],
+            target_madde=prep["target_art"],
+            current_draft_text=prep["orig_text"],
+            current_version_label="v0 (Orijinal)",
+            previous_edit_history=[],
+            context_maddeler=prep["ctx_bundle"]["context_articles"],
+            impact_analysis=prep["ctx_bundle"]["impact_analysis"],
+        )
+        orchestrator.finalize_cascade_adaptation(prep, draft_out, 0.0, orchestrator.audit_cascade_draft(prep, draft_out))
+        cv_domino = orchestrator.session.get_active_comparison_view()
+        ver_domino = cv_domino["current_version"]
+        print(f"  -> Açılan Bağlı Madde      : {cv_domino['madde_id']}")
+        print(f"  -> Üretilen İntibak Taslağı ({ver_domino.version_label}): \"{ver_domino.draft_text}\"")
 
         # 4. PDF Split-Diff HTML Render Doğrulaması
         pdf_html = build_pdf_split_diff_html(cv_domino)
         print(f"  -> PDF Split-Diff HTML Boyutu: {len(pdf_html)} karakter (Sol Orijinal + Sağ v1 + Yarı Şeffaf Komşular)")
 
-        assert domino_res["turn_action"] == "CASCADE_TRANSITIONED"
+        assert domino_res["turn_action"] in ("PRIMARY_APPROVED", "ALL_COMPLETED")
         assert cv_domino["madde_id"] != "madde:odtu_lisans_m35"
         assert ver_domino.version_label == "v1"
         assert "focus-article-left" in pdf_html and "focus-article-right" in pdf_html

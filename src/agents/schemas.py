@@ -46,7 +46,7 @@ class ConflictLevel(str, Enum):
 
 
 class ImpactLevel(str, Enum):
-    """Domino etki puanlayıcısı (ImpactScorer) şiddet seviyeleri (0-100)."""
+    """Domino etki puanı şiddet seviyeleri (0-100; bkz. src/retrieval/impact_rules.py)."""
 
     DUSUK = "DUSUK"      # 0 - 20: Yalnızca münferit usul maddeleri etkilenir
     ORTA = "ORTA"        # 21 - 50: Birden fazla alt fıkra veya tek bir senato esası revizyon gerektirir
@@ -75,7 +75,7 @@ class IntentExtractionResult(BaseModel):
     target_madde_id: Optional[str] = Field(
         default=None,
         description=(
-            "SurrealDB madde ID'si formatı: 'madde:<target_mevzuat>_m<target_madde_no>' "
+            "Madde ID'si formatı: 'madde:<target_mevzuat>_m<target_madde_no>' "
             "(Örn: 'madde:odtu_lisans_m35', 'madde:saglik_raporlari_m10' veya belirsizse None)."
         ),
     )
@@ -173,7 +173,7 @@ class HierarchyConflictReport(BaseModel):
     )
     ihlal_edilen_ust_norm_id: Optional[str] = Field(
         default=None,
-        description="İhlal edilen üst normun SurrealDB madde ID'si (Örn: 'madde:kanun_2547_m44') veya None.",
+        description="İhlal edilen üst normun madde ID'si (Örn: 'madde:kanun_2547_m44') veya None.",
     )
     gerekce: str = Field(
         ...,
@@ -247,7 +247,7 @@ class TurnIntentClassificationResult(BaseModel):
     )
     target_madde_id: Optional[str] = Field(
         default=None,
-        description="Çözümlenen SurrealDB madde ID'si (Örn: 'madde:odtu_lisans_m35').",
+        description="Çözümlenen madde ID'si (Örn: 'madde:odtu_lisans_m35').",
     )
     kullanici_talimati_ozeti: str = Field(
         ...,
@@ -256,7 +256,7 @@ class TurnIntentClassificationResult(BaseModel):
     requires_db_retrieval: bool = Field(
         ...,
         description=(
-            "SurrealDB'den yeni bir madde/bağlam araması yapılması gerekiyor mu? "
+            "Yeni bir madde/bağlam araması yapılması gerekiyor mu? "
             "(YENI_MADDE_AC_VE_DUZENLE için True; AKTIF_TASLAGI_REVIZE_ET, GERI_AL_UNDO ve DOMINO_ETKILENENLERE_GEC için False)."
         ),
     )

@@ -27,6 +27,20 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 T = TypeVar("T", bound=BaseModel)
 
+# Geçici ağ/sunucu hatalarında (bağlantı kopması, zaman aşımı, 429, 5xx) en fazla bu kadar ek deneme
+MAX_NETWORK_RETRIES = 1
+NETWORK_RETRY_WAIT_SEC = 2.0
+
+
+def _is_transient(exc: httpx.HTTPError) -> bool:
+    """Yeniden denemeye değer hata mı? 4xx (429 hariç) istek hatasıdır; tekrar denemek düzeltmez."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        return code == 429 or code >= 500
+    if isinstance(exc, httpx.ReadTimeout):
+        return False  # model 180 sn içinde yanıt vermediyse aynı isteği tekrar beklemek kullanıcıyı bekletir
+    return isinstance(exc, httpx.TransportError)
+
 
 class EvrenLLMClient:
     """
@@ -148,9 +162,9 @@ class EvrenLLMClient:
         t_start = time.perf_counter()
         last_error: Optional[Exception] = None
         cleaning_notes: List[str] = []
+        network_retries_left = MAX_NETWORK_RETRIES
 
         for attempt in range(1, max_retries + 1):
-            t_attempt = time.perf_counter()
             raw_content = ""
             try:
                 payload = self._payload(messages, temperature, thinking)
@@ -160,6 +174,19 @@ class EvrenLLMClient:
                     json=payload,
                 )
                 resp.raise_for_status()
+            except httpx.HTTPError as exc:
+                # 07.12.2026: Ağ / sunucu hataları şema hatası gibi 3 kez denenmez. Eskiden 180 sn'lik
+                # zaman aşımı üç kez tekrarlanıyor (≈9 dk, masa kilidi altında), 401/400 gibi hiç
+                # düzelmeyecek hatalar da yeniden deneniyordu. Artık yalnızca geçici hatalarda
+                # (bağlantı kopması, 429, 5xx) bir kez, kısa bir beklemeden sonra denenir.
+                if network_retries_left <= 0 or not _is_transient(exc):
+                    raise
+                network_retries_left -= 1
+                last_error = exc
+                cleaning_notes.append(f"Deneme {attempt}: geçici servis hatası ({type(exc).__name__}), yeniden deneniyor.")
+                time.sleep(NETWORK_RETRY_WAIT_SEC)
+                continue
+            try:
                 data = resp.json()
                 raw_content = data["choices"][0]["message"]["content"]
 
@@ -182,7 +209,7 @@ class EvrenLLMClient:
                 }
                 return validated_obj
 
-            except (ValidationError, json.JSONDecodeError, KeyError, httpx.HTTPError) as exc:
+            except (ValidationError, json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
                 last_error = exc
                 err_msg = str(exc)
                 cleaning_notes.append(

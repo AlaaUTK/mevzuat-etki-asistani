@@ -1,6 +1,6 @@
 """
 Faz 5 (Çarşamba - Görev 3): Kırmızı Duvar (ConflictAuditorAgent) ve Domino Etki Puanlayıcı
-(ImpactScorer) Doğrulama ve Entegrasyon Betiği.
+Doğrulama ve Entegrasyon Betiği (etki puanı artık orkestratörde, src/retrieval/impact_rules.py).
 
 Test Senaryoları:
   - Test Senaryosu 1 (Kırmızı Duvar Senaryosu - Üst Norma Aykırılık):
@@ -29,7 +29,6 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.agents.conflict_auditor_agent import ConflictAuditorAgent
 from src.agents.schemas import IntentExtractionResult, UserIntentType
 from src.retrieval.hybrid_retriever import HybridRetriever
-from src.retrieval.impact_scorer import ImpactScorer
 
 
 def print_audit_and_impact_report(
@@ -37,14 +36,14 @@ def print_audit_and_impact_report(
     title: str,
     user_text: str,
     conflict_report_dict: Dict[str, Any],
-    impact_report: Dict[str, Any],
+    target_madde_id: str,
     audit_metrics: Dict[str, Any],
 ) -> None:
     print("\n" + "=" * 98)
     print(f"TEST SENARYOSU {scenario_no}: {title}")
     print("=" * 98)
     print(f"  • Kullanıcı Talebi : \"{user_text}\"")
-    print(f"  • Hedef Madde ID   : {impact_report['target_madde_id']} ({impact_report.get('target_madde_no')} - {impact_report.get('target_madde_basligi')})")
+    print(f"  • Hedef Madde ID   : {target_madde_id}")
     print("-" * 98)
 
     # 1. Katman 1 (Kural Tabanlı Ön Denetim) Özeti
@@ -61,41 +60,19 @@ def print_audit_and_impact_report(
     print(json.dumps(conflict_report_dict, ensure_ascii=False, indent=4))
     print("-" * 98)
 
-    # 3. Domino Etki Puanlayıcı (ImpactScorer) Çıktısı
-    print("  [3] DOMİNO ETKİ PUANLAYICI (ImpactScorer) ANALİZ ÇIKTISI:")
-    print(f"      - Domino Etki Skoru (0-100)      : {impact_report['impact_score']} / 100 (Yapısal Tavan Skor: {impact_report['raw_structural_score']} / 100)")
-    print(f"      - Etki Şiddeti Seviyesi          : {impact_report['impact_level']}")
-    print(f"      - Usulî Düzenleme Uyarlaması     : {impact_report['procedural_adjustment_applied']}")
-    print(f"      - Doğrudan Etkilenenler (1. Der.): {len(impact_report['direct_dependents'])} madde")
-    for dep in impact_report["direct_dependents"]:
-        print(
-            f"          * {dep['madde_id']} | {dep['mevzuat_adi']} ({dep['madde_no']} - {dep['madde_basligi']})\n"
-            f"            İlişki={dep['iliski_tipi']} | Taban Puan={dep['taban_puan']} | Katsayı=x{dep['katsayi']} -> Etki Puanı=+{dep['etki_puani']}"
-        )
-    print(f"      - Dolaylı Etkilenenler (2. Der.) : {len(impact_report['indirect_dependents'])} madde")
-    for dep2 in impact_report["indirect_dependents"]:
-        print(
-            f"          * {dep2['madde_id']} (via {dep2['araci_madde_id']}) | {dep2['mevzuat_adi']} ({dep2['madde_no']} - {dep2['madde_basligi']})\n"
-            f"            İlişki={dep2['iliski_tipi']} | Taban Puan={dep2['taban_puan']} | Katsayı=x{dep2['katsayi']} -> Etki Puanı=+{dep2['etki_puani']}"
-        )
-    print(f"      - Revizyon Özeti                 : {impact_report['revision_summary']}")
-    print("-" * 98)
-
     # 4. Gecikme (Latency) Metrikleri
     print("  [4] GECİKME (LATENCY) METRİKLERİ:")
-    print(f"      - SurrealDB Domino Graf Sorgusu (ImpactScorer) : {impact_report['graph_latency_ms']} ms")
     print(f"      - Kural Tabanlı Ön Denetim (Katman 1)          : {audit_metrics['rule_check_latency_ms']} ms")
     print(
         f"      - LLM Hukuki Muhakeme (gemma-4-31b - Katman 2) : {audit_metrics['llm_audit_latency_ms']} ms "
         f"(Deneme: {audit_metrics['attempts_used']}, Markdown Temizleme: {audit_metrics['had_markdown_fences']})"
     )
     total_ms = round(
-        impact_report["graph_latency_ms"]
-        + audit_metrics["rule_check_latency_ms"]
+        audit_metrics["rule_check_latency_ms"]
         + audit_metrics["llm_audit_latency_ms"],
         2,
     )
-    print(f"      - TOPLAM DENETİM + ETKİ HESAPLAMA SÜRESİ       : {total_ms} ms")
+    print(f"      - TOPLAM DENETİM SÜRESİ                        : {total_ms} ms")
     print("=" * 98)
 
 
@@ -120,7 +97,7 @@ def run_conflict_and_impact_tests() -> None:
             f"{[m['madde_id'] for m in context_maddeler]}"
         )
 
-    with ImpactScorer() as scorer, ConflictAuditorAgent() as auditor:
+    with ConflictAuditorAgent() as auditor:
         # --------------------------------------------------------------------
         # TEST SENARYOSU 1: KIRMIZI DUVAR SENARYOSU (ÜST NORMA AYKIRILIK)
         # --------------------------------------------------------------------
@@ -137,9 +114,6 @@ def run_conflict_and_impact_tests() -> None:
             arama_sorgusu=base_query,
             confidence_score=1.0,
         )
-        s1_impact = scorer.calculate_impact(
-            target_madde_id=target_id, change_description=s1_text
-        )
         s1_conflict = auditor.audit(
             user_text=s1_text,
             intent_result=s1_intent,
@@ -150,7 +124,7 @@ def run_conflict_and_impact_tests() -> None:
             title="KIRMIZI DUVAR SENARYOSU (ÜST NORMA AYKIRILIK - 2547 s. KANUN m.44/c İHLALİ)",
             user_text=s1_text,
             conflict_report_dict=s1_conflict.model_dump(mode="json"),
-            impact_report=s1_impact,
+            target_madde_id=target_id,
             audit_metrics=auditor.last_audit_metrics,
         )
 
@@ -170,9 +144,6 @@ def run_conflict_and_impact_tests() -> None:
             arama_sorgusu=base_query,
             confidence_score=1.0,
         )
-        s2_impact = scorer.calculate_impact(
-            target_madde_id=target_id, change_description=s2_text
-        )
         s2_conflict = auditor.audit(
             user_text=s2_text,
             intent_result=s2_intent,
@@ -183,7 +154,7 @@ def run_conflict_and_impact_tests() -> None:
             title="YASAL SINIRLAR İÇİNDE DÜZENLEME SENARYOSU (GEÇERLİ USUL DEĞİŞİKLİĞİ)",
             user_text=s2_text,
             conflict_report_dict=s2_conflict.model_dump(mode="json"),
-            impact_report=s2_impact,
+            target_madde_id=target_id,
             audit_metrics=auditor.last_audit_metrics,
         )
 

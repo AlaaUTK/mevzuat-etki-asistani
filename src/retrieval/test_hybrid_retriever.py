@@ -42,8 +42,6 @@ def print_scenario_results(
     )
     print(
         f"  • Gecikme (Latency)      : Embedding={metrics.get('embedding_latency_ms')} ms | "
-        f"SurrealDB Vektör={metrics.get('surreal_vector_latency_ms')} ms | "
-        f"SurrealDB Graf={metrics.get('surreal_graph_latency_ms')} ms | "
         f"Qwen3 Reranker={metrics.get('rerank_latency_ms')} ms | "
         f"TOPLAM={metrics.get('total_latency_ms')} ms"
     )

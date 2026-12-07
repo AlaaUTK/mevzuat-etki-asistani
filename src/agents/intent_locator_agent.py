@@ -4,7 +4,7 @@ Faz 5 (Salı - Görev 3): Niyet Analizi ve Madde Konumlandırıcı Ajan (IntentL
 Bu modül, kullanıcının girdiği serbest metni analiz ederek:
   1. Kullanıcının niyetini (UserIntentType),
   2. Hedef mevzuatı (target_mevzuat) ve varsa madde numarasını (target_madde_no),
-  3. SurrealDB veritabanı madde ID'sini (target_madde_id) ve optimize arama sorgusunu (arama_sorgusu) çıkarır,
+  3. Külliyattaki madde ID'sini (target_madde_id) ve optimize arama sorgusunu (arama_sorgusu) çıkarır,
   4. Ardından HybridRetriever'ı tetikleyerek hem niyet analiz sonucunu hem de geri çağrılan
      Top-N bağlam maddelerini birleşik bir sözlükte döndürür.
 """
@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from src.agents.llm_client import EvrenLLMClient
 from src.agents.schemas import (
@@ -309,12 +309,6 @@ class IntentLocatorAgent:
             "retriever_total_latency_ms": round(retriever_latency_ms, 2),
             "retriever_breakdown": {
                 "embedding_latency_ms": retriever_metrics.get("embedding_latency_ms", 0.0),
-                "surreal_vector_latency_ms": retriever_metrics.get(
-                    "surreal_vector_latency_ms", 0.0
-                ),
-                "surreal_graph_latency_ms": retriever_metrics.get(
-                    "surreal_graph_latency_ms", 0.0
-                ),
                 "rerank_latency_ms": retriever_metrics.get("rerank_latency_ms", 0.0),
             },
             "end_to_end_latency_ms": round(llm_latency_ms + retriever_latency_ms, 2),
@@ -671,8 +665,11 @@ class IntentLocatorAgent:
         recent_instructions: Optional[List[str]] = None,
         selected_mevzuat_id: Optional[str] = None,
         selected_doc_articles_summary: Optional[str] = None,
+        candidate_provider: Optional[Callable[[], List[Dict[str, Any]]]] = None,
     ) -> TurnIntentClassificationResult:
         """
+        candidate_provider (07.12.2026): aktif madde ve seçili belge yokken arama ile bulunan aday
+        maddeleri döndürür; yalnızca kural tabanlı hızlı yol hedefi çözemezse çağrılır.
         2. Yol Haritası (Faz 2 - Salı Görev 2):
         Çok turlu (multi-turn) oturumda kullanıcının mesajını mevcut oturum durumuyla
         (`active_madde_id`, `active_version_label`, `recent_instructions`, `selected_mevzuat_id`)
@@ -702,10 +699,29 @@ class IntentLocatorAgent:
                 f"olmalı ve `target_madde_id` yukarıdaki maddelerden en uygun olanı seçilmelidir!\n"
             )
 
+        candidates = candidate_provider() if candidate_provider else []
+        candidate_block = ""
+        if candidates:
+            lines = []
+            for c in candidates:
+                kilit = " [DEĞİŞTİRİLEMEZ ÜST NORM — hedef seçilemez]" if c.get("degistirilemez") else ""
+                lines.append(
+                    f"    * {c['madde_id']} — {c.get('mevzuat_adi', '')} {c.get('madde_no', '')} "
+                    f"({c.get('madde_basligi', '')}){kilit}: \"{c.get('ozet', '')}…\""
+                )
+            candidate_block = (
+                "- ARAMA İLE BULUNAN ADAY MADDELER (en ilgili önce):\n"
+                + "\n".join(lines)
+                + "\n  ÖNEMLİ: Kullanıcı açıkça başka bir belge ve madde numarası yazmadıysa `target_madde_id` "
+                "YALNIZCA bu listedeki düzenlenebilir maddelerden seçilmelidir. Madde numarasını ezberden tahmin etme; "
+                "listede uygun madde yoksa `target_madde_id = null` bırak.\n"
+            )
+
         session_context_block = (
             f"MEVCUT OTURUM DURUMU:\n"
             f"- Açık Olan Aktif Madde ID (`aktif_madde_id`): {active_madde_id or 'null (Henüz madde karşılaştırması açılmadı)'}\n"
             f"{scoped_doc_block}"
+            f"{candidate_block}"
             f"- Aktif Versiyon (`aktif_versiyon`): {active_version_label}\n"
             f"- Önceki Düzenleme Adımları:\n{history_text}\n\n"
             f"KULLANICININ YENİ MESAJI:\n\"{user_text.strip()}\"\n\n"
@@ -719,6 +735,9 @@ class IntentLocatorAgent:
             response_model=TurnIntentClassificationResult,
             max_retries=3,
             temperature=0.1,
+            # 07.12.2026: sınıflandırma + listeden seçim; düşünme kapalı (ölçüm: ~25 sn → ~5 sn,
+            # 3 vakada hedef ve karar aynı kaldı).
+            thinking=False,
         )
 
         # Hedef madde ID ve veritabanı erişim bayrağı tutarlılık kontrolü
@@ -750,6 +769,14 @@ class IntentLocatorAgent:
                             fallback_id = cand
                             break
                 result.target_madde_id = fallback_id
+            # 07.12.2026: aday listesi verildiyse ve kullanıcı açık bir madde numarası yazmadıysa,
+            # listede olmayan ya da kilitli bir hedef kabul edilmez -> orkestratör "hangi madde?" diye sorar.
+            # Böylece yanlış madde sessizce düzenlenmez.
+            if candidates and result.target_madde_id:
+                allowed = {c["madde_id"] for c in candidates if not c.get("degistirilemez")}
+                explicit_no = self._extract_explicit_madde_no(user_text.strip().lower())
+                if result.target_madde_id not in allowed and not explicit_no:
+                    result.target_madde_id = None
         elif result.turn_intent in {
             SessionTurnIntentType.AKTIF_TASLAGI_REVIZE_ET,
             SessionTurnIntentType.GERI_AL_UNDO,

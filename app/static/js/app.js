@@ -1022,7 +1022,7 @@ function decisionBarHTML(isCascade, idx, locked, adapting) {
     : idx > 0 ? 'Onayladığınızda bu maddeye bağlı diğer maddeler listelenir.' : 'Onaylamak için önce bir değişiklik yapın.';
   return `<div class="decision-bar"><div><strong>${isCascade ? 'Bu bağlı madde için kararınız' : 'Taslak hazır mı?'}</strong>
     <div class="card-sub">${sub}</div></div>
-    <div class="actions"><button class="btn btn-danger-outline btn-sm" data-act="decide" data-arg="ONAYLANMADI">${isCascade ? 'Orijinal metni koru' : 'Değişiklikten vazgeç'}</button>
+    <div class="actions">${isCascade ? '<button class="btn btn-danger-outline btn-sm" data-act="decide" data-arg="ONAYLANMADI">Orijinal metni koru</button>' : ''}
     <button class="btn btn-success" data-act="decide" data-arg="ONAYLANDI" ${canApprove ? '' : 'disabled'}>✓ Düzenlemeyi onayla</button></div></div>`;
 }
 
@@ -1478,19 +1478,16 @@ async function runPrompt(message) {
 
 async function decide(decision) {
   const isPrimary = !S.primary_approved || S.active_madde_id === S.primary_madde_id;
-  if (decision === 'ONAYLANMADI' && isPrimary) {
-    const yes = await confirmBox('Değişiklikten vazgeçilsin mi?', 'Bu maddede yazılan taslaklar silinir, yürürlükteki metin aynen kalır ve yeni bir değişiklik ekranına dönersiniz.', 'Evet, vazgeç', true);
-    if (!yes) return;
-  }
+  // Ana madde için "Değişiklikten vazgeç" kaldırıldı (07.12.2026); yalnızca bağlı maddelerde orijinal korunabilir
+  if (decision === 'ONAYLANMADI' && isPrimary) return;
   // Uyum önerisi hazırlanırken "orijinal metni koru" denirse o maddenin isteği bırakılır, diğerleri sürer
   if (decision === 'ONAYLANMADI' && !isPrimary) ui.adaptControllers[S.active_madde_id]?.abort();
-  const res = await busy(decision === 'ONAYLANDI' ? 'Onaylanıyor...' : 'Karar kaydediliyor...', 'Word ve PDF çıktıları güncelleniyor', () => api('/api/decision', { decision }));
+  const res = await busy(decision === 'ONAYLANDI' ? 'Onaylanıyor...' : 'Karar kaydediliyor...', '', () => api('/api/decision', { decision }));
   if (!res) return;
   ui.manual = false;
-  ui.dismissedBanner = decision === 'ONAYLANMADI' && isPrimary ? `${res.last_turn?.turn_action}|${res.last_turn?.status_message}` : null;
+  ui.dismissedBanner = null;
   applyState(res);
   if (decision === 'ONAYLANDI') toast('Karar kaydedildi.', 'success');
-  else if (isPrimary) toast('Değişiklikten vazgeçildi; yürürlükteki metin aynen korundu.');
 }
 
 async function openArticleAnywhere(maddeId) {
@@ -1666,11 +1663,7 @@ const ACTIONS = {
     const doc = docIdForMadde(maddeId);
     if (!doc) return;
     closeModal();
-    const res = await busy('Madde hazırlanıyor...', '', async () => {
-      await api('/api/projects/new', {});
-      await api('/api/select_document', { mevzuat_id: doc.mevzuat_id });
-      return api('/api/preselect_article', { madde_id: maddeId });
-    });
+    const res = await busy('Madde hazırlanıyor...', '', () => api('/api/projects/start_article', { madde_id: maddeId }));
     if (res) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '' }); ui.dismissedBanner = `${res.last_turn?.turn_action}|${res.last_turn?.status_message}`; S = res; navigate('editor'); render(); }
   },
   runCheck: async () => {
@@ -1690,13 +1683,8 @@ const ACTIONS = {
     if (doc) { ui.libDoc = doc; ui.libArticleSearch = ''; render(); window.scrollTo(0, 0); }
   },
   libBack: () => { ui.libDoc = null; render(); },
-  editArticle: async (maddeId, el) => {
-    const docId = el.dataset.doc;
-    const res = await busy('Madde hazırlanıyor...', '', async () => {
-      await api('/api/projects/new', {});
-      await api('/api/select_document', { mevzuat_id: docId });
-      return api('/api/preselect_article', { madde_id: maddeId });
-    });
+  editArticle: async (maddeId) => {
+    const res = await busy('Madde hazırlanıyor...', '', () => api('/api/projects/start_article', { madde_id: maddeId }));
     if (res) { ui.dismissedBanner = `${res.last_turn?.turn_action}|${res.last_turn?.status_message}`; S = res; navigate('editor'); render(); }
   },
 

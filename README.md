@@ -86,7 +86,6 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8501
 | `SESSION_TTL_HOURS` | `12` | Girişten sonra oturumun açık kalacağı süre (saat) |
 | `COOKIE_SECURE` | `false` | Sunucu HTTPS arkasındaysa `true` yapın: çerez yalnızca şifreli bağlantıda gider, HSTS başlığı eklenir |
 | `ENABLE_API_DOCS` | `false` | `/docs`, `/redoc` ve `/openapi.json` sayfalarını açar; yalnızca geliştirmede kullanın |
-| `SURREALDB_*` | — | Opsiyonel SurrealDB modu için; varsayılan yerel modda kullanılmaz |
 
 Ayar değişikliği, sunucu yeniden başlatılınca geçerli olur.
 
@@ -129,7 +128,7 @@ Proje ekranı altı adımdan oluşur. Etkilenen maddeler, son kontrol ve indirme
    - Solda yürürlükteki metin, sağda taslak durur; farklar kelime düzeyinde vurgulanır.
 4. **Onay**
    - Onaydan önce "Bu değişiklik N maddeyi etkileyebilir" kutusu etkilenen maddeleri ilişki türüyle listeler; "İlişki haritası" grafı açılır pencerede gösterir.
-   - Ana madde onaylanır ya da orijinal hali korunur.
+   - Ana madde **Düzenlemeyi onayla** ile onaylanır (ana madde için ayrı bir "vazgeç" düğmesi yoktur; değişiklik istenmiyorsa sürüm geri alınır ya da talimat değiştirilir). Sohbete "etkilenen maddeleri de düzelt" yazmak onay düğmesiyle aynı işi yapar.
 5. **Bağlı maddeler**
    - Onaylanan maddeye atıf yapan maddeler listelenir. Değiştirilemez (Kanun / YÖK) maddeler listeye girmez.
    - **Ön değerlendirme:** Bekleyen bütün bağlı maddeler için tek, kısa bir LLM çağrısıyla "bu değişiklik yüzünden metin değişmeli mi?" diye sorulur (genellikle birkaç saniye).
@@ -171,13 +170,13 @@ Kanun ve YÖK belgeleri (seviye 1–2) kilitlidir. ODTÜ bunları değiştiremez
 
 | Dosya | Ne zaman | İçerik |
 |---|---|---|
-| `degisiklik_paketi_*.docx` | Her karardan sonra güncellenir | Onaylanan bütün maddelerin 3 sütunlu karşılaştırma cetveli (mevcut metin, önerilen metin, gerekçe) |
-| `guncellenmis_tam_belge_<belge>_*.docx` | Her karardan sonra güncellenir | Değişikliklerin işlendiği tam belge |
-| `guncel_metin_<belge>_*.pdf` | Her karardan sonra güncellenir | Değişikliklerin işlendiği tam metin; yapılandırılmış madde verisinden reportlab ile dizilir, değişen maddeler kenar çizgisi ve "(Değişik: Taslak, tarih)" notuyla işaretlenir |
-| `karsilastirma_cetveli_*.pdf` | Her karardan sonra güncellenir | Yatay sayfada Mevcut / Önerilen / Gerekçe cetveli (fıkra fıkra bölünür) |
+| `degisiklik_paketi_*.docx` | İlk indirmede üretilir | Onaylanan bütün maddelerin 3 sütunlu karşılaştırma cetveli (mevcut metin, önerilen metin, gerekçe) |
+| `guncellenmis_tam_belge_<belge>_*.docx` | İlk indirmede üretilir | Değişikliklerin işlendiği tam belge |
+| `guncel_metin_<belge>_*.pdf` | İlk indirmede üretilir | Değişikliklerin işlendiği tam metin; yapılandırılmış madde verisinden reportlab ile dizilir, değişen maddeler kenar çizgisi ve "(Değişik: Taslak, tarih)" notuyla işaretlenir |
+| `karsilastirma_cetveli_*.pdf` | İlk indirmede üretilir | Yatay sayfada Mevcut / Önerilen / Gerekçe cetveli (fıkra fıkra bölünür) |
 | `kontrol_*` | Son kontrolde | Kontrol anındaki tam belge Word ve PDF'i ile karşılaştırma cetveli |
 
-Dosya adlarında çalışmaya özgü bir etiket bulunur. Aynı adlı dosya Word'de açık olduğu için yazılamazsa, saat damgalı yeni bir adla kaydedilir.
+Word/PDF dosyaları her kararda değil, indirme düğmesine basıldığında (yalnızca son üretimden sonra değişiklik olduysa) yeniden üretilir; böylece karar ve proje açma işlemleri beklemez. Silinen projelerin artık dosyaları çalışma alanı yüklenirken temizlenir. Dosya adlarında çalışmaya özgü bir etiket bulunur. Aynı adlı dosya Word'de açık olduğu için yazılamazsa, saat damgalı yeni bir adla kaydedilir.
 
 ---
 
@@ -257,7 +256,7 @@ StatefulOrchestrator (src/agents/stateful_orchestrator.py)
    └── SessionState              sürümler, kararlar, bağlı madde kuyruğu, Word/PDF çıktıları
 ChatAgent (src/agents/chat_agent.py)       Sohbet Asistanı
 HybridRetriever (src/retrieval)            vektör arama + atıf grafı + rerank
-ImpactScorer (src/retrieval)               bağlı madde ve etki hesabı
+citation_graph / impact_rules (src/retrieval)  atıf grafı dizinleri, bağlı madde ve etki hesabı
 Evren API                                  gemma-4-31b, qwen3-embedding-8b, qwen3-reranker-8b
 ```
 
@@ -333,7 +332,7 @@ Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer ve
 
 | Komut | Kapsam | LLM gerekir mi |
 |---|---|---|
-| `python -m src.agents.test_bulgu_duzeltmeleri` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar (38 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
+| `python -m src.agents.test_bulgu_duzeltmeleri` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar, indirmede üretilen çıktılar (51 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
 | `python -m src.agents.test_cok_seviyeli_domino` | Çok seviyeli domino (zincir, budama, döngü ve derinlik sınırı) ve ön değerlendirme (otomatik koruma, "yine de hazırla", kural güvencesi; 40 kontrol) | Hayır |
 | `python -m src.agents.test_son_kontrol` | Son kontrol: fıkra/bent yapısı, bozuk atıflar (ÇAP m.7, Lisans m.28), atıf biçimleri, anlamsal aday süzgeci, LLM denetimi ve LLM hatası, orkestratör raporu (35 kontrol) | Hayır |
 | `python -m src.agents.test_proje_sistemi` | Proje kimlikleri, ad verme, kutucuk özeti, silinen proje; sohbetten proje açılırken LLM hatasında boş proje kalmaması (34 kontrol) | Hayır |
@@ -341,7 +340,7 @@ Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer ve
 | `python -m src.agents.test_chat_agent` | Sohbet araması: beklenen maddenin ilk sonuçlarda gelmesi | Yalnızca embedding ve rerank |
 | `python -m src.agents.test_chat_agent --tam` | Sohbet senaryoları: takip sorusu, fikir danışma, kilitli üst norm, not dönüşümü | Evet |
 
-`src/agents/` ve `src/retrieval/` altındaki diğer `test_*.py` betikleri tek tek bileşenleri canlı LLM ile dener. `src/database/` altındakiler yalnızca opsiyonel SurrealDB modu içindir.
+`src/agents/` ve `src/retrieval/` altındaki diğer `test_*.py` betikleri tek tek bileşenleri canlı LLM ile dener.
 
 ---
 
@@ -376,9 +375,8 @@ mevzuat-etki-asistani/
 ├── src/
 │   ├── agents/                  # Orkestratör, ajanlar, son kontrol, sohbet ajanı, LLM istemcisi, oturum durumu, testler
 │   ├── ingestion/               # PDF ayrıştırma, atıf çıkarma, embedding, külliyat derleme
-│   ├── retrieval/               # Hibrit arama, etki puanlama
-│   ├── utils/                   # Kelime farkı, Word/PDF üretimi, not dönüşümü, uzun madde özeti
-│   └── database/                # Opsiyonel SurrealDB şeması ve testleri
+│   ├── retrieval/               # Hibrit arama, atıf grafı dizinleri, etki kuralları
+│   └── utils/                   # Kelime farkı, Word/PDF üretimi, not dönüşümü, uzun madde özeti
 ├── data/
 │   ├── raw/                     # 36 kaynak PDF
 │   ├── processed/               # Belge JSON'ları, atıf grafı, embedding'ler
@@ -386,7 +384,6 @@ mevzuat-etki-asistani/
 │   ├── app/                     # app.db ve sunucu günlüğü (git'e girmez)
 │   └── users/                   # Kullanıcı verileri (git'e girmez)
 ├── run.bat                      # Windows: kurulum ve başlatma
-├── docker-compose.yml           # Opsiyonel SurrealDB konteyneri
 ├── .env.example                 # Ayar şablonu
 ├── requirements.txt             # Doğrudan kullanılan paketler (sabit sürüm)
 └── requirements.lock            # Alt bağımlılıklar dahil test edilmiş tam liste
