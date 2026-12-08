@@ -41,7 +41,7 @@ def print_test_report(scenario_no: int, title: str, output: Dict[str, Any]) -> N
     print("=" * 96)
     print(f"  • Kullanıcı Girdisi : \"{output['user_text']}\"")
     print("-" * 96)
-    print("  [A] AJAN 1 (IntentLocatorAgent - gemma-4-31b) YAPISAL PYDANTIC / JSON ÇIKTISI:")
+    print("  [A] AJAN 1 (IntentLocatorAgent - MODEL_LLM) YAPISAL PYDANTIC / JSON ÇIKTISI:")
     print(json.dumps(intent_dict, ensure_ascii=False, indent=4))
     print("-" * 96)
     print("  [B] ÖZET ALAN KONTROLÜ:")
@@ -55,7 +55,7 @@ def print_test_report(scenario_no: int, title: str, output: Dict[str, Any]) -> N
     print("-" * 96)
     print("  [C] GECİKME (LATENCY) DAĞILIMI VE TANI NOTLARI:")
     print(
-        f"      - LLM Niyet Analizi (gemma-4-31b) : {metrics['llm_analysis_latency_ms']} ms "
+        f"      - LLM Niyet Analizi (MODEL_LLM) : {metrics['llm_analysis_latency_ms']} ms "
         f"(Deneme Sayısı: {diag.get('attempts_used', 1)}, Markdown Temizleme: {diag.get('had_markdown_fences')})"
     )
     print(

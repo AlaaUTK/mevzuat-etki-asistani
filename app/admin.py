@@ -22,6 +22,7 @@ from typing import Any, Dict, List
 
 from app.auth import AuthStore
 from app.user_sessions import USERS_DATA_DIR
+from src.agents import model_settings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 STARTED_AT = time.time()
@@ -147,7 +148,7 @@ def build_admin_overview(auth_store: AuthStore, corpus_info: Dict[str, Any]) -> 
             for e in events
         ],
         "system": {
-            "model_llm": os.getenv("MODEL_LLM", "gemma-4-31b"),
+            "model_llm": model_settings.get("model_llm"),
             "model_embedding": os.getenv("MODEL_EMBEDDING", "qwen3-embedding-8b"),
             "model_reranker": os.getenv("MODEL_RERANKER", "qwen3-reranker-8b"),
             "python": sys.version.split()[0],

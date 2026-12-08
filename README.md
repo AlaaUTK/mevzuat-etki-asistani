@@ -79,7 +79,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8501
 |---|---|---|
 | `EVREN_API_KEY` | — | Evren API anahtarı (zorunlu) |
 | `EVREN_BASE_URL` | `https://evren-llmapi.ssyz.org.tr/v1` | API adresi |
-| `MODEL_LLM` | `gemma-4-31b` | Taslak, denetim ve sohbet modeli |
+| `MODEL_LLM` | `qwen3.8-flash-next` | Taslak, denetim ve sohbet modeli |
+| `LLM_THINKING_STEPS` | `denetim` | Modelin düşündüğü adımlar (virgülle): `hedef`, `niyet`, `taslak`, `denetim`, `danisman`, `son_kontrol`, `triyaj`, `sohbet_plan`, `sohbet_bilgi`, `sohbet_sohbet`, `sohbet_fikir`. Listede olmayan adımlar düşünmesiz çalışır |
+| `LLM_THINKING_BUDGET_SEC` | `60` | Düşünme, cevap başlamadan bu süreyi (sn) aşarsa istek kesilir ve aynı adım düşünmesiz tekrarlanır. Evren API düşünme bütçesi parametrelerini uygulamadığı için sınır istemcide tutulur |
 | `MODEL_EMBEDDING` | `qwen3-embedding-8b` | Madde vektörleri (4096 boyut) |
 | `MODEL_RERANKER` | `qwen3-reranker-8b` | Arama sonuçlarını yeniden sıralama |
 | `ALLOW_REGISTRATION` | `true` | Giriş ekranından kendi kendine kayıt. `false` iken hesaplar yalnızca `manage_users` ile açılır |
@@ -87,7 +89,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8501
 | `COOKIE_SECURE` | `false` | Sunucu HTTPS arkasındaysa `true` yapın: çerez yalnızca şifreli bağlantıda gider, HSTS başlığı eklenir |
 | `ENABLE_API_DOCS` | `false` | `/docs`, `/redoc` ve `/openapi.json` sayfalarını açar; yalnızca geliştirmede kullanın |
 
-Ayar değişikliği, sunucu yeniden başlatılınca geçerli olur.
+Ayar değişikliği, sunucu yeniden başlatılınca geçerli olur. `MODEL_LLM`, `LLM_THINKING_STEPS` (denetim, taslak, eş madde ve sohbet fikri adımları) ve `LLM_THINKING_BUDGET_SEC` yalnızca varsayılandır: yönetici **Model Ayarları** sayfasından değiştirirse oradaki seçim geçerli olur ve yeniden başlatma gerekmez.
 
 ### Sağlık kontrolü
 
@@ -99,7 +101,7 @@ Ayar değişikliği, sunucu yeniden başlatılınca geçerli olur.
 
 ## Arayüz
 
-Menüde üç sayfa vardır; yönetici hesaplarında bunlara **Yönetici Paneli** eklenir. Girişte (yönetici dahil) Sohbet Asistanı açılır.
+Menüde üç sayfa vardır; yönetici hesaplarında bunlara **Yönetici Paneli** ve **Model Ayarları** eklenir. Girişte (yönetici dahil) Sohbet Asistanı açılır.
 
 | Sayfa | İçerik |
 |---|---|
@@ -107,6 +109,7 @@ Menüde üç sayfa vardır; yönetici hesaplarında bunlara **Yönetici Paneli**
 | **Projeler** | Kimlikli projeler (P-0001, P-0002, …) kutucuklar hâlinde; "＋ Yeni proje" ile yeni proje. Bir projeye girince 6 adımlı proje ekranı açılır (aşağıda) |
 | **Mevzuat Kütüphanesi** | 36 belgenin tam metni, madde madde; renkli noktalar norm seviyesini gösterir |
 | **Yönetici Paneli** (yalnızca yönetici) | Belge/madde/atıf sayıları, kullanıcılar (ad, e-posta, yetki, son giriş, proje ve sohbet sayıları, açık oturum), projelerin aşamalara göre dağılımı (pasta grafiği), son çalışılan projeler, son oturum olayları ve teknik bilgiler (modeller, veri boyutu, çalışma süresi). Salt okunurdur; `GET /api/admin/overview` yalnızca yönetici rolüne açıktır |
+| **Model Ayarları** (yalnızca yönetici) | Çalışırken değiştirilebilen ayarlar; her birinin altında neyi etkilediği yazar. Gruplar: LLM modeli; düşünme (Kırmızı Duvar denetimi, taslak, eş madde, sohbet fikri, düşünme süre sınırı); değişiklik akışı (eş madde araması, eş madde öneri sınırı 1–10, domino derinliği 1–3); sohbet kaynak sayısı; LLM zaman aşımı. Seçimler `data/app/model_ayarlari.json` dosyasına yazılır, `.env`'in önüne geçer ve bir sonraki LLM çağrısından itibaren tüm kullanıcılar için geçerlidir. Ayarlar tek tek ya da topluca varsayılana döndürülebilir (`GET/POST /api/admin/model_settings`, `POST /api/admin/model_settings/reset`) |
 
 ---
 
@@ -129,19 +132,25 @@ Proje ekranı altı adımdan oluşur. Etkilenen maddeler, son kontrol ve indirme
 4. **Onay**
    - Onaydan önce "Bu değişiklik N maddeyi etkileyebilir" kutusu etkilenen maddeleri ilişki türüyle listeler; "İlişki haritası" grafı açılır pencerede gösterir.
    - Ana madde **Düzenlemeyi onayla** ile onaylanır (ana madde için ayrı bir "vazgeç" düğmesi yoktur; değişiklik istenmiyorsa sürüm geri alınır ya da talimat değiştirilir). Sohbete "etkilenen maddeleri de düzelt" yazmak onay düğmesiyle aynı işi yapar.
-5. **Bağlı maddeler**
+5. **Eş maddeler ve bağlı maddeler**
+   - **Eş maddeler (bağlı maddelerden önce):**
+     - Ana madde onaylanınca, ana maddeye atıf yapmayan ama aynı değişikliği gerektiren maddeler aranır. Örneğin m.31'deki başarısızlık sınırı 2,00 → 2,50 yapılırsa m.30 (başarılı öğrenci) ve m.32 (sınamalı statü) bulunur.
+     - Değişen değeri aynen içeren maddeler ve anlamsal olarak benzeyenler aday olur. Aynı belgedekiler önce gelir; değiştirilemez (Kanun / YÖK) maddeler önerilmez. Tek bir LLM çağrısı adayları eler; çağrı başarısız olursa yalnızca aynı belgede aynı değeri içeren maddeler önerilir.
+     - Önerilen her madde için "Bu madde de konuyla ilgili, değiştirmek ister misiniz?" diye sorulur. **Evet** denirse ana maddenin talimatıyla uyum taslağı hazırlanır ve onaya sunulur. **Hayır** denirse orijinal metin korunur.
+     - Bütün öneriler cevaplanınca ana madde ve onaylanan eş maddelerin bağlı maddeleri birlikte listelenir.
+     - Eş madde araması yalnızca ana madde için yapılır. Öneri sayısı ve aramanın açık olup olmadığı Model Ayarları'ndan değiştirilir.
    - Onaylanan maddeye atıf yapan maddeler listelenir. Değiştirilemez (Kanun / YÖK) maddeler listeye girmez.
    - **Ön değerlendirme:** Bekleyen bütün bağlı maddeler için tek, kısa bir LLM çağrısıyla "bu değişiklik yüzünden metin değişmeli mi?" diye sorulur (genellikle birkaç saniye).
      - Değişiklik gerekmeyen maddenin orijinal metni gerekçesiyle otomatik korunur; listede "Değişiklik gerekmedi" yazar. Madde açılıp **Yine de uyum taslağı hazırla** denebilir.
      - Ana maddede çıkarılan bir süre/sayı ifadesi ("iki yarıyıl") bağlı maddede de geçiyorsa, model ne derse desin madde taslağa gönderilir. Ön değerlendirme yapılamazsa bütün maddeler için taslak hazırlanır.
    - Değişiklik gereken maddeler için arka planda uyum taslağı hazırlanır (aynı anda en fazla 2 madde). Bu taslaklar da denetimden geçer.
-   - **Çok seviyeli domino:** Bir bağlı madde değiştirilerek onaylanırsa onun bağlı maddeleri de girintili olarak listeye eklenir (ör. Lisans m.10 → ÇAP m.7 → ÇAP Geçici 1, Geçici 2, m.19). Uyum taslağı, maddenin doğrudan bağlı olduğu üst maddenin yeni metnine göre hazırlanır; zincir ekranda gösterilir. Orijinali korunan maddede zincir durur. En fazla 3 seviyeye inilir, aynı madde iki kez listelenmez.
+   - **Çok seviyeli domino:** Bir bağlı madde değiştirilerek onaylanırsa onun bağlı maddeleri de girintili olarak listeye eklenir (ör. Lisans m.10 → ÇAP m.7 → ÇAP Geçici 1, Geçici 2, m.19). Uyum taslağı, maddenin doğrudan bağlı olduğu üst maddenin yeni metnine göre hazırlanır; zincir ekranda gösterilir. Orijinali korunan maddede zincir durur. En fazla 3 seviyeye inilir (Model Ayarları'ndan 1–3), aynı madde iki kez listelenmez.
    - Kullanıcı her öneriyi onaylar ya da reddeder.
 6. **Bitir ve indir**
    - **Son kontrol** onaylanan her metni taslak aşamasındaki denetim sonucuna göre işaretler: *Uyumlu / Uyarı / İhlal / Denetlenmedi*.
    - Ana maddede değişen süre ve sayıların alt maddelerde eski değeriyle kalıp kalmadığına da bakar.
    - **Bozuk fıkra/bent atıfları (kural ile):** Değişen maddeden bir fıkra ya da bent çıkarıldıysa veya numarası kaydıysa, ona atıf yapan maddeler bulunur. Örnek: ÇAP m.7'den 3. fıkra çıkarılırsa eski 4. fıkra 3. olur ve "7. maddesinin 4-b bendi" diyen Geçici Madde 1 yanlış yeri gösterir. Atıf yapan madde de değiştirildiyse son metni yeni numaralara göre denetlenir.
-   - **Atıfı olmayan ama ilgili maddeler (anlamsal arama):** Atıf grafında bağlı görünmeyen ama içerik olarak benzeyen maddeler vektör aramasıyla bulunur (değişen madde başına en fazla 3).
+   - **Atıfı olmayan ama ilgili maddeler (anlamsal arama):** Atıf grafında bağlı görünmeyen ama içerik olarak benzeyen maddeler vektör aramasıyla bulunur (değişen madde başına en fazla 3). Eş madde olarak önerilip kararı verilen maddeler burada tekrar listelenmez.
    - **Son metinlerin LLM ile denetimi (tek, düşünmesiz çağrı):** Değişen bütün maddelerin son metinleri birlikte okunur: üst normlara uygunluk, maddelerin birbiriyle tutarlılığı ve anlamsal aramada bulunan maddelerin gözden geçirilmesi gerekip gerekmediği. LLM yanıt vermezse kural denetimleri yine yapılır, raporda not düşülür ve "Kontrolü yenile" ile tekrar denenebilir.
    - LLM bir son metin için uyarı ya da aykırılık şüphesi bildirirse Senato özetindeki "emredici sınırları aşan husus tespit edilmemiştir" cümlesi yazılmaz; ilgili madde belirtilir.
    - Gerekirse kazanılmış hakları koruyan bir **geçici madde** önerilir.
@@ -257,7 +266,7 @@ StatefulOrchestrator (src/agents/stateful_orchestrator.py)
 ChatAgent (src/agents/chat_agent.py)       Sohbet Asistanı
 HybridRetriever (src/retrieval)            vektör arama + atıf grafı + rerank
 citation_graph / impact_rules (src/retrieval)  atıf grafı dizinleri, bağlı madde ve etki hesabı
-Evren API                                  gemma-4-31b, qwen3-embedding-8b, qwen3-reranker-8b
+Evren API                                  qwen3.8-flash-next, qwen3-embedding-8b, qwen3-reranker-8b
 ```
 
 **Arama:**
@@ -334,6 +343,8 @@ Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer ve
 |---|---|---|
 | `python -m src.agents.test_bulgu_duzeltmeleri` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar, indirmede üretilen çıktılar (51 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
 | `python -m src.agents.test_cok_seviyeli_domino` | Çok seviyeli domino (zincir, budama, döngü ve derinlik sınırı) ve ön değerlendirme (otomatik koruma, "yine de hazırla", kural güvencesi; 40 kontrol) | Hayır |
+| `python -m src.agents.test_es_madde` | Eş madde akışı: aday toplama, öneri, evet/hayır, cevapsız onay engeli, bağlı madde kurulumu, kayıt/yükleme, son kontrol dışlaması (33 kontrol) | Hayır |
+| `python -m src.agents.test_dusunme_siniri` | Düşünme süre sınırı aşılınca düşünmesiz tekrar (akışlı ve akışsız çağrılar) | Hayır |
 | `python -m src.agents.test_son_kontrol` | Son kontrol: fıkra/bent yapısı, bozuk atıflar (ÇAP m.7, Lisans m.28), atıf biçimleri, anlamsal aday süzgeci, LLM denetimi ve LLM hatası, orkestratör raporu (35 kontrol) | Hayır |
 | `python -m src.agents.test_proje_sistemi` | Proje kimlikleri, ad verme, kutucuk özeti, silinen proje; sohbetten proje açılırken LLM hatasında boş proje kalmaması (34 kontrol) | Hayır |
 | `python -m src.agents.test_phase1_foundation` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
@@ -341,6 +352,8 @@ Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer ve
 | `python -m src.agents.test_chat_agent --tam` | Sohbet senaryoları: takip sorusu, fikir danışma, kilitli üst norm, not dönüşümü | Evet |
 
 `src/agents/` ve `src/retrieval/` altındaki diğer `test_*.py` betikleri tek tek bileşenleri canlı LLM ile dener.
+
+Eski akış testleri (`test_bulgu_duzeltmeleri`, `test_cok_seviyeli_domino` vb.) `MEVZUAT_ES_MADDE=0` ile eş madde aşamasını kapatır; ana madde onayından hemen sonra bağlı maddelere geçilir.
 
 ---
 

@@ -202,10 +202,13 @@ def export_consolidated_package_docx(
     package_items: list[Dict[str, Any]],
     output_filename: str = "birlesik_mevzuat_degisiklik_paketi.docx",
     output_dir: Optional[Path] = None,
+    notes: Optional[list[Dict[str, Any]]] = None,
 ) -> str:
     """
     Ana madde ve etkilenen alt maddelerin tüm kararlarını (ONAYLANDI veya
     DEĞİŞİKLİK ÖNERİSİ ONAYLANMADI) tek bir birleşik Word (.docx) belgesinde toplar.
+    notes: son kontrolde "Değişiklik paketine ekle" denen bulgular (08.12.2026); tablodan sonra
+    "SON KONTROL NOTLARI" başlığıyla yazılır.
     """
     project_root = Path(__file__).resolve().parents[2]
     # Çok kullanıcılı modda her kullanıcının çıktıları kendi klasörüne yazılır (output_dir)
@@ -281,7 +284,12 @@ def export_consolidated_package_docx(
         for c_i in range(3):
             _set_cell_margins(row.cells[c_i], top=140, bottom=140, left=150, right=150)
 
-        role_tag = "ANA MADDE DÜZENLEMESİ" if item.get("is_primary") else f"ETKİLENEN ALT MADDE ({item.get('iliski_tipi', 'DAYANAK_ALIR')})"
+        role_tag = (
+            "ANA MADDE DÜZENLEMESİ" if item.get("is_primary")
+            else "SON KONTROLDE DÜZENLENEN MADDE" if item.get("iliski_tipi") == "SON_KONTROL"
+            else "EŞ MADDE DÜZENLEMESİ (ana maddeyle aynı değişiklik)" if item.get("iliski_tipi") == "ES_MADDE"
+            else f"ETKİLENEN ALT MADDE ({item.get('iliski_tipi', 'DAYANAK_ALIR')})"
+        )
         mevzuat_adi = str(item.get("mevzuat_adi") or "")
         madde_no = str(item.get("madde_no") or "")
         madde_basligi = str(item.get("madde_basligi") or "")
@@ -331,6 +339,14 @@ def export_consolidated_package_docx(
             r3_h.bold = True
             r3_h.font.color.rgb = RGBColor(0x1B, 0x36, 0x5D)
             p3.add_run(rationale or "Üst norm düzenlemesi ile uyum sağlanmıştır.")
+            if item.get("son_kontrol"):
+                r3_sk = p3.add_run("\n\nSON KONTROL DÜZELTMESİ:\n")
+                r3_sk.bold = True
+                r3_sk.font.color.rgb = RGBColor(0x1B, 0x36, 0x5D)
+                p3.add_run(
+                    "Bu metin son kontrolde bulunan şu konu üzerine yeniden düzenlenmiştir: "
+                    + (str(item.get("son_kontrol_gerekce") or "").strip() or "—")
+                )
         else:
             r3_h = p3.add_run("RET / ORİJİNAL BIRAKMA KAYDI:\n")
             r3_h.bold = True
@@ -340,7 +356,53 @@ def export_consolidated_package_docx(
                 "kalması uygun görülmüştür."
             )
 
+    if notes:
+        _add_review_notes(doc, notes)
+
     return str(save_with_fallback(doc.save, output_file))  # H19: kilitli dosyada düşmez
+
+
+REVIEW_NOTE_SOURCE = {
+    "tutarlilik": "Değişen maddelerin birbiriyle tutarlılığı",
+    "ilgili": "Atıfı olmayan ama ilgili madde",
+    "bagli": "Bağlı madde",
+    "atif": "Bozuk fıkra / bent atfı",
+}
+
+
+def _add_review_notes(doc: Any, notes: list[Dict[str, Any]]) -> None:
+    """Son kontrol notları: maddeyi değiştirmeyen, ama komisyonun bilgisine sunulan bulgular."""
+    head = doc.add_paragraph()
+    head.paragraph_format.space_before = Pt(14)
+    hr = head.add_run("SON KONTROL NOTLARI (değişiklik yapılmadı, gözden geçirilmesi önerilir)")
+    hr.bold = True
+    hr.font.size = Pt(12)
+    hr.font.color.rgb = RGBColor(0x1B, 0x36, 0x5D)
+    doc.add_paragraph(
+        "Aşağıdaki konular otomatik son kontrolde bulunmuş ve kullanıcı tarafından değişiklik paketine not "
+        "olarak eklenmiştir. İlgili maddelerin metni bu pakette değiştirilmemiştir."
+    )
+    table = doc.add_table(rows=1, cols=3)
+    table.style = "Table Grid"
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for idx, h_text in enumerate(["İLGİLİ MADDE(LER)", "BULGU", "KAYNAK"]):
+        cell = table.rows[0].cells[idx]
+        _set_cell_background(cell, "1B365D")
+        _set_cell_margins(cell, top=120, bottom=120, left=150, right=150)
+        r = cell.paragraphs[0].add_run(h_text)
+        r.bold = True
+        r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+    for n_i, note in enumerate(notes, start=1):
+        row = table.add_row()
+        for c_i in range(3):
+            _set_cell_margins(row.cells[c_i], top=120, bottom=120, left=150, right=150)
+        r1 = row.cells[0].paragraphs[0].add_run(f"[N{n_i}] {str(note.get('etiket') or '—')}")
+        r1.bold = True
+        row.cells[1].paragraphs[0].add_run(str(note.get("aciklama") or ""))
+        row.cells[2].paragraphs[0].add_run(
+            REVIEW_NOTE_SOURCE.get(str(note.get("kaynak") or ""), "Son kontrol")
+            + (f"\n{note['tarih']}" if note.get("tarih") else "")
+        )
 
 
 def export_full_modified_document_docx(

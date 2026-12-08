@@ -23,7 +23,7 @@ import os
 import sys
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 import uuid
 
 import httpx
@@ -56,6 +56,7 @@ from app.auth import (  # noqa: E402
     registration_allowed,
 )
 from app.admin import build_admin_overview  # noqa: E402
+from src.agents import model_settings  # noqa: E402
 from app.projects import ProjectNotFound, short_name  # noqa: E402
 from app.user_sessions import UserWorkspace, WorkspaceRegistry  # noqa: E402
 
@@ -528,7 +529,7 @@ def get_corpus(_: Dict[str, Any] = Depends(current_user)) -> Dict[str, Any]:
 
 
 # ----------------------------------------------------------------------
-# Yönetici paneli (yalnızca yönetici rolü; salt okunur)
+# Yönetici paneli (salt okunur) ve Model Ayarları sayfası (yalnızca yönetici rolü)
 # ----------------------------------------------------------------------
 def admin_user(user: Dict[str, Any] = Depends(current_user)) -> Dict[str, Any]:
     if user.get("role") != "yonetici":
@@ -539,6 +540,38 @@ def admin_user(user: Dict[str, Any] = Depends(current_user)) -> Dict[str, Any]:
 @app.get("/api/admin/overview")
 def get_admin_overview(_: Dict[str, Any] = Depends(admin_user)) -> Dict[str, Any]:
     return build_admin_overview(auth_store, registry.corpus_info())
+
+
+class ModelSettingRequest(BaseModel):
+    key: str = Field(..., max_length=60)
+    value: Any = None  # None: panel ayarını kaldır (varsayılana dön)
+
+
+def _model_settings_payload() -> Dict[str, Any]:
+    return {"groups": model_settings.describe()}
+
+
+@app.get("/api/admin/model_settings")
+def get_model_settings(_: Dict[str, Any] = Depends(admin_user)) -> Dict[str, Any]:
+    return _model_settings_payload()
+
+
+@app.post("/api/admin/model_settings")
+def post_model_setting(req: ModelSettingRequest, user: Dict[str, Any] = Depends(admin_user)) -> Dict[str, Any]:
+    """Bir ayarı değiştirir (kalıcı; bir sonraki istekten itibaren bütün kullanıcılar için geçerli)."""
+    try:
+        model_settings.set_value(req.key, req.value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    logger.info("Model ayarı: %s=%r (%s)", req.key, req.value, user.get("email"))
+    return _model_settings_payload()
+
+
+@app.post("/api/admin/model_settings/reset")
+def post_model_settings_reset(user: Dict[str, Any] = Depends(admin_user)) -> Dict[str, Any]:
+    model_settings.reset_all()
+    logger.info("Model ayarları varsayılana döndürüldü (%s)", user.get("email"))
+    return _model_settings_payload()
 
 
 @app.get("/api/library/document")
@@ -702,17 +735,18 @@ def post_open_article(req: OpenArticleRequest, ws: UserWorkspace = Depends(curre
                         q_item.status = "DUZENLENIYOR"
                     break
             decided = madde_id in session.package_decisions
+            is_suggestion = q_item.status == "ONERI"  # eş madde önerisi: kullanıcı "evet" demeden taslak yazılmaz
             session.open_article(madde_id, neighbor_count=2)
             stack = session.version_stacks.get(madde_id, [])
             if not decided and len(stack) > 1 and session.active_version_index.get(madde_id, 0) == 0:
                 session.active_version_index[madde_id] = len(stack) - 1
             has_adapted_draft = len(stack) > 1
-            ws.pending_adaptation_madde_id = None if (has_adapted_draft or decided) else madde_id
+            ws.pending_adaptation_madde_id = None if (has_adapted_draft or decided or is_suggestion) else madde_id
             ws.last_turn_result = _simple_result(
                 ws,
-                "CASCADE_ARTICLE_READY" if has_adapted_draft else "CASCADE_ARTICLE_OPENING",
+                "CASCADE_ARTICLE_READY" if (has_adapted_draft or is_suggestion) else "CASCADE_ARTICLE_OPENING",
                 f"{clean_label} açıldı."
-                if has_adapted_draft
+                if (has_adapted_draft or is_suggestion)
                 else f"{clean_label} açıldı. Üst norm değişikliğine göre uyum taslağı hazırlanıyor...",
             )
         else:
@@ -734,6 +768,9 @@ def post_adapt_cascade_article(req: OpenArticleRequest, ws: UserWorkspace = Depe
     with ws_locked(ws):
         if madde_id in ws.session.package_decisions:
             return ws.build_client_state()  # karar verilmiş maddeye öneri üretilmez
+        q_item = ws.session._queue_item(madde_id)  # noqa: SLF001
+        if q_item is not None and q_item.status == "ONERI":
+            return ws.build_client_state()  # eş madde önerisi: kullanıcı "evet" demeden taslak yazılmaz
         prep = ws.orchestrator.prepare_cascade_adaptation_inputs(cascade_target_id=madde_id, switch_active=False)
         if prep["already_has_draft"]:
             if ws.pending_adaptation_madde_id == madde_id:
@@ -827,6 +864,73 @@ def post_triage_cascade(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, An
         return _finish(ws)
 
 
+@app.post("/api/peer_search")
+def post_peer_search(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """
+    Eş madde taraması: ana madde onaylandıktan sonra, ona atıf yapmayan ama aynı değişikliği alması
+    gerekebilecek maddeler aranır (aday toplama + tek LLM elemesi). Taslak yazılmaz; öneriler
+    kullanıcıya "bunu da değiştirmek ister misiniz?" diye sorulur.
+    """
+    with ws_locked(ws):
+        if ws.peer_search_running:
+            return ws.build_client_state()
+        prep = ws.orchestrator.prepare_peer_search()
+        if prep is None:
+            return ws.build_client_state()
+        ws.peer_search_running = True
+        epoch = ws.session_epoch
+
+    try:
+        result = ws.orchestrator.run_peer_search(prep)  # uzun çağrı kilit dışında
+    finally:
+        with ws.lock:
+            ws.peer_search_running = False
+
+    with ws.lock:
+        if ws.session_epoch != epoch:
+            return ws.build_client_state()  # H15: bu sırada başka bir proje açıldı
+        added = ws.session.add_peer_suggestions(result["suggestions"])
+        if added:
+            labels = ", ".join(short_name(f"{i.mevzuat_adi} {i.madde_no}") for i in added)
+            msg = (
+                f"Aynı değişikliğin uygulanması gerekebilecek {len(added)} madde bulundu ({labels}). "
+                "Her biri için değiştirmek isteyip istemediğinizi seçin."
+            )
+        else:
+            msg = "Aynı değişikliği alması gereken başka madde bulunmadı; bağlı maddelere geçildi."
+        ws.last_turn_result = _simple_result(ws, "PEER_SEARCHED", msg)
+        ws.last_turn_result["metrics"] = {"total_turn_latency_ms": result["elapsed_ms"]}
+        ws.record_turn(f"[Eş Madde Taraması] {len(result['candidates'])} aday, {len(added)} öneri", ws.last_turn_result)
+        return _finish(ws)
+
+
+class PeerDecisionRequest(BaseModel):
+    madde_id: str = Field(..., max_length=200)
+    accept: bool
+
+
+@app.post("/api/peer_decision")
+def post_peer_decision(req: PeerDecisionRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """Eş madde önerisine cevap: evet → taslak hazırlanır; hayır → madde değişmeden kalır."""
+    with ws_locked(ws):
+        try:
+            res = ws.session.decide_peer(req.madde_id.strip(), req.accept)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        item = res["item"]
+        label = short_name(f"{item.mevzuat_adi} — {item.madde_no}")
+        ws.pending_adaptation_madde_id = res["needs_adaptation_for"]
+        if req.accept:
+            msg = f"{label}: ana maddeyle aynı değişikliği uygulayan taslak hazırlanıyor..."
+        else:
+            msg = f"{label} değiştirilmeyecek; yürürlükteki metni korundu."
+            if res["phase_finished"]:
+                msg += " Eş maddelerin hepsine karar verildi; onaylanan maddelerin bağlı maddeleri listelendi."
+        ws.last_turn_result = _simple_result(ws, "PEER_ACCEPTED" if req.accept else "PEER_DECLINED", msg)
+        ws.record_turn(f"[Eş Madde {'Kabul' if req.accept else 'Red'}] {label}", ws.last_turn_result)
+        return _finish(ws)
+
+
 @app.post("/api/cascade_force_adapt")
 def post_cascade_force_adapt(req: OpenArticleRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
     """Ön elemede "değişiklik gerekmiyor" denip orijinali korunan madde için yine de uyum taslağı istenir."""
@@ -841,6 +945,222 @@ def post_cascade_force_adapt(req: OpenArticleRequest, ws: UserWorkspace = Depend
             "CASCADE_ARTICLE_OPENING",
             f"{item.mevzuat_adi} — {item.madde_no} için uyum taslağı hazırlanıyor...",
         )
+        return _finish(ws)
+
+
+# ----------------------------------------------------------------------
+# Etkileşimli son kontrol (08.12.2026)
+# ----------------------------------------------------------------------
+class ReviewEditRequest(BaseModel):
+    madde_id: str = Field(..., max_length=200)
+    gerekce: str = Field(default="", max_length=2000)
+    kaynak: str = Field(default="", max_length=40)
+    # "Yeni taslak iste" kutusuna yazılan yorum: mevcut düzeltme taslağının üzerine uygulanır
+    talimat: str = Field(default="", max_length=2000)
+
+
+class ReviewDecisionRequest(BaseModel):
+    accept: bool
+
+
+class ReviewNoteRequest(BaseModel):
+    anahtar: str = Field(..., max_length=400)
+    aciklama: str = Field(default="", max_length=3000)
+    etiket: str = Field(default="", max_length=400)
+    madde_id: str = Field(default="", max_length=200)
+    kaynak: str = Field(default="", max_length=40)
+    remove: bool = False
+
+
+class ReviewBatchItem(BaseModel):
+    madde_id: str = Field(..., max_length=200)
+    gerekce: str = Field(default="", max_length=2000)
+    etiket: str = Field(default="", max_length=400)
+    kaynak: str = Field(default="ilgili", max_length=40)
+
+
+class ReviewBatchRequest(BaseModel):
+    items: List[ReviewBatchItem] = Field(default_factory=list, max_length=20)
+
+
+class ReviewKeepRequest(BaseModel):
+    madde_id: str = Field(..., max_length=200)
+    etiket: str = Field(default="", max_length=400)
+    gerekce: str = Field(default="", max_length=2000)
+    undo: bool = False
+
+
+@app.post("/api/review_edit")
+def post_review_edit(req: ReviewEditRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """
+    Son kontrolde "Maddeyi düzenle" / "Değiştir": proje onay aşamasına döner, yalnızca bu madde LLM'e
+    yeniden gönderilir. Taslak gelince kullanıcı onaylar (ikinci değişiklik kaydedilir) ya da reddeder
+    (ilk değişiklik / yürürlükteki metin kalır).
+    """
+    madde_id = req.madde_id.strip()
+    t_start = time.perf_counter()
+    # Toplu düzenlemede bu maddenin taslağı arka planda yazılıyorsa (kilidi tutmadan) bitmesi beklenir
+    deadline = time.time() + REVIEW_PREFETCH_WAIT_SEC
+    while madde_id in ws.review_prefetching and time.time() < deadline:
+        time.sleep(0.3)
+    with ws_locked(ws):
+        session = ws.session
+        if not (session.review_edit and session.review_edit.get("madde_id") == madde_id):
+            session.start_review_edit(madde_id, req.gerekce, req.kaynak)
+            cached = session.review_prefetch.pop(madde_id, None)
+            if cached and not (req.talimat or "").strip() and cached.get("base_text", "").strip() == session.get_current_version(madde_id).draft_text.strip():
+                # Arka planda önceden yazılmış taslak: LLM'i beklemeden açılır
+                prep = ws.orchestrator.prepare_review_edit_inputs()
+                draft_out, report = ws.orchestrator.review_from_cache(cached)
+                res = ws.orchestrator.finalize_review_draft(prep, draft_out, report)
+                res["status_message"] = res["status_message"].replace(
+                    "yeni taslak hazırlandı.", "taslak arka planda hazırlanmıştı.", 1
+                )
+                res["metrics"] = {"total_turn_latency_ms": round((time.perf_counter() - t_start) * 1000)}
+                ws.pending_adaptation_madde_id = None
+                ws.last_turn_result = res
+                t_art = prep.get("target_art") or {}
+                ws.record_turn(f"[Son Kontrol Düzeltmesi (hazır)] {t_art.get('mevzuat_adi', '')} {t_art.get('madde_no', '')}", res)
+                return _finish(ws)
+        prep = ws.orchestrator.prepare_review_edit_inputs(user_note=req.talimat)
+        ws.pending_adaptation_madde_id = None
+        ws.review_drafting = True
+        epoch = ws.session_epoch
+
+    try:
+        draft_out, report = ws.orchestrator.run_review_draft(prep)  # uzun çağrı kilit dışında
+    except Exception:
+        with ws.lock:
+            ws.review_drafting = False
+            if ws.session_epoch == epoch and session.review_edit and not session.review_edit.get("draft_ready"):
+                # Taslak yazılamadı: düzeltme açılmadan önceki duruma dönülür ("Kalsın" sayılmaz)
+                session.finish_review_edit(False, remember_keep=False)
+                ws.autosave()
+        raise
+    with ws.lock:
+        ws.review_drafting = False
+        if ws.session_epoch != epoch or not session.review_edit:
+            return ws.build_client_state()  # H15: bu sırada başka bir proje açıldı
+        res = ws.orchestrator.finalize_review_draft(prep, draft_out, report)
+        res["metrics"] = {"total_turn_latency_ms": round((time.perf_counter() - t_start) * 1000)}
+        ws.last_turn_result = res
+        t_art = prep.get("target_art") or {}
+        ws.record_turn(f"[Son Kontrol Düzeltmesi] {t_art.get('mevzuat_adi', '')} {t_art.get('madde_no', '')}", res)
+        return _finish(ws)
+
+
+REVIEW_PREFETCH_WAIT_SEC = 300
+
+
+@app.post("/api/review_prefetch")
+def post_review_prefetch(ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """
+    Toplu düzenleme: kullanıcı ekrandaki maddeye karar verirken sıradaki maddenin düzeltme taslağı arka
+    planda önceden yazılır (her çağrıda bir madde). Madde açılınca taslak beklemeden gösterilir. Önceden
+    yazım oturumu değiştirmez; madde açılırken metni değişmişse taslak atılır ve yeniden yazılır.
+    """
+    with ws_locked(ws):
+        s = ws.session
+        active = (s.review_edit or {}).get("madde_id")
+        # Açık düzeltme yokken sıranın ilk maddesini ön plan (review_edit) açar; arka plan bir sonrakine geçer
+        candidates = s.review_queue if s.review_edit else s.review_queue[1:]
+        target = next(
+            (q for q in candidates
+             if q["madde_id"] not in s.review_prefetch and q["madde_id"] not in ws.review_prefetching
+             and q["madde_id"] != active),
+            None,
+        )
+        if target is None:
+            return ws.build_client_state()
+        prep = ws.orchestrator.prepare_review_edit_inputs(target=target)
+        mid = target["madde_id"]
+        ws.review_prefetching.add(mid)
+        epoch = ws.session_epoch
+
+    try:
+        draft_out, report = ws.orchestrator.run_review_draft(prep)  # uzun çağrı kilit dışında
+    except Exception:
+        with ws.lock:
+            ws.review_prefetching.discard(mid)
+        raise
+    with ws.lock:
+        ws.review_prefetching.discard(mid)
+        if ws.session_epoch == epoch and any(q["madde_id"] == mid for q in ws.session.review_queue):
+            ws.session.review_prefetch[mid] = ws.orchestrator.review_cache_entry(prep, draft_out, report)
+            ws.autosave()
+        return ws.build_client_state()
+
+
+@app.post("/api/review_decision")
+def post_review_decision(req: ReviewDecisionRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """Son kontrol düzeltmesinin sonucu: onay → ikinci değişiklik kaydedilir; ret → önceki hâli kalır."""
+    with ws_locked(ws):
+        if ws.review_drafting:
+            raise HTTPException(status_code=409, detail="Düzeltme taslağı hâlâ hazırlanıyor; biraz bekleyin.")
+        res = ws.session.finish_review_edit(req.accept)
+        art = ws.session.doc_loader.get_article(res["madde_id"]) or {}
+        label = short_name(f"{art.get('mevzuat_adi', '')} — {art.get('madde_no', '')}")
+        if req.accept:
+            msg = f"{label}: son kontrol düzeltmesi onaylandı ve pakete yazıldı."
+            kids = res["added_children"]
+            if kids:
+                msg += (
+                    f" Bu maddeye bağlı {len(kids)} madde listeye eklendi: "
+                    + ", ".join(short_name(f"{c.mevzuat_adi} {c.madde_no}") for c in kids)
+                    + "."
+                )
+            elif ws.session.full_check_stale:
+                msg += " Düzenlemeleri bitirince 'Son kontrolü yenile' ile raporu güncelleyin."
+        else:
+            msg = f"{label}: düzeltme taslağı onaylanmadı; maddenin önceki hâli korundu."
+        ws.last_turn_result = _simple_result(ws, "REVIEW_ACCEPTED" if req.accept else "REVIEW_REJECTED", msg, with_view=False)
+        ws.record_turn(f"[Son Kontrol Düzeltmesi {'Onay' if req.accept else 'Ret'}] {label}", ws.last_turn_result)
+        return _finish(ws)
+
+
+@app.post("/api/review_note")
+def post_review_note(req: ReviewNoteRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """"Değişiklik paketine ekle": bulgu, maddeyi değiştirmeden Word çıktısına not olarak düşer (ya da çıkarılır)."""
+    with ws_locked(ws):
+        if req.remove:
+            ws.session.remove_review_note(req.anahtar)
+            msg = "Not değişiklik paketinden çıkarıldı."
+        else:
+            added = ws.session.add_review_note(req.model_dump())
+            msg = "Bulgu değişiklik paketine not olarak eklendi; Word çıktısında yer alacak." if added else "Bu bulgu zaten pakette."
+        ws.last_turn_result = _simple_result(ws, "REVIEW_NOTE", msg, with_view=False)
+        return _finish(ws)
+
+
+@app.post("/api/review_batch")
+def post_review_batch(req: ReviewBatchRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """
+    "Tümünü düzenle": maddeler sıraya alınır (boş liste sırayı iptal eder). Maddeler istemci tarafından
+    /api/review_edit ile sırayla açılır; her biri için kullanıcı ayrı karar verir.
+    """
+    with ws_locked(ws):
+        queued = ws.session.set_review_queue([it.model_dump() for it in req.items])
+        if req.items and not queued:
+            raise HTTPException(status_code=400, detail="Düzenlenecek madde kalmadı (hepsi değiştirilemez ya da 'Kalsın' denmiş).")
+        msg = (
+            f"{len(queued)} madde sırayla yeniden yazılacak; her biri için ayrı karar vereceksiniz."
+            if queued else "Toplu düzenleme iptal edildi; kalan maddeler değiştirilmedi."
+        )
+        ws.last_turn_result = _simple_result(ws, "REVIEW_BATCH", msg, with_view=False)
+        return _finish(ws)
+
+
+@app.post("/api/review_keep")
+def post_review_keep(req: ReviewKeepRequest, ws: UserWorkspace = Depends(current_ws)) -> Dict[str, Any]:
+    """Son kontrolde gösterilen madde için "Kalsın": madde değişmez, sonraki kontrollerde tekrar önerilmez."""
+    with ws_locked(ws):
+        if req.undo:
+            ws.session.unkeep_review_article(req.madde_id.strip())
+            msg = "'Kalsın' kararı geri alındı."
+        else:
+            ws.session.keep_review_article(req.madde_id.strip(), req.etiket, req.gerekce)
+            msg = f"{req.etiket or req.madde_id}: değiştirilmeyecek, yürürlükteki metni kalacak."
+        ws.last_turn_result = _simple_result(ws, "REVIEW_KEPT", msg, with_view=False)
         return _finish(ws)
 
 

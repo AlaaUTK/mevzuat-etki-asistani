@@ -62,6 +62,10 @@ def min_gpa_for(threshold: float, key: str) -> Optional[float]:
     return min(ok) if ok else None
 
 
+# Sorunun not dönüşümünü açıkça sorduğunu gösteren ifadeler ("100'lük karşılığı", "dönüşüm tablosu" ...)
+_CONVERSION_ASK_RE = re.compile(r"100'?\s*(?:lük|luk|üzerinden)|yüzlük|dönüşüm|dönüştür|karşılı(?:ğı|k gel)", re.IGNORECASE)
+
+
 def chunk_madde_id(gpa: float, key: str) -> Optional[str]:
     t = load_tables().get(key)
     if not t:
@@ -95,12 +99,15 @@ def extract_100_thresholds(text: str) -> List[float]:
 
 
 def conversion_context(
-    query_texts: Iterable[str], source_texts: Iterable[str] = (), max_items: int = 4
+    query_texts: Iterable[str], source_texts: Iterable[str] = (), max_items: int = 4,
+    only_if_relevant: bool = False,
 ) -> Tuple[Optional[str], List[str]]:
     """
     Sorgu/talimat metinlerinde 4'lük not geçiyorsa NOT DÖNÜŞÜMÜ bloğunu ve kaynak olarak
     eklenmesi gereken madde kimliklerini (tablo aralıkları + YÖK Geçiş m.7) döndürür.
     Not geçmiyorsa (None, []) döner.
+    only_if_relevant=True (sohbet): soruda veya kaynaklarda 100'lük bir sınır yoksa ve soru dönüşümü
+    açıkça sormuyorsa da (None, []) döner; aksi halde model ilgisiz tablo bilgisini cevaba katıyor.
     """
     tables = load_tables()
     if not tables:
@@ -110,6 +117,8 @@ def conversion_context(
     if not gpas:
         return None, []
     thresholds = (extract_100_thresholds(q) + extract_100_thresholds(" ".join(t for t in source_texts if t)))[:max_items]
+    if only_if_relevant and not thresholds and not _CONVERSION_ASK_RE.search(q):
+        return None, []
 
     keys = [k for k in TABLE_ORDER if k in tables]
     lines = ["NOT DÖNÜŞÜMÜ (resmî tablolardan program tarafından kesin hesaplanmıştır; sayıları buradan al, kendin hesaplama):"]

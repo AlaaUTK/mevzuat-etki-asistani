@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from src.agents.llm_client import EvrenLLMClient
+from src.agents.llm_client import EvrenLLMClient, thinking_for
 from src.agents.schemas import AdvisorResponse, HierarchyConflictReport
 
 
@@ -90,6 +90,7 @@ class InteractiveAdvisorAgent:
             response_model=AdvisorResponse,
             max_retries=3,
             temperature=0.1,
+            thinking=thinking_for("danisman"),
         )
 
         self.last_advisor_metrics = dict(self.llm_client.last_call_metrics)

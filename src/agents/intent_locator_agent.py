@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from src.agents.llm_client import EvrenLLMClient
+from src.agents.llm_client import EvrenLLMClient, thinking_for
 from src.agents.schemas import (
     IntentExtractionResult,
     SessionTurnIntentType,
@@ -275,6 +275,7 @@ class IntentLocatorAgent:
             response_model=IntentExtractionResult,
             max_retries=3,
             temperature=0.1,
+            thinking=thinking_for("niyet"),
         )
         reconciled_result, id_notes = self._reconcile_madde_id(raw_result)
 
@@ -737,7 +738,7 @@ class IntentLocatorAgent:
             temperature=0.1,
             # 07.12.2026: sınıflandırma + listeden seçim; düşünme kapalı (ölçüm: ~25 sn → ~5 sn,
             # 3 vakada hedef ve karar aynı kaldı).
-            thinking=False,
+            thinking=thinking_for("hedef"),
         )
 
         # Hedef madde ID ve veritabanı erişim bayrağı tutarlılık kontrolü

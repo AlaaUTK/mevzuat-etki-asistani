@@ -1,7 +1,7 @@
 """
 Faz 5 (Salı - Görev 2): Merkezi ve Hata Toleranslı LLM İstemcisi (EvrenLLMClient).
 
-Bu modül, Evren API üzerindeki gemma-4-31b modelini çağırarak:
+Bu modül, Evren API üzerindeki sohbet modelini (MODEL_LLM, varsayılan qwen3.8-flash-next) çağırarak:
   - Markdown kod bloklarını (```json ... ```) ve düşünme (thinking) bloklarını temizler,
   - Yanıtı verilen Pydantic v2 şeması (response_model.model_validate_json) ile doğrular,
   - JSON ayrıştırma veya Pydantic doğrulama hatası durumunda hatayı geçmişe ekleyerek
@@ -26,6 +26,48 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
 
 T = TypeVar("T", bound=BaseModel)
+
+from src.agents import model_settings  # noqa: E402
+
+DEFAULT_MODEL_LLM = model_settings.DEFAULT_MODEL_LLM
+
+# Düşünme (reasoning) adım bazında açılır. Adımlar: hedef (çok turlu niyet/hedef sınıflandırma), niyet,
+# taslak, denetim (Kırmızı Duvar), danisman, es_madde, son_kontrol, triyaj, sohbet_plan, sohbet_bilgi,
+# sohbet_sohbet, sohbet_fikir. denetim / taslak / es_madde / sohbet_fikir yönetici hesabının "Model Ayarları"
+# sayfasından açılıp kapatılır (src/agents/model_settings.py); diğerleri .env'deki LLM_THINKING_STEPS'e bakar.
+# 07.12.2026 model karşılaştırması: qwen3.8-flash-next'te yalnızca denetimin düşünmesi kaliteyi korurken
+# ortalama turu gemma'nın eski ayarına göre ~3,3 kat hızlandırdı. Sohbetteki değişiklik fikrinde düşünme
+# denemelerde her seferinde süre sınırına takılıp boşa gittiği için varsayılan olarak kapalıdır.
+DEFAULT_THINKING_STEPS = model_settings.DEFAULT_THINKING_STEPS
+
+
+def thinking_for(step: str) -> bool:
+    """Verilen adımda modelin düşünme aşaması açık mı? (Model Ayarları, yoksa .env LLM_THINKING_STEPS)"""
+    managed = model_settings.thinking_enabled(step)
+    if managed is not None:
+        return managed
+    raw = os.getenv("LLM_THINKING_STEPS", DEFAULT_THINKING_STEPS)
+    return step.lower() in {s.strip().lower() for s in raw.split(",") if s.strip()}
+
+
+# Düşünme süresi sınırı (sn). qwen3.8-flash-next'in düşünmesi aynı soruda 12 sn ile 300+ sn arasında
+# oynayabiliyor (ölçüm 07.12.2026) ve Evren API reasoning_effort / thinking_budget gibi bütçe
+# parametrelerini uygulamıyor; max_tokens ise cevabı boş bırakıyor. Bu yüzden düşünen çağrılar akışla
+# alınır: cevap başlamadan düşünme bu süreyi aşarsa istek kesilir ve aynı adım düşünmesiz tekrarlanır.
+def thinking_budget_sec() -> float:
+    if os.getenv("LLM_THINKING_BUDGET_SEC_FORCE"):  # testler için: ayar sayfasının sınırlarını aşan değer
+        return float(os.environ["LLM_THINKING_BUDGET_SEC_FORCE"])
+    return float(model_settings.get("thinking_budget_sec"))
+
+
+def request_timeout() -> httpx.Timeout:
+    """Okuma zaman aşımı Model Ayarları'ndan gelir; bağlantı kurma 15 sn ile sınırlı."""
+    return httpx.Timeout(float(model_settings.get("llm_timeout_sec")), connect=15.0)
+
+
+class ThinkingBudgetExceeded(Exception):
+    """Model, cevaba başlamadan düşünme süresi sınırını aştı."""
+
 
 # Geçici ağ/sunucu hatalarında (bağlantı kopması, zaman aşımı, 429, 5xx) en fazla bu kadar ek deneme
 MAX_NETWORK_RETRIES = 1
@@ -53,11 +95,20 @@ class EvrenLLMClient:
             "EVREN_BASE_URL", "https://evren-llmapi.ssyz.org.tr/v1"
         ).rstrip("/")
         self.api_key = os.getenv("EVREN_API_KEY", "")
-        self.model_llm = os.getenv("MODEL_LLM", "gemma-4-31b")
+        self._model_override: Optional[str] = None
         self.client = httpx.Client(timeout=timeout)
         # H15: metrikler iş parçacığına özeldir; paralel çağrılar (örn. arka planda üretilen domino
         # taslağı ile ön plandaki denetim) birbirinin gecikme ölçümünün üzerine yazmaz.
         self._metrics_local = threading.local()
+
+    @property
+    def model_llm(self) -> str:
+        """Kullanılan model: Model Ayarları'ndan her çağrıda okunur (sunucu yeniden başlatılmadan değişir)."""
+        return self._model_override or str(model_settings.get("model_llm"))
+
+    @model_llm.setter
+    def model_llm(self, value: Optional[str]) -> None:
+        self._model_override = value or None
 
     @property
     def last_call_metrics(self) -> Dict[str, Any]:
@@ -134,12 +185,58 @@ class EvrenLLMClient:
             "temperature": temperature,
         }
         if not thinking:
-            # Gemma-4 (vLLM) sohbet şablonu: düşünme (reasoning) aşamasını kapatır.
-            # Ölçüm (26.11.2026): kısa bir soruda 35 sn → 3,6 sn; basit sınıflandırma adımlarında kalite kaybı yok.
+            # vLLM sohbet şablonu (qwen3.8-flash-next ve gemma-4 aynı anahtarı kullanır): düşünme aşamasını kapatır.
+            # Ölçüm (07.12.2026, qwen3.8-flash-next): kapalıyken reasoning_tokens=0; düşünce "reasoning" alanında gelir.
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         if stream:
             payload["stream"] = True
         return payload
+
+    def _complete(self, messages: List[Dict[str, str]], temperature: float, thinking: bool) -> str:
+        """
+        Tek bir tamamlama isteği atar ve yanıt metnini döndürür.
+        Düşünmesiz çağrı normal (akışsız) istektir. Düşünen çağrı akışla alınır: böylece uzun düşünmede
+        okuma zaman aşımı oluşmaz ve cevap başlamadan düşünme süresi sınırı aşılırsa
+        ThinkingBudgetExceeded fırlatılır. Bozuk yanıt gövdesinde "" döner (şema hatası olarak yeniden denenir).
+        """
+        url = f"{self.base_url}/chat/completions"
+        if not thinking:
+            resp = self.client.post(
+                url, headers=self._headers(), json=self._payload(messages, temperature, False), timeout=request_timeout()
+            )
+            resp.raise_for_status()
+            try:
+                # Düşünme açıkken içerik boş (None) dönebilir; şema hatası olarak yeniden denensin.
+                return resp.json()["choices"][0]["message"].get("content") or ""
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                return ""
+
+        budget = thinking_budget_sec()
+        t_start = time.perf_counter()
+        content = ""
+        with self.client.stream(
+            "POST", url, headers=self._headers(), json=self._payload(messages, temperature, True, stream=True),
+            timeout=request_timeout(),
+        ) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if not data_str or data_str == "[DONE]":
+                    continue
+                try:
+                    chunk = json.loads(data_str)
+                except json.JSONDecodeError:
+                    continue
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                content += delta.get("content") or ""
+                if not content.strip() and time.perf_counter() - t_start > budget:
+                    raise ThinkingBudgetExceeded(f"düşünme {budget:.0f} sn sınırını aştı")
+        return content
 
     def generate_structured_output(
         self,
@@ -163,17 +260,20 @@ class EvrenLLMClient:
         last_error: Optional[Exception] = None
         cleaning_notes: List[str] = []
         network_retries_left = MAX_NETWORK_RETRIES
+        use_thinking = thinking
+        thinking_fallback = False
 
         for attempt in range(1, max_retries + 1):
             raw_content = ""
             try:
-                payload = self._payload(messages, temperature, thinking)
-                resp = self.client.post(
-                    f"{self.base_url}/chat/completions",
-                    headers=self._headers(),
-                    json=payload,
-                )
-                resp.raise_for_status()
+                try:
+                    raw_content = self._complete(messages, temperature, use_thinking)
+                except ThinkingBudgetExceeded as exc:
+                    # Düşünme sınırı aşıldı: bu çağrının kalanı düşünmesiz sürer (yeniden denemeler dahil).
+                    use_thinking = False
+                    thinking_fallback = True
+                    cleaning_notes.append(f"Deneme {attempt}: {exc}; düşünmesiz yeniden istendi.")
+                    raw_content = self._complete(messages, temperature, False)
             except httpx.HTTPError as exc:
                 # 07.12.2026: Ağ / sunucu hataları şema hatası gibi 3 kez denenmez. Eskiden 180 sn'lik
                 # zaman aşımı üç kez tekrarlanıyor (≈9 dk, masa kilidi altında), 401/400 gibi hiç
@@ -187,9 +287,6 @@ class EvrenLLMClient:
                 time.sleep(NETWORK_RETRY_WAIT_SEC)
                 continue
             try:
-                data = resp.json()
-                raw_content = data["choices"][0]["message"]["content"]
-
                 if "```" in raw_content:
                     cleaning_notes.append(
                         f"Deneme {attempt}: Yanıttaki markdown ```json``` kod bloğu regex ile temizlendi."
@@ -206,6 +303,7 @@ class EvrenLLMClient:
                     "had_markdown_fences": "```" in raw_content,
                     "cleaning_notes": cleaning_notes,
                     "thinking": thinking,
+                    "thinking_fallback": thinking_fallback,
                 }
                 return validated_obj
 
@@ -263,11 +361,13 @@ class EvrenLLMClient:
         t_start = time.perf_counter()
         raw_content = ""
         first_token_ms: Optional[float] = None
+        budget = thinking_budget_sec()
         try:
             payload = self._payload(messages, temperature, thinking, stream=True)
             emitted = 0
             with self.client.stream(
-                "POST", f"{self.base_url}/chat/completions", headers=self._headers(), json=payload
+                "POST", f"{self.base_url}/chat/completions", headers=self._headers(), json=payload,
+                timeout=request_timeout(),
             ) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
@@ -284,6 +384,8 @@ class EvrenLLMClient:
                     if (delta.get("reasoning") or delta.get("reasoning_content")) and on_reasoning:
                         on_reasoning()
                     piece = delta.get("content") or ""
+                    if thinking and not (raw_content + piece).strip() and time.perf_counter() - t_start > budget:
+                        raise ThinkingBudgetExceeded(f"düşünme {budget:.0f} sn sınırını aştı")
                     if not piece:
                         continue
                     if first_token_ms is None:
@@ -306,6 +408,21 @@ class EvrenLLMClient:
                 "streamed": True,
             }
             return validated_obj
+        except ThinkingBudgetExceeded as exc:
+            # Cevap henüz başlamadı (on_delta hiç çağrılmadı): düşünmesiz, akışsız olarak yeniden istenir.
+            result = self.generate_structured_output(
+                system_prompt, user_prompt, response_model,
+                max_retries=max(1, max_retries - 1), temperature=temperature, thinking=False,
+                _messages=messages,
+            )
+            metrics = dict(self.last_call_metrics)
+            metrics["llm_latency_ms"] = round((time.perf_counter() - t_start) * 1000, 2)
+            metrics["thinking"] = True
+            metrics["thinking_fallback"] = True
+            metrics["streamed"] = False
+            metrics["stream_error"] = str(exc)
+            self.last_call_metrics = metrics
+            return result
         except (ValidationError, json.JSONDecodeError, KeyError, httpx.HTTPError) as exc:
             # Akışsız retry: modelin hatalı çıktısı ve hata mesajı geçmişe eklenir
             if raw_content:

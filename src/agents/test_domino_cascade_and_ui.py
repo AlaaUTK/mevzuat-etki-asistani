@@ -6,6 +6,11 @@ PDF Split-Diff Görünümü Doğrulama Betiği (src/agents/test_domino_cascade_a
 
 from __future__ import annotations
 
+import os as _os
+
+# Bu test domino davranışını sınar; eş madde aşaması ayrı testte (test_es_madde).
+_os.environ.setdefault("MEVZUAT_ES_MADDE", "0")
+
 import sys
 from pathlib import Path
 

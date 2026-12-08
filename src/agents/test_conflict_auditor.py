@@ -56,7 +56,7 @@ def print_audit_and_impact_report(
     print("-" * 98)
 
     # 2. Ajan 2 (ConflictAuditorAgent) HierarchyConflictReport Çıktısı
-    print("  [2] AJAN 2 (ConflictAuditorAgent - gemma-4-31b) HierarchyConflictReport PYDANTIC ÇIKTISI:")
+    print("  [2] AJAN 2 (ConflictAuditorAgent - MODEL_LLM) HierarchyConflictReport PYDANTIC ÇIKTISI:")
     print(json.dumps(conflict_report_dict, ensure_ascii=False, indent=4))
     print("-" * 98)
 
@@ -64,7 +64,7 @@ def print_audit_and_impact_report(
     print("  [4] GECİKME (LATENCY) METRİKLERİ:")
     print(f"      - Kural Tabanlı Ön Denetim (Katman 1)          : {audit_metrics['rule_check_latency_ms']} ms")
     print(
-        f"      - LLM Hukuki Muhakeme (gemma-4-31b - Katman 2) : {audit_metrics['llm_audit_latency_ms']} ms "
+        f"      - LLM Hukuki Muhakeme (MODEL_LLM - Katman 2) : {audit_metrics['llm_audit_latency_ms']} ms "
         f"(Deneme: {audit_metrics['attempts_used']}, Markdown Temizleme: {audit_metrics['had_markdown_fences']})"
     )
     total_ms = round(

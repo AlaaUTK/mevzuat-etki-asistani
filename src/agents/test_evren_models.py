@@ -3,7 +3,7 @@ Adım 1: Evren API (evren-llmapi.ssyz.org.tr) Entegrasyonu ve Model Sağlık Tes
 
 Test edilen modeller:
   1) qwen3-embedding-8b -> Örnek mevzuat cümlesi gönderilerek vektör boyutu (len(vector)) tespit edilir.
-  2) gemma-4-31b        -> Yapısal JSON yanıt üretimi ve bağlantı doğrulanır.
+  2) MODEL_LLM        -> Yapısal JSON yanıt üretimi ve bağlantı doğrulanır.
   3) qwen3-reranker-8b  -> Model aktifliği ve yeniden sıralama (rerank) uç noktası kontrol edilir.
 """
 
@@ -26,7 +26,7 @@ EVREN_BASE_URL = os.getenv("EVREN_BASE_URL", "https://evren-llmapi.ssyz.org.tr/v
 EVREN_API_KEY = os.getenv("EVREN_API_KEY", "")
 MODEL_EMBEDDING = os.getenv("MODEL_EMBEDDING", "qwen3-embedding-8b")
 MODEL_RERANKER = os.getenv("MODEL_RERANKER", "qwen3-reranker-8b")
-MODEL_LLM = os.getenv("MODEL_LLM", "gemma-4-31b")
+MODEL_LLM = os.getenv("MODEL_LLM", "qwen3.8-flash-next")
 
 
 def get_headers() -> dict:
@@ -84,7 +84,7 @@ def test_evren_models() -> int:
         print(f"  • Tespit Edilen Vektör Boyutu (len(vector)) : {dim}")
         print(f"  • İlk 5 Vektör Değeri                       : {[round(v, 6) for v in vector[:5]]}")
 
-        # 3. LLM Modeli Testi (gemma-4-31b - Yapısal JSON Yanıt Doğrulaması)
+        # 3. LLM Modeli Testi (MODEL_LLM - Yapısal JSON Yanıt Doğrulaması)
         llm_payload = {
             "model": MODEL_LLM,
             "messages": [

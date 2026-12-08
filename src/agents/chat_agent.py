@@ -21,10 +21,11 @@ from __future__ import annotations
 from datetime import datetime
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from src.agents.intent_locator_agent import IntentLocatorAgent
-from src.agents.llm_client import EvrenLLMClient
+from src.agents import model_settings
+from src.agents.llm_client import EvrenLLMClient, thinking_for
 from src.agents.schemas import ChatAnswerOutput, ChatIntentType, ChatQueryPlan
 from src.ingestion.document_context_loader import corpus_document_index
 from src.retrieval.hybrid_retriever import HybridRetriever
@@ -39,20 +40,20 @@ LEVEL_LABEL = {
 }
 
 HISTORY_WINDOW = 6          # plana ve cevaba verilen son mesaj sayısı
-RETRIEVE_TOP_N = 6          # aramadan gelen madde sayısı
+RETRIEVE_TOP_N = 6          # aramadan gelen madde sayısı (varsayılan; Model Ayarları > chat_source_count)
 PREVIOUS_SOURCE_LIMIT = 4   # önceki cevaptan taşınan kaynak sayısı
 RELATION_LIMIT = 4          # fikir danışmada aday başına eklenen üst norm / etkilenen madde sayısı
 MAX_SOURCES = 16
 SOURCE_TEXT_LIMIT = 2200    # prompta giren madde metninin azami uzunluğu (uzunsa soruyla ilgili cümleler seçilir)
 
-# Modelin düşünme (reasoning) aşaması: gecikmenin büyük kısmı buradan gelir (ölçüm 26.11.2026).
-# Soru planı basit bir yeniden yazma + sınıflandırma olduğu için düşünmesiz çalışır.
+# Modelin düşünme (reasoning) aşaması .env'deki LLM_THINKING_STEPS ile adım bazında seçilir (llm_client.thinking_for).
+# Soru planı basit bir yeniden yazma + sınıflandırma olduğu için varsayılan olarak düşünmesiz çalışır.
 # Cevap adımında niyete göre seçilir: fikir danışmada üst norm sınırı karşılaştırması için düşünme açık kalır.
-PLAN_THINKING = False
-ANSWER_THINKING = {
-    ChatIntentType.BILGI: False,
-    ChatIntentType.SOHBET: False,
-    ChatIntentType.DEGISIKLIK_FIKRI: True,
+PLAN_STEP = "sohbet_plan"
+ANSWER_STEPS = {
+    ChatIntentType.BILGI: "sohbet_bilgi",
+    ChatIntentType.SOHBET: "sohbet_sohbet",
+    ChatIntentType.DEGISIKLIK_FIKRI: "sohbet_fikir",
 }
 
 Emit = Callable[[str, Dict[str, Any]], None]
@@ -62,6 +63,17 @@ _YES_RE = re.compile(
 )
 _NO_RE = re.compile(r"^(hayır|hayir|gerek yok|vazgeç|vazgec|istemiyorum|şimdilik değil|simdilik degil|kalsın|kalsin)\b")
 _LABEL_RE = re.compile(r"\[K(\d+)\]")
+# Modelin standart dışı yazdığı etiketler: "(K7, K9)", "[K1, K3]", "(K2 ve K4)", metin içinde çıplak "K7"
+_LABEL_GROUP_RE = re.compile(r"[\(\[]\s*(K\d{1,2}(?:\s*(?:,|;|ve|/)\s*K\d{1,2})*)\s*[\)\]]")
+_BARE_LABEL_RE = re.compile(r"(?<![\[\w])K(\d{1,2})(?![\]\w])")
+
+
+def normalize_labels(text: str, valid: Iterable[str] = ()) -> str:
+    """Standart dışı kaynak etiketlerini [K#] biçimine çevirir (sonra havuz dışı olanlar silinir).
+    Metin içindeki çıplak "K7" yalnızca havuzdaki bir etiketse çevrilir; değilse metne dokunulmaz."""
+    valid = set(valid)
+    text = _LABEL_GROUP_RE.sub(lambda m: "".join(f"[K{n}]" for n in re.findall(r"K(\d{1,2})", m.group(1))), text)
+    return _BARE_LABEL_RE.sub(lambda m: f"[K{m.group(1)}]" if f"K{m.group(1)}" in valid else m.group(0), text)
 
 
 _tr_lower = tr_lower
@@ -100,11 +112,28 @@ KURALLAR:
    yeterli_bilgi=false yap ve genel bilgiyle tahmin yürütme. Kısmen cevaplanabiliyorsa cevaplanabilen kısmı ver, eksik kısmı belirt.
 3. Normlar hiyerarşisi: Kanun (1) > YÖK / Cumhurbaşkanlığı düzenlemesi (2) > ODTÜ yönetmeliği (3) > yönerge / esaslar (4).
    Kaynaklar çelişirse üst normu esas al ve çelişkiyi belirt.
-4. Önce doğrudan cevabı ver (1-3 cümle), gerekirse ayrıntıyı "- " ile başlayan maddeler halinde yaz.
-   Başlık (#) kullanma; vurgu için **kalın** kullanabilirsin. Gereksiz uzatma.
-5. Belge adını ve madde numarasını cümlede doğal olarak an (ör. "Lisans Yönetmeliği m.18'e göre ...").
-6. Hukuki görüş değil bilgilendirme yaptığını yalnızca gerektiğinde tek cümleyle belirt.
-7. kullanilan_kaynaklar alanına cevapta gerçekten dayandığın etiketleri yaz (ör. ["K1", "K3"])."""
+4. BİÇİM: Önce soruyu doğrudan cevaplayan tek bir giriş cümlesi yaz (belge adı ve madde numarasıyla).
+   Giriş cümlesi bir sonuç bildirir; soruyu tekrar etmez ve soru cümlesi olamaz.
+   Ardından her ayrı hükmü, koşulu, statüyü veya sonucu "- " ile başlayan AYRI bir madde olarak yaz; birden fazla
+   hükmü tek uzun paragrafa sığdırma. Başlık (#) kullanma; vurgu için **kalın** kullanabilirsin.
+5. ÜSLUP: Resmî ve nesnel idari dil kullan (mevzuat bilgi notu gibi). Konuşma dili, hitap ve dolgu ifadeleri kullanma.
+   Kaynaklardaki terimleri aynen kullan (ör. "başarısız öğrenci", "sınamalı öğrenci").
+6. KAPSAM: Yalnızca sorulana cevap ver. Kaynaklarda dayanağı olmayan değerlendirme, öngörü veya tavsiye ekleme
+   (ör. "öğrencileri olumsuz etkileyebilir" gibi kaynaksız yorumlar yasaktır). Soruyla ilgili kaynaklardaki tüm
+   hükümleri say (ör. ilişik kesilme gibi sonuçları atlama); ilgisiz kaynaklara değinme.
+   NOT DÖNÜŞÜMÜ bloğu verilse bile, üst normda 100'lük bir sınır yoksa not dönüşümünden ve tablolardan hiç söz etme.
+7. Belge adını ve madde numarasını cümlede doğal olarak an (ör. "Lisans Yönetmeliği m.18'e göre ...").
+   Kaynak etiketlerini YALNIZCA [K1] biçiminde, cümle sonunda yaz; "(K7, K9)" veya "K7 tablosu" gibi metnin içinde kullanma.
+8. Hukuki görüş değil bilgilendirme yaptığını yalnızca gerektiğinde tek cümleyle belirt.
+9. kullanilan_kaynaklar alanına cevapta gerçekten dayandığın etiketleri yaz (ör. ["K1", "K3"]).
+
+ÖRNEK CEVAP (biçim ve üslup için; içeriği değil, yapıyı örnek al):
+Soru: "Lisansta sınıfta kalma şartları nelerdir?"
+Cevap:
+ODTÜ Lisans Eğitim-Öğretim Yönetmeliği'nde "sınıfta kalma" yerine başarısız ve sınamalı öğrenci statüleri düzenlenmektedir.
+- Genel ve/veya yarıyıl not ortalaması 2,00'ın altında olan öğrenciler **başarısız öğrenci** sayılır (m.31) [K1].
+- Genel not ortalaması iki yarıyıl üst üste 2,00'ın altında olan öğrenciler **sınamalı öğrenci** statüsüne geçer (m.31) [K1].
+- Azami süre sonunda tanınan ek sınavlardan sonra mezuniyet için kalan başarısız ders sayısı altı veya daha fazla olanların Üniversite ile ilişiği kesilir (m.35) [K2]."""
 
 
 CHANGE_IDEA_RULES = """
@@ -112,6 +141,9 @@ BU MESAJ BİR DEĞİŞİKLİK FİKRİDİR. Cevabında sırasıyla:
 a) Değiştirilmek istenen maddeyi belirle ve hedef_kaynak alanına etiketini yaz. Hangi madde olduğu belirsizse
    kullanıcıya hangi maddeyi kastettiğini sor ve hedef_kaynak'ı null bırak.
 b) Maddenin bugün ne dediğini kısaca özetle.
+   Cevabı şu yapıda yaz (kalın etiketler aynen, her başlığın altındaki her husus ayrı "- " maddesi):
+   **Mevcut düzenleme:** ... / **Üst norm uyumu:** ... / **Etkilenecek maddeler:** ...
+   Etkilenecek madde yoksa son başlığı yazma.
 c) Değişikliğin üst normlarla (Kanun, YÖK düzenlemeleri) uyumunu değerlendir; üst normun koyduğu sınırları kaynakla göster.
    Süre, sayı, oran, kredi gibi bir sınırı değiştiren fikirlerde üst norm kaynaklarında AYNI KONUDA sayısal bir sınır
    olup olmadığını tek tek kontrol et. ODTÜ düzenlemesi üst normun koyduğu sınırı aşamaz: aşıyorsa degerlendirme=UYGUN_DEGIL
@@ -120,6 +152,9 @@ c) Değişikliğin üst normlarla (Kanun, YÖK düzenlemeleri) uyumunu değerlen
    ve varsa bu maddeye dayanan, değiştirilebilir ODTÜ maddelerini öner.
 d) Değişiklikten etkilenebilecek maddeleri (ilişkisi "atıf yapıyor" olan kaynaklar) etiketleriyle say.
 e) degerlendirme: UYGUN (sorun görünmüyor) / DIKKAT (yapılabilir ama sınır veya bağlı maddelere dikkat) / UYGUN_DEGIL.
+   UYGUN_DEGIL YALNIZCA üst norm sınırı aşılıyorsa veya madde değiştirilemezse seçilir. Bağlı maddelerin de
+   güncellenmesi gerekiyorsa bu bir aykırılık değildir: DIKKAT seç ve bağlı maddeleri "Etkilenecek maddeler"de say.
+   Değerlendirme kodunu (UYGUN, DIKKAT, UYGUN_DEGIL) cevap metnine YAZMA; arayüz onu ayrıca gösterir.
 f) degisiklik_talimati: Değişiklik Masası'na verilecek, emir kipinde, tek başına anlaşılır net talimat
    (ör. "Azami öğrenim süresini yedi yıldan sekiz yıla çıkar."). Madde belirsizse null.
 g) Cevabın sonunda "denemek ister misiniz?" diye SORMA; arayüz bunu kendisi soracak."""
@@ -273,7 +308,7 @@ class MevzuatChatAgent:
         )
         _emit("status", stage="plan", text="Soru çözümleniyor")
         plan = self.llm.generate_structured_output(
-            PLAN_SYSTEM_PROMPT, plan_prompt, ChatQueryPlan, temperature=0.0, thinking=PLAN_THINKING
+            PLAN_SYSTEM_PROMPT, plan_prompt, ChatQueryPlan, temperature=0.0, thinking=thinking_for(PLAN_STEP)
         )
         plan_ms = float(self.llm.last_call_metrics.get("llm_latency_ms", 0.0))
 
@@ -295,7 +330,7 @@ class MevzuatChatAgent:
                 query = f"{query} ({plan.hedef_madde_ipucu})"
             _emit("status", stage="arama", text="Mevzuat taranıyor")
             t_r = time.perf_counter()
-            results = self.retriever.retrieve(query, top_n=RETRIEVE_TOP_N, vector_top_k=20)
+            results = self.retriever.retrieve(query, top_n=int(model_settings.get("chat_source_count")), vector_top_k=20)
             retrieval_ms = round((time.perf_counter() - t_r) * 1000, 2)
             # Soruda adı geçen madde her zaman ilk kaynaktır (arama onu kaçırsa bile)
             explicit = self._explicit_article([text, plan.hedef_madde_ipucu or "", plan.bagimsiz_soru])
@@ -343,6 +378,7 @@ class MevzuatChatAgent:
             conversion_note, conv_ids = conversion_context(
                 [text, plan.bagimsiz_soru, plan.onerilen_degisiklik or ""],
                 [s["_metin"] for s in pool.values()],
+                only_if_relevant=True,
             )
         conv_items: List[Dict[str, Any]] = []
         for mid in conv_ids:
@@ -384,11 +420,12 @@ class MevzuatChatAgent:
             + ("\n---\n".join(source_blocks) if source_blocks else "(kaynak yok)")
             + (
                 f"\n\n{conversion_note}\n(Bu hesapları kullanırken dayandığın tablo maddesinin ve YÖK Geçiş "
-                "Yönetmeliği m.7'nin kaynak etiketlerini göster.)"
+                "Yönetmeliği m.7'nin kaynak etiketlerini göster. Bu bilgiyi YALNIZCA soru 4'lük bir notu 100'lük bir "
+                "sınırla karşılaştırmayı gerektiriyorsa kullan; gerektirmiyorsa not dönüşümünden hiç söz etme.)"
                 if conversion_note else ""
             )
         )
-        answer_thinking = ANSWER_THINKING.get(plan.niyet, True)
+        answer_thinking = thinking_for(ANSWER_STEPS.get(plan.niyet, "sohbet_fikir"))
         if emit is None:
             out = self.llm.generate_structured_output(
                 system, answer_prompt, ChatAnswerOutput, temperature=0.1, thinking=answer_thinking
@@ -417,7 +454,7 @@ class MevzuatChatAgent:
         answer_ms = float(answer_metrics.get("llm_latency_ms", 0.0))
 
         # 4. Doğrulama: yalnızca havuzdaki etiketler kalır
-        content = out.cevap.strip()
+        content = normalize_labels(out.cevap.strip(), by_label)
         content = _LABEL_RE.sub(lambda m: m.group(0) if f"K{m.group(1)}" in by_label else "", content)
         used: List[str] = []
         for lab in [f"K{n}" for n in _LABEL_RE.findall(content)] + [

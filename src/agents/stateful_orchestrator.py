@@ -32,9 +32,11 @@ from src.agents.final_check import run_final_review
 from src.agents.intent_locator_agent import IntentLocatorAgent
 from src.agents.interactive_advisor_agent import InteractiveAdvisorAgent
 from src.agents.legal_drafter_agent import LegalDrafterAgent
+from src.agents import model_settings
 from src.agents.llm_client import EvrenLLMClient
-from src.agents.schemas import ConflictLevel, SessionTurnIntentType
-from src.agents.session_state import DraftSessionManager
+from src.agents.peer_article_agent import PeerArticleAgent, collect_candidates, peer_instruction
+from src.agents.schemas import ConflictLevel, DraftOutput, HierarchyConflictReport, SessionTurnIntentType
+from src.agents.session_state import ES_MADDE, DraftSessionManager
 from src.ingestion.document_context_loader import is_locked_article
 from src.retrieval import citation_graph
 from src.retrieval.hybrid_retriever import HybridRetriever
@@ -90,6 +92,7 @@ class StatefulMevzuatOrchestrator:
         self.advisor_agent = InteractiveAdvisorAgent(llm_client=self.llm_client)
         self.drafter_agent = LegalDrafterAgent(llm_client=self.llm_client)
         self.triage_agent = CascadeTriageAgent(llm_client=self.llm_client)
+        self.peer_agent = PeerArticleAgent(llm_client=self.llm_client)
         self._prepared_turn_cache: Optional[tuple[str, Any, float]] = None
         # 07.12.2026: hedef bulmada aranan aday maddeler (mesaj, adaylar); "hangi madde?" yanıtında yeniden kullanılır
         self._target_candidates_cache: Optional[tuple[str, List[Dict[str, Any]]]] = None
@@ -1095,11 +1098,25 @@ class StatefulMevzuatOrchestrator:
         if switch_active:
             self.session.open_article(cascade_target_id, neighbor_count=2)
 
-        cascade_instruction = (
-            f"Üst norm konumundaki {parent_doc.get('mevzuat_adi', '')} {parent_doc.get('madde_no', '')} "
-            f"hükmünde yapılan şu değişikliğe uyum (intibak) sağlayacak şekilde bu maddeyi güncelle:\n"
-            f"Onaylanan Üst Madde Yeni Metni: \"{parent_ver.draft_text if parent_ver else ''}\""
-        )
+        q_target = self.session._queue_item(cascade_target_id)  # noqa: SLF001
+        is_peer = q_target is not None and q_target.iliski_tipi == ES_MADDE
+        if is_peer:
+            # Eş madde: üst maddeye uyum değil, ana maddeye verilen talimatın AYNISI bu maddeye uygulanır
+            chain = [primary_id]
+            parent_id = primary_id
+            parent_ver = self._approved_or_current(primary_id)
+            parent_doc = self.session.doc_loader.get_article(primary_id) or {}
+            cascade_instruction = peer_instruction(
+                f"{parent_doc.get('mevzuat_adi', '')} {parent_doc.get('madde_no', '')}".strip(),
+                self.primary_instruction_text(),
+                parent_ver.draft_text if parent_ver else "",
+            )
+        else:
+            cascade_instruction = (
+                f"Üst norm konumundaki {parent_doc.get('mevzuat_adi', '')} {parent_doc.get('madde_no', '')} "
+                f"hükmünde yapılan şu değişikliğe uyum (intibak) sağlayacak şekilde bu maddeyi güncelle:\n"
+                f"Onaylanan Üst Madde Yeni Metni: \"{parent_ver.draft_text if parent_ver else ''}\""
+            )
         if len(chain) > 1:
             labels = []
             for c in reversed(chain):
@@ -1172,6 +1189,7 @@ class StatefulMevzuatOrchestrator:
         return {
             "cascade_target_id": cascade_target_id,
             "parent_id": parent_id,
+            "is_peer": is_peer,
             "chain": chain,
             "already_has_draft": len(stack) > 1,
             "cascade_instruction": cascade_instruction,
@@ -1184,6 +1202,66 @@ class StatefulMevzuatOrchestrator:
         return self.session.approved_articles.get(madde_id) or (
             self.session.get_current_version(madde_id) if madde_id in self.session.version_stacks else None
         )
+
+    # ---- Eş madde taraması ----
+
+    def primary_instruction_text(self) -> str:
+        """Ana maddeye verilen kullanıcı talimatları (onaylanan sürüme kadar), birleştirilmiş."""
+        s = self.session
+        pid = s.primary_madde_id
+        if not pid or pid not in s.version_stacks:
+            return ""
+        stack = s.version_stacks[pid]
+        upto = s.active_version_index.get(pid, len(stack) - 1)
+        texts = []
+        for v in stack[1 : upto + 1]:
+            t = re.sub(r"^\[[^\]]*\]\s*", "", (v.user_instruction or "").strip())
+            if t and t not in texts:
+                texts.append(t)
+        return " / ".join(texts)
+
+    def prepare_peer_search(self) -> Optional[Dict[str, Any]]:
+        """Eş madde taraması için girdiler (kilit altında, LLM'siz). Aşama ARANIYOR değilse None."""
+        s = self.session
+        pid = s.primary_madde_id
+        if s.peer_phase != "ARANIYOR" or not pid:
+            return None
+        p_doc = s.doc_loader.get_article(pid) or {}
+        old = s.get_original_version(pid).draft_text if pid in s.version_stacks else str(p_doc.get("tam_metin") or "")
+        p_ver = self._approved_or_current(pid)
+        exclude = {q.madde_id for q in s.cascade_queue}
+        exclude |= {e["kaynak_madde_id"] for e in citation_graph.in_edges(pid)}  # domino ile zaten gelecek
+        return {
+            "primary_id": pid,
+            "etiket": f"{p_doc.get('mevzuat_adi', '')} {p_doc.get('madde_no', '')}".strip(),
+            "eski": old,
+            "yeni": p_ver.draft_text if p_ver else old,
+            "talimat": self.primary_instruction_text(),
+            "exclude": exclude,
+            "limit": int(model_settings.get("es_madde_limit")),
+        }
+
+    def run_peer_search(self, prep: Dict[str, Any]) -> Dict[str, Any]:
+        """Aday toplama + LLM elemesi (kilit dışında). Hata olursa öneri yok sayılır (akış durmaz)."""
+        t0 = time.perf_counter()
+        try:
+            candidates = collect_candidates(
+                prep["primary_id"], prep["eski"], prep["yeni"], prep["talimat"],
+                self.session.doc_loader, self.retriever, prep["exclude"], is_locked_article,
+            )
+            suggestions = self.peer_agent.suggest(
+                {"etiket": prep["etiket"], "eski": prep["eski"], "yeni": prep["yeni"], "talimat": prep["talimat"]},
+                candidates,
+                prep["limit"],
+            )
+        except Exception:
+            logging.getLogger(__name__).exception("Eş madde taraması yapılamadı")
+            candidates, suggestions = [], []
+        return {
+            "candidates": candidates,
+            "suggestions": suggestions,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000),
+        }
 
     # ---- Hızlı ön eleme (triage) ----
 
@@ -1265,7 +1343,11 @@ class StatefulMevzuatOrchestrator:
         if draft_out is not None and len(self.session.version_stacks.get(cascade_target_id, [])) <= 1:
             self.session.apply_edit_for_article(
                 madde_id=cascade_target_id,
-                user_instruction=f"[Domino İntibak - {parent_id}] Üst madde değişikliğine uyumlaştırıldı.",
+                user_instruction=(
+                    f"[Eş Madde - {parent_id}] Ana maddeyle aynı değişiklik uygulandı."
+                    if prep.get("is_peer")
+                    else f"[Domino İntibak - {parent_id}] Üst madde değişikliğine uyumlaştırıldı."
+                ),
                 new_draft_text=draft_out.onerilen_metin,
                 rationale=draft_out.degisiklik_gerekcesi,
                 conflict_report=conflict_report,
@@ -1287,8 +1369,11 @@ class StatefulMevzuatOrchestrator:
         return {
             "turn_action": "CASCADE_TRANSITIONED",
             "status_message": (
-                f"Etkilenen alt madde ({t_label}) için onaylanan üst maddeye göre "
-                f"intibak taslağı hazırlandı. "
+                (
+                    f"Eş madde ({t_label}) için ana maddeyle aynı değişikliği uygulayan taslak hazırlandı. "
+                    if prep.get("is_peer")
+                    else f"Etkilenen alt madde ({t_label}) için onaylanan üst maddeye göre intibak taslağı hazırlandı. "
+                )
                 + (self._cascade_audit_note(conflict_report) if draft_out is not None else "")
             ).strip(),
             "comparison_view": updated_comp,
@@ -1298,6 +1383,181 @@ class StatefulMevzuatOrchestrator:
             "draft_output": draft_out_dict,
             "docx_path": self.session.consolidated_docx_path,
             "metrics": {"total_turn_latency_ms": total_ms},
+        }
+
+    # ---- Etkileşimli son kontrol: tek maddenin yeniden yazılması (08.12.2026) ----
+
+    REVIEW_CONTEXT_LIMIT = 6
+
+    def prepare_review_edit_inputs(self, user_note: str = "", target: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        Açık son kontrol düzeltmesi için taslak girdileri (kilit altında, LLM'siz). Madde, kullanıcının son
+        onayladığı metnin üzerine; bulunan sorunu giderecek ve paketteki yeni metinlerle tutarlı olacak
+        şekilde yeniden yazılır. Bağlamda paketin onaylanan YENİ metinleri yer alır.
+        """
+        s = self.session
+        if target is not None:
+            # Toplu düzenlemede arka planda önceden yazım: madde henüz açılmadı, oturum durumu değişmez.
+            # Taslak, start_review_edit'in kullanacağı metnin (onaylı sürüm ya da yürürlükteki metin) üzerine yazılır.
+            snap = {"madde_id": target["madde_id"], "gerekce": target.get("gerekce", ""), "draft_ready": False}
+        else:
+            snap = s.review_edit
+        if not snap:
+            raise ValueError("Açık bir son kontrol düzeltmesi yok.")
+        mid = snap["madde_id"]
+        doc_bundle = s.doc_loader.get_article_with_neighbors(madde_id=mid, neighbor_count=2) or {}
+        target_art = dict(doc_bundle.get("target_article") or {})
+        target_art["mevzuat_adi"] = doc_bundle.get("mevzuat_adi", "")
+        stack = s.version_stacks.get(mid) or []
+        if target is not None:
+            approved = s.approved_articles.get(mid)
+            base = approved or (stack[0] if stack else None)
+            curr = base or type("V", (), {"draft_text": str(target_art.get("tam_metin") or ""), "version_label": "v0 (Orijinal)"})()
+            idx = 1 if approved else 0
+            stack = stack or []
+            if approved:
+                stack = [v for v in stack if v.version_no <= approved.version_no] or [approved]
+                idx = len(stack) - 1
+        else:
+            curr = s.get_current_version(mid)
+            idx = s.active_version_index.get(mid, 0)
+
+        ctx: List[Dict[str, Any]] = []
+        labels: List[str] = []
+        ordered = ([s.primary_madde_id] if s.primary_madde_id else []) + [q.madde_id for q in s.cascade_queue]
+        for cid in ordered:
+            dec = s.package_decisions.get(cid) or {}
+            if cid == mid or dec.get("decision") != "ONAYLANDI" or len(ctx) >= self.REVIEW_CONTEXT_LIMIT:
+                continue
+            c_doc = s.doc_loader.get_article(cid)
+            if not c_doc:
+                continue
+            c_ctx = dict(c_doc)
+            c_ctx["tam_metin"] = dec.get("proposed_text") or c_ctx.get("tam_metin", "")
+            ctx.append(c_ctx)
+            labels.append(f"{c_doc.get('mevzuat_adi', '')} {c_doc.get('madde_no', '')}".strip())
+
+        direct_deps = []
+        for e in citation_graph.in_edges(mid):
+            dep_art = s.doc_loader.get_article(e["kaynak_madde_id"]) or {}
+            direct_deps.append({
+                "madde_id": e["kaynak_madde_id"],
+                "mevzuat_adi": dep_art.get("mevzuat_adi", ""),
+                "madde_no": dep_art.get("madde_no", ""),
+                "madde_basligi": dep_art.get("madde_basligi", ""),
+                "iliski_tipi": e.get("iliski_tipi", "DAYANAK_ALIR"),
+            })
+        changed_before = idx > 0
+        note = (user_note or "").strip()
+        if note and snap.get("draft_ready"):
+            # Kullanıcının yorumuyla yeni taslak: mevcut düzeltme taslağının üzerine yalnızca istenen değişiklik
+            instruction = (
+                "SON KONTROL DÜZELTMESİ — KULLANICI YORUMU. Bu madde son kontrolde şu konu yüzünden yeniden yazıldı:\n"
+                f"\"{snap.get('gerekce') or '—'}\"\n"
+                f"Kullanıcı mevcut taslak için şunu istiyor:\n\"{note}\"\n"
+                + (f"Pakette onaylanan maddeler: {', '.join(labels)}. Yeni metinleri bağlamda verilmiştir.\n" if labels else "")
+                + "Mevcut taslağı bu isteğe göre düzenle. Kullanıcının istemediği yerlere dokunma; taslakta daha önce "
+                "yapılan düzeltmeleri, kullanıcı aksini istemedikçe koru."
+            )
+        else:
+            instruction = None
+        instruction = instruction or (
+            "SON KONTROL DÜZELTMESİ. Değişiklik paketinin son kontrolünde bu madde için şu konu bulundu:\n"
+            f"\"{snap.get('gerekce') or 'Değişen maddelerle tutarlılık gözden geçirilmeli.'}\"\n"
+            + (f"Pakette onaylanan maddeler: {', '.join(labels)}. Yeni metinleri bağlamda verilmiştir.\n" if labels else "")
+            + (
+                "Bu maddenin mevcut taslağı daha önce onaylandı; onaylanan değişiklikleri koru, yalnızca bulunan "
+                "konuyu gidermek için gereken yerleri değiştir."
+                if changed_before else
+                "Bu madde şimdiye kadar değiştirilmedi. Bulunan konuyu giderecek ve paketteki yeni metinlerle "
+                "tutarlı olacak şekilde yalnızca gereken yerleri değiştir; ilgisiz hükümlere dokunma."
+            )
+        )
+        return {
+            "cascade_target_id": mid,
+            "parent_id": s.primary_madde_id or mid,
+            "chain": [c["madde_id"] for c in ctx],
+            "is_peer": False,
+            "cascade_instruction": instruction,
+            "user_note": note,
+            "target_art": target_art,
+            "orig_text": stack[0].draft_text if stack else str(target_art.get("tam_metin") or ""),
+            "current_text": curr.draft_text,
+            "current_label": curr.version_label,
+            "history": [v.user_instruction for v in stack[1 : idx + 1]],
+            "ctx_bundle": {
+                "context_articles": ctx,
+                "impact_analysis": {
+                    "target_madde_id": mid,
+                    "impact_score": min(100, 25 + 20 * len(direct_deps)),
+                    "risk_level": "ORTA" if direct_deps else "DUSUK",
+                    "direct_dependents": direct_deps,
+                },
+            },
+        }
+
+    @staticmethod
+    def review_cache_entry(prep: Dict[str, Any], draft_out: Any, report: Optional[Any]) -> Dict[str, Any]:
+        """Önceden yazılan taslağın saklanacak hâli (JSON uyumlu; proje kaydına girer)."""
+        return {
+            "madde_id": prep["cascade_target_id"],
+            "base_text": prep["current_text"],
+            "draft": draft_out.model_dump(mode="json"),
+            "report": report.model_dump(mode="json") if report is not None else None,
+        }
+
+    @staticmethod
+    def review_from_cache(entry: Dict[str, Any]) -> tuple:
+        return DraftOutput(**entry["draft"]), (HierarchyConflictReport(**entry["report"]) if entry.get("report") else None)
+
+    def run_review_draft(self, prep: Dict[str, Any]) -> tuple:
+        """Düzeltme taslağı + üst norm denetimi (kilit dışında). Taslak yazılamazsa hata fırlatır."""
+        draft_out = self.drafter_agent.draft_incremental(
+            user_instruction=prep["cascade_instruction"],
+            target_madde=prep["target_art"],
+            current_draft_text=prep["current_text"],
+            current_version_label=prep["current_label"],
+            previous_edit_history=prep["history"],
+            context_maddeler=prep["ctx_bundle"]["context_articles"],
+            impact_analysis=prep["ctx_bundle"]["impact_analysis"],
+        )
+        return draft_out, self.audit_cascade_draft(prep, draft_out)
+
+    def finalize_review_draft(self, prep: Dict[str, Any], draft_out: Any, report: Optional[Any]) -> Dict[str, Any]:
+        """Düzeltme taslağını yeni sürüm olarak kaydeder; madde karşılaştırma ekranında açık kalır."""
+        s = self.session
+        mid = prep["cascade_target_id"]
+        gerekce = (s.review_edit or {}).get("gerekce", "")
+        s.apply_edit_for_article(
+            madde_id=mid,
+            user_instruction=(
+                f"[Son Kontrol - Kullanıcı yorumu] {prep['user_note'][:300]}" if prep.get("user_note")
+                else f"[Son Kontrol] {gerekce[:160]}"
+            ),
+            new_draft_text=draft_out.onerilen_metin,
+            rationale=draft_out.degisiklik_gerekcesi,
+            conflict_report=report,
+        )
+        s.mark_review_draft_ready()
+        s.open_article(mid, neighbor_count=2)
+        t_art = prep.get("target_art") or {}
+        t_label = f"{t_art.get('mevzuat_adi', '')} — {t_art.get('madde_no', mid)}".strip(" —")
+        unchanged = draft_out.onerilen_metin.strip() == (prep.get("current_text") or "").strip()
+        return {
+            "turn_action": "REVIEW_DRAFT_READY",
+            "status_message": (
+                f"Son kontrol düzeltmesi: {t_label} için yeni taslak hazırlandı. "
+                + ("Model metinde değişiklik gerekmediğini düşündü; taslak öncekiyle aynı. " if unchanged else "")
+                + self._cascade_audit_note(report)
+                + " Onaylarsanız bu metin pakete yazılır; onaylamazsanız önceki hâli kalır."
+            ),
+            "comparison_view": s.get_active_comparison_view(),
+            "impact_analysis": prep["ctx_bundle"]["impact_analysis"],
+            "conflict_report": report.model_dump(mode="json") if report else None,
+            "advisor_response": None,
+            "draft_output": draft_out.model_dump(mode="json"),
+            "docx_path": s.consolidated_docx_path,
+            "metrics": {"total_turn_latency_ms": 0.0},
         }
 
     def _run_final_review(
@@ -1331,6 +1591,9 @@ class StatefulMevzuatOrchestrator:
             return run_final_review(
                 changed, uppers, self.session.doc_loader, self.local_graph_edges,
                 retriever=self.retriever, llm_client=self.llm_client,
+                # Eş madde olarak önerilip kararı verilen ve kuyruktaki maddeler "ilgili madde" uyarısı olarak tekrar çıkmaz
+                # Son kontrolde "Kalsın" denen maddeler de tekrar önerilmez (08.12.2026)
+                exclude_ids={q.madde_id for q in self.session.cascade_queue} | set(self.session.review_kept),
             )
         except Exception as exc:  # noqa: BLE001 - yeni denetim eski raporu bozmasın
             logger.exception("Son kontrol denetimleri çalıştırılamadı: %s", exc)
@@ -1591,6 +1854,8 @@ class StatefulMevzuatOrchestrator:
 
         # 2b. Gerçek son kontrol (04.12): bozuk fıkra/bent atıfları (kural), atıfı olmayan ilgili maddeler
         # (anlamsal arama) ve değişen maddelerin SON metinlerinin LLM ile birlikte denetimi.
+        # Güncel olmayan (son kontrol düzeltmesinden önceki) raporun LLM incelemesi yeniden kullanılmaz
+        reuse_final_review = reuse_final_review and not self.session.full_check_stale
         previous_review = (self.session.full_check_report or {}).get("final_review") if reuse_final_review else None
         final_review = previous_review or self._run_final_review(approved_items, upper_norm_relations)
         for v in final_review.get("madde_degerlendirmeleri", []):
@@ -1886,4 +2151,5 @@ class StatefulMevzuatOrchestrator:
         )
         report["comparison_pdf_filename"] = Path(cetvel_path).name if cetvel_path else None
         self.session.full_check_report = report
+        self.session.full_check_stale = False
         return report

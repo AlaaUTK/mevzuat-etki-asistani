@@ -30,6 +30,7 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
+from src.agents.llm_client import thinking_for
 from src.utils.text_excerpt import relevant_excerpt, tr_lower
 
 logger = logging.getLogger(__name__)
@@ -296,8 +297,10 @@ def find_related_candidates(
     retriever,
     doc_loader,
     edges: Iterable[Dict[str, Any]],
+    exclude_ids: Iterable[str] = (),
 ) -> List[Dict[str, Any]]:
     changed_ids = {c["madde_id"] for c in changed}
+    excluded = set(exclude_ids)  # eş madde önerisi olarak kararı verilmiş / kuyruktaki maddeler
     neighbors: set = set()
     for e in edges:
         if e.get("kaynak_madde_id") in changed_ids:
@@ -318,7 +321,7 @@ def find_related_candidates(
             hid = h.get("madde_id")
             art = doc_loader.get_article(hid) or {}
             if (
-                not hid or hid in changed_ids or hid in neighbors or hid in taken
+                not hid or hid in changed_ids or hid in excluded or hid in neighbors or hid in taken
                 or int(art.get("norm_seviyesi") or 3) <= 2  # üst normlar ayrıca denetleniyor; değiştirilemezler
                 or float(h.get("vektor_skoru") or 0) < RELATED_MIN_SCORE
             ):
@@ -445,7 +448,7 @@ class FinalReviewAgent:
             build_review_prompt(changed, uppers, related, rule_notes),
             FinalReviewOutput,
             temperature=0.0,
-            thinking=False,
+            thinking=thinking_for("son_kontrol"),
         )
 
 
@@ -456,6 +459,7 @@ def run_final_review(
     edges: Iterable[Dict[str, Any]],
     retriever=None,
     llm_client=None,
+    exclude_ids: Iterable[str] = (),
 ) -> Dict[str, Any]:
     """
     Üç denetimi sırayla çalıştırır. Dönüş (rapora `final_review` olarak yazılır):
@@ -465,7 +469,10 @@ def run_final_review(
     t0 = time.perf_counter()
     edges = list(edges)
     broken = check_broken_references(changed, doc_loader, edges)
-    related = find_related_candidates(changed, retriever, doc_loader, edges) if retriever is not None else []
+    related = (
+        find_related_candidates(changed, retriever, doc_loader, edges, exclude_ids=exclude_ids)
+        if retriever is not None else []
+    )
     for r in related:
         src = next((c for c in changed if c["madde_id"] == r["degisen_id"]), None)
         r["sorgu"] = changed_passage(src["original_text"], src["final_text"]) if src else ""
@@ -506,8 +513,25 @@ def run_final_review(
                 }
                 for c in changed
             ]
+            changed_ids = {c["madde_id"] for c in changed}
+            by_label = {c["etiket"]: c["madde_id"] for c in changed}
+
+            def finding_ids(names: List[str]) -> List[str]:
+                """Bulgudaki maddelerin kimlikleri (yalnızca değişen maddeler; arayüz "düzenle" düğmesi için)."""
+                ids: List[str] = []
+                for m in names:
+                    m = m.strip()
+                    mid = m if m in changed_ids else by_label.get(m) or by_label.get(human(m))
+                    if mid and mid not in ids:
+                        ids.append(mid)
+                return ids
+
             result["tutarlilik_bulgulari"] = [
-                {"maddeler": [labels.get(m.strip(), human(m)) for m in f.maddeler], "aciklama": human(f.aciklama)}
+                {
+                    "maddeler": [labels.get(m.strip(), human(m)) for m in f.maddeler],
+                    "madde_idleri": finding_ids(f.maddeler),
+                    "aciklama": human(f.aciklama),
+                }
                 for f in out.tutarlilik_bulgulari if f.aciklama.strip()
             ]
             rel_by_id = {r["madde_id"]: r for r in related}

@@ -107,6 +107,9 @@ class UserWorkspace:
         self.pending_adaptation_madde_id: Optional[str] = None
         self.adapting_cascade_ids: set[str] = set()
         self.triage_running: bool = False  # domino ön elemesi (LLM) sürüyor mu
+        self.peer_search_running: bool = False  # eş madde taraması (LLM) sürüyor mu
+        self.review_drafting: bool = False  # son kontrol düzeltme taslağı (LLM) yazılıyor mu
+        self.review_prefetching: set = set()  # toplu düzenlemede arka planda önceden yazılan maddeler
         # H15: masadaki oturum her değiştiğinde (taslağa devam, kayıt yükleme, sıfırlama) artar.
         # Kilit dışında süren LLM çağrısının sonucu, bu sayı değiştiyse yeni oturuma yazılmaz.
         self.session_epoch: int = 0
@@ -333,6 +336,9 @@ class UserWorkspace:
         self.pending_adaptation_madde_id = None
         self.adapting_cascade_ids.clear()
         self.triage_running = False
+        self.peer_search_running = False
+        self.review_drafting = False
+        self.review_prefetching = set()
         self.session_epoch += 1
         self.current_project_id = raw["project_id"]
         self.project_origin = raw.get("origin", "Yeni proje")
@@ -453,6 +459,9 @@ class UserWorkspace:
         self.pending_adaptation_madde_id = None
         self.adapting_cascade_ids.clear()
         self.triage_running = False
+        self.peer_search_running = False
+        self.review_drafting = False
+        self.review_prefetching = set()
         self.session_epoch += 1
         self.current_project_id = None
         self.project_origin = "Yeni proje"
@@ -718,7 +727,8 @@ class UserWorkspace:
             d["has_draft"] = has_draft
             d["is_adapting"] = item.madde_id in self.adapting_cascade_ids
             decided = item.status in ("ONAYLANDI", "ONAYLANMADI")
-            if item.madde_id == active_id and session.primary_approved and not has_draft and not decided:
+            suggestion = item.status == "ONERI"  # eş madde önerisi: taslak kullanıcı "evet" derse yazılır
+            if item.madde_id == active_id and session.primary_approved and not has_draft and not decided and not suggestion:
                 active_is_unadapted_cascade = True
             cascade_queue_serialized.append(d)
 
@@ -752,6 +762,8 @@ class UserWorkspace:
             "cascade_queue": cascade_queue_serialized,
             "cascade_active_pos": session.cascade_active_pos,
             "cascade_triaging": self.triage_running,
+            "peer_phase": session.peer_phase,
+            "peer_searching": self.peer_search_running,
             "package_decisions": session.package_decisions,
             "last_turn": self.serialize_turn_result(self.last_turn_result),
             "docx_filename": consolidated_filename,
@@ -759,6 +771,30 @@ class UserWorkspace:
             "comparison_pdf_filename": Path(session.comparison_pdf_path).name if session.comparison_pdf_path else None,
             "chat_history": self.chat_history[-60:],
             "audit_logs": self.audit_logs[:200],
+            # 08.12.2026: etkileşimli son kontrol
+            "review_notes": session.review_notes,
+            "review_kept": session.review_kept,
+            "review_edit": self._review_edit_view(),
+            "full_check_stale": session.full_check_stale,
+            "review_queue": session.review_queue,
+            "review_prefetched": list(session.review_prefetch),
+            "review_prefetching": sorted(self.review_prefetching),
+        }
+
+    def _review_edit_view(self) -> Optional[Dict[str, Any]]:
+        """Açık son kontrol düzeltmesinin istemciye giden özeti (geri dönüş verisi gönderilmez)."""
+        snap = self.session.review_edit
+        if not snap:
+            return None
+        art = self.session.doc_loader.get_article(snap["madde_id"]) or {}
+        return {
+            "madde_id": snap["madde_id"],
+            "etiket": f"{art.get('mevzuat_adi', '')} — {art.get('madde_no', '')}".strip(" —"),
+            "gerekce": snap.get("gerekce", ""),
+            "kaynak": snap.get("kaynak", ""),
+            "draft_ready": bool(snap.get("draft_ready")),
+            "had_decision": bool(snap.get("package_decision")),
+            "drafting": self.review_drafting,
         }
 
 

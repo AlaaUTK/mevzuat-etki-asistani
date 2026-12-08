@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from src.agents.llm_client import EvrenLLMClient
+from src.agents.llm_client import EvrenLLMClient, thinking_for
 from src.utils.text_excerpt import relevant_excerpt, tr_lower
 
 logger = logging.getLogger(__name__)
@@ -128,7 +128,7 @@ class CascadeTriageAgent:
             self.build_prompt(parents, items),
             TriageOutput,
             temperature=0.0,
-            thinking=False,
+            thinking=thinking_for("triyaj"),
         )
         by_id = {d.madde_id.strip(): d for d in out.kararlar}
         results: Dict[str, Dict[str, Any]] = {}

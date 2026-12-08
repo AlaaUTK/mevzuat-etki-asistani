@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from src.agents.llm_client import EvrenLLMClient
+from src.agents.llm_client import EvrenLLMClient, thinking_for
 from src.agents.schemas import DraftOutput
 from src.utils.diff_engine import _strip_framing_preamble
 
@@ -149,6 +149,7 @@ class LegalDrafterAgent:
             response_model=DraftOutput,
             max_retries=3,
             temperature=0.1,
+            thinking=thinking_for("taslak"),
         )
 
         # Eğer model orijinal_metin alanını kısaltmışsa yürürlükteki tam metni garanti altına al
@@ -243,6 +244,7 @@ class LegalDrafterAgent:
             response_model=_CompactIncrementalDraft,
             max_retries=3,
             temperature=0.1,
+            thinking=thinking_for("taslak"),
         )
 
         # Çerçeve cümle varsa temizle ki PDF önizlemede ve sonraki v_{n+1} turlarında saf madde metni kalsın

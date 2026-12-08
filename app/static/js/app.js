@@ -13,15 +13,17 @@ const VIS_URL = 'https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.
 const LEVEL = { 1: 'Kanun', 2: 'YÖK / Cumhurbaşkanlığı düzenlemesi', 3: 'Üniversite Yönetmeliği', 4: 'Yönerge / Usul ve Esaslar' };
 const REL = {
   DAYANAK_ALIR: 'Dayanak alır', SURE_VEYA_SAYI_BAGLAR: 'Süre / sayı bağı',
-  USUL_BELIRLER: 'Usul belirler', ISTISNA_GETIRIR: 'İstisna getirir'
+  USUL_BELIRLER: 'Usul belirler', ISTISNA_GETIRIR: 'İstisna getirir', ES_MADDE: 'Eş madde', SON_KONTROL: 'Son kontrol'
 };
 const QSTATUS = {
   BEKLIYOR: ['Bekliyor', ''], DUZENLENIYOR: ['İnceleniyor', 'amber'],
-  ONAYLANDI: ['Onaylandı', 'green'], ONAYLANMADI: ['Orijinal korundu', 'red']
+  ONAYLANDI: ['Onaylandı', 'green'], ONAYLANMADI: ['Orijinal korundu', 'red'], ONERI: ['Karar bekliyor', 'amber']
 };
 // Bağlı madde kaydının görünen durumu (ön elemede otomatik korunan madde ayrı gösterilir)
+function isPeer(item) { return !!item && item.iliski_tipi === 'ES_MADDE'; }
 function queueStatus(item) {
   if (item.status === 'ONAYLANMADI' && item.otomatik_karar) return ['Değişiklik gerekmedi', ''];
+  if (isPeer(item) && item.status === 'ONAYLANMADI') return ['Değiştirilmedi', ''];
   return QSTATUS[item.status] || [item.status, ''];
 }
 function activeQueueItem() { return (S?.cascade_queue || []).find((q) => q.madde_id === S.active_madde_id) || null; }
@@ -31,7 +33,7 @@ const UYUM = {
   UYUMLU: ['Üst norma uygun', 'green'], UYARI: ['Denetim uyarısı', 'amber'], IHLAL: ['Üst norma aykırı', 'red'],
   IHLAL_BASKA_NORM: ['Üst norma aykırı', 'red'], DENETLENMEDI: ['Denetlenmedi', 'amber']
 };
-const PAGES = { chat: 'Sohbet Asistanı', projects: 'Projeler', editor: 'Proje', library: 'Mevzuat Kütüphanesi', admin: 'Yönetici Paneli' };
+const PAGES = { chat: 'Sohbet Asistanı', projects: 'Projeler', editor: 'Proje', library: 'Mevzuat Kütüphanesi', admin: 'Yönetici Paneli', llm: 'Model Ayarları' };
 // Kaldırılan sayfaların eski bağlantıları (yer imleri, eski düğmeler) yeni yerlerine yönlenir
 const PAGE_ALIAS = { dashboard: 'projects', history: 'projects', impact: 'editor', check: 'editor' };
 const STEPS = ['Belge', 'Madde', 'Değişikliği yaz', 'Onay', 'Bağlı maddeler', 'Bitir ve indir'];
@@ -44,7 +46,7 @@ const ui = {
   showExamples: false,
   page: 'chat', authMode: 'login', cmd: '', quote: '', manual: false,
   articleSearch: '', libSearch: '', libLevel: '', libDoc: null, libArticleSearch: '',
-  checkTab: 'cross', graphFocus: undefined, dismissedBanner: null,
+  checkTab: 'cross', graphFocus: undefined, dismissedBanner: null, frItems: [], reviewPreview: null,
   adaptingIds: new Set(), adaptFailures: new Set(), adaptControllers: {}, triaging: false, triageFailed: false,
   docCache: {}, docLoading: new Set(), expectedScroll: {}, syncPauseUntil: 0, scrollAnchor: null,
   chat: { loaded: false, list: [], convId: null, conv: null, sending: false, pendingText: '', draft: '', focusIdx: null, focusLabel: null, scrollBottom: false, openSources: new Set(),
@@ -218,8 +220,8 @@ async function enterApp() {
   $('#userRole').textContent = ME.role === 'yonetici' ? 'Yönetici' : ME.email;
   $('#userAvatar').textContent = initials(ME.full_name);
   // Yönetici paneli yalnızca yöneticiye görünür; giriş yine Sohbet Asistanı ile açılır
-  ['#navAdmin', '#navAdminSep'].forEach((sel) => $(sel).classList.toggle('hidden', !isAdmin()));
-  ui.admin = null;
+  ['#navAdmin', '#navAdminSep', '#navLlm'].forEach((sel) => $(sel).classList.toggle('hidden', !isAdmin()));
+  ui.admin = null; ui.llmSettings = null;
   $('#view').innerHTML = '<div class="empty"><span class="spinner"></span><p>Çalışma alanınız yükleniyor...</p></div>';
   // Önceki kullanıcının sohbet durumu yeni girişe taşınmasın
   Object.assign(ui.chat, { loaded: false, list: [], convId: null, conv: null, sending: false, pendingText: '', draft: '', focusIdx: null, focusLabel: null, openSources: new Set(), liveConvId: null, startedAck: false, followLive: false });
@@ -237,7 +239,7 @@ async function enterApp() {
 
 /* ---------------------------- Yönlendirme ---------------------------- */
 function isAdmin() { return ME?.role === 'yonetici'; }
-function pageFromHash() { let p = (location.hash || '').replace('#/', ''); p = PAGE_ALIAS[p] || p; if (p === 'admin' && !isAdmin()) return 'chat'; return PAGES[p] ? p : 'chat'; }
+function pageFromHash() { let p = (location.hash || '').replace('#/', ''); p = PAGE_ALIAS[p] || p; if ((p === 'admin' || p === 'llm') && !isAdmin()) return 'chat'; return PAGES[p] ? p : 'chat'; }
 function navigate(page) { page = PAGE_ALIAS[page] || page; if (location.hash !== `#/${page}`) location.hash = `#/${page}`; else { ui.page = page; render(); } }
 window.addEventListener('hashchange', () => { ui.page = pageFromHash(); if (ME && S) render(); });
 
@@ -260,13 +262,22 @@ function render() {
   const listTop = $('#articleList')?.scrollTop;
   const winTop = window.scrollY;
   const v = $('#view');
-  const renderers = { projects: renderProjects, chat: renderChat, editor: renderEditor, library: renderLibrary, admin: renderAdmin };
+  const renderers = { projects: renderProjects, chat: renderChat, editor: renderEditor, library: renderLibrary, admin: renderAdmin, llm: renderLlmSettings };
   (renderers[ui.page] || renderChat)(v);
   setupViewers(keep);
   // Aynı ekranda yeniden çizimde sol madde listesi ve sayfa konumu korunur (zıplama olmasın)
   if (listTop !== undefined && $('#articleList')) $('#articleList').scrollTop = listTop;
   if (ui.lastPage === ui.page) window.scrollTo(0, winTop); else window.scrollTo(0, 0);
   ui.lastPage = ui.page;
+  // Eş madde aşaması başlayınca (arama ya da sorular) sayfa eş madde bölümüne kayar
+  const phase = ui.page === 'editor' ? S?.peer_phase : null;
+  if (phase && phase !== ui.lastPeerPhase && ['ARANIYOR', 'SORULUYOR'].includes(phase) && ui.lastPeerPhase !== undefined) ui.scrollTarget = ui.scrollTarget || '#peerSection';
+  if (ui.page === 'editor') ui.lastPeerPhase = phase;
+  if (ui.scrollTarget) {
+    const el = $(ui.scrollTarget);
+    ui.scrollTarget = null;
+    if (el) requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
 }
 
 /* =====================================================================
@@ -312,7 +323,7 @@ function viewerHTML(side, headTitle, headRight, pageInner) {
     <button class="jump-btn hidden" id="jump-${side}" data-act="jumpTarget" data-arg="${side}">↑ Hedef maddeye dön</button></div>`;
 }
 
-function viewerKey() { return `${ui.page}|${S?.active_madde_id || ''}|${S?.preselected_madde_id || ''}|${S?.selected_mevzuat_id || ''}`; }
+function viewerKey() { return `${ui.page}|${S?.active_madde_id || ''}|${S?.preselected_madde_id || ''}|${S?.selected_mevzuat_id || ''}|${ui.reviewPreview?.madde_id || ''}`; }
 
 function captureViewerScroll() {
   const offsets = {};
@@ -800,7 +811,7 @@ async function chatStartDraft(idx) {
     () => api('/api/chat/start_draft', { conversation_id: ui.chat.convId, message_index: Number(idx) }));
   if (!r) return;
   ui.chat.conv = r.conversation;
-  Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null });
+  Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null, reviewPreview: null });
   ui.adaptFailures.clear(); ui.triageFailed = false;
   S = r.state;
   navigate('editor'); render();
@@ -851,18 +862,30 @@ function renderEditor(v) {
 function editorDoneHTML() {
   const r = S.full_check_report;
   const exportsList = S.modified_document_exports || [];
+  const notes = S.review_notes || [];
   return `
   ${bannerHTML()}
-  <div class="card done-card"><div><h3>Tüm kararlar verildi</h3>
-    <div class="card-sub">${r ? 'Belgeleri aşağıdan indirebilirsiniz.' : 'Son kontrolü yapın; ardından belgeleri indirin.'}</div></div>
-    <div class="actions">${r ? '<button class="btn btn-secondary btn-sm" data-act="runCheck">↻ Kontrolü yenile</button>' : '<button class="btn btn-primary" data-act="runCheck">✓ Son kontrolü yap</button>'}</div></div>
+  ${reviewPreviewHTML()}
+  ${(S.review_queue || []).length && !S.review_edit ? `<div class="card review-edit-card"><div><div class="mini-label">Toplu düzenleme duraklatıldı</div>
+    <strong>Sırada ${S.review_queue.length} madde var</strong><div class="card-sub">${S.review_queue.map((x) => esc(x.etiket || x.madde_id)).join(', ')}</div></div>
+    <div class="actions"><button class="btn btn-ghost btn-sm" data-act="reviewBatchCancel">İptal et</button><button class="btn btn-primary btn-sm" data-act="reviewNext">Devam et</button></div></div>` : ''}
+  <div class="card done-card ${S.full_check_stale ? 'stale' : ''}"><div><h3>Tüm kararlar verildi</h3>
+    <div class="card-sub">${!r ? 'Son kontrolü yapın; ardından belgeleri indirin.'
+      : S.full_check_stale ? 'Son kontrolden sonra değişiklik yaptınız; aşağıdaki rapor güncel değil. Düzenlemeleri bitirince son kontrolü yenileyin.'
+        : 'Belgeleri aşağıdan indirebilirsiniz.'}</div></div>
+    <div class="actions">${!r ? '<button class="btn btn-primary" data-act="runCheck">✓ Son kontrolü yap</button>'
+      : S.full_check_stale ? '<button class="btn btn-primary" data-act="runCheck">↻ Son kontrolü yenile</button>'
+        : '<button class="btn btn-secondary btn-sm" data-act="runCheck">↻ Kontrolü yenile</button>'}</div></div>
 
   <div class="card" style="margin-top:16px"><div class="card-head"><h3>İndir</h3></div>
     ${S.docx_filename || S.comparison_pdf_filename ? `<div class="list-row"><div class="row-main"><strong>Değişiklik paketi</strong><small>Tüm kararlarınız ve mevcut / önerilen metin karşılaştırması</small></div>
       <div class="actions">${S.docx_filename ? dlLink('docx', S.docx_filename, '⬇ Word') : ''}${S.comparison_pdf_filename ? dlLink('pdf', S.comparison_pdf_filename, '⬇ Karşılaştırma cetveli') : ''}</div></div>` : ''}
     ${exportsList.map((e) => `<div class="list-row"><div class="row-main"><strong>${esc(e.mevzuat_adi)}</strong><small>Değişikliklerin işlendiği son hâli</small></div>
       <div class="actions">${e.full_docx_filename ? dlLink('docx', e.full_docx_filename, '⬇ Word') : ''}${e.updated_pdf_filename ? dlLink('pdf', e.updated_pdf_filename, '⬇ PDF') : ''}</div></div>`).join('')}
-    ${S.docx_filename || exportsList.length ? '' : '<div class="empty">Onaylanmış değişiklik olmadığı için indirilecek belge yok.</div>'}</div>
+    ${S.docx_filename || exportsList.length ? '' : '<div class="empty">Onaylanmış değişiklik olmadığı için indirilecek belge yok.</div>'}
+    ${notes.length ? `<div class="review-notes"><div class="mini-label">Pakete eklenen son kontrol notları (${notes.length}) · Word çıktısında "Son kontrol notları" bölümünde yer alır</div>
+      ${notes.map((n, i) => `<div class="list-row"><div class="row-main"><strong>${esc(n.etiket || 'Son kontrol bulgusu')}</strong><small>${esc(n.aciklama)}</small></div>
+        <div class="actions"><button class="btn btn-ghost btn-sm" data-act="noteRemove" data-arg="${i}">Paketten çıkar</button></div></div>`).join('')}</div>` : ''}</div>
 
   ${r ? `<div style="margin-top:16px">${checkReportHTML(r)}</div>` : ''}`;
 }
@@ -938,6 +961,8 @@ function editorCompare() {
   // Uyum taslağı yalnızca bağlı maddelerde hazırlanır. (Komut işlenirken active_madde_id ve
   // needs_llm_adaptation_for ikisi de null olabilir; null === null ana maddede yanlış mesaj gösteriyordu.)
   const qItem = isCascade ? activeQueueItem() : null;
+  const review = S.review_edit;
+  const isReviewArticle = !!review && review.madde_id === S.active_madde_id;
   const triagePending = isCascade && !decided && needsTriage(qItem) && !ui.triageFailed;
   const adapting = isCascade && !!S.active_madde_id && !decided
     && (triagePending || S.needs_llm_adaptation_for === S.active_madde_id || ui.adaptingIds.has(S.active_madde_id)) && versions.length <= 1;
@@ -959,7 +984,7 @@ function editorCompare() {
   let rightBody;
   if (adapting) rightBody = `<div class="empty" style="font-family:Inter,sans-serif"><span class="spinner"></span><p>${triagePending
     ? 'Bu maddede değişiklik gerekip gerekmediğine bakılıyor...'
-    : 'Onaylanan üst maddeye göre uyum taslağı hazırlanıyor...'}</p></div>`;
+    : isPeer(qItem) ? 'Ana maddeyle aynı değişikliği uygulayan taslak hazırlanıyor...' : 'Onaylanan üst maddeye göre uyum taslağı hazırlanıyor...'}</p></div>`;
   else if (ui.manual) rightBody = `<textarea id="manualText">${esc(cur.draft_text)}</textarea>
     <div style="display:flex;gap:8px;margin-top:8px;font-family:Inter,sans-serif"><input id="manualNote" class="input" placeholder="Değişiklik notu (isteğe bağlı)">
     <button class="btn btn-outline btn-sm" data-act="toggleManual">Vazgeç</button><button class="btn btn-success btn-sm" data-act="saveManual">Denetle ve kaydet</button></div>`;
@@ -969,26 +994,29 @@ function editorCompare() {
     ${bolumHTML}<div class="pdf-art-title">${esc(articleTitle(ta))}</div>${rightBody}</div>`;
 
   return `
+  ${review ? reviewEditCardHTML(isReviewArticle) : ''}
   ${S.primary_approved ? dominoPanelHTML() : ''}
   ${bannerHTML()}
   <div class="ws-head">
     <div><div class="mini-label">${esc(b.mevzuat_adi)}</div>
       <div class="ws-title">${esc(ta.madde_no)} — ${esc(ta.madde_basligi || '')}</div>
-      <div class="actions" style="margin-top:6px">${isCascade ? pill(qItem && qItem.depth > 1 ? `Bağlı madde · ${qItem.depth}. seviye` : 'Bağlı madde', 'blue') : ''} ${locked ? pill('Üst norm · değiştirilemez', 'amber') : ''}
+      <div class="actions" style="margin-top:6px">${isReviewArticle ? pill('Son kontrol düzeltmesi', 'blue') : isCascade ? pill(isPeer(qItem) ? 'Eş madde' : qItem && qItem.depth > 1 ? `Bağlı madde · ${qItem.depth}. seviye` : 'Bağlı madde', 'blue') : ''} ${locked ? pill('Üst norm · değiştirilemez', 'amber') : ''}
         ${decided ? (qItem ? pill(...queueStatus(qItem)) : pill(decided === 'ONAYLANDI' ? 'Onaylandı' : 'Orijinal korundu', decided === 'ONAYLANDI' ? 'green' : 'red')) : ''}</div>
-      ${isCascade && qItem ? chainNoteHTML(qItem) : ''}</div>
+      ${isReviewArticle ? `<div class="card-sub" style="margin-top:6px">Son kontrolde bulunan konu: ${esc(review.gerekce || '—')}</div>` : isCascade && qItem ? chainNoteHTML(qItem) : ''}</div>
     <div class="toolbar">
       ${idx > 0 && !decided ? '<button class="btn btn-outline btn-sm" data-act="undo" title="Son değişikliği geri al">↶ Önceki hâline dön</button>' : ''}
     </div>
   </div>
 
-  <div class="compare">
+  ${qItem?.status === 'ONERI' ? `<div class="single-view" id="peerView">
+    ${viewerHTML('main', 'Yürürlükteki metin', '', docPageHTML(b.mevzuat_adi, articles, S.active_madde_id, leftFocus.replace('id="focus-left"', 'id="focus-main"'), { note, changed }))}
+  </div>` : `<div class="compare">
     ${viewerHTML('left', 'Yürürlükteki metin', pill(`−${stats.removed_words || 0}`, 'red'), docPageHTML(b.mevzuat_adi, articles, S.active_madde_id, leftFocus, { note }))}
     ${viewerHTML('right', 'Önerilen metin', pill(`+${stats.added_words || 0}`, 'green'), docPageHTML(b.mevzuat_adi, articles, S.active_madde_id, rightFocus, { note, changed }))}
-  </div>
+  </div>`}
   ${!hasDraft && !locked && !adapting ? '<div class="card-sub" style="margin-top:10px">İpucu: Sağdaki metinden bir bölümü fareyle seçerseniz değişiklik yalnızca o bölüme uygulanır.</div>' : ''}
 
-  ${locked || S.all_cascade_completed ? '' : `<div style="margin-top:14px">${composerHTML(
+  ${locked || S.all_cascade_completed || qItem?.status === 'ONERI' || isReviewArticle ? '' : `<div style="margin-top:14px">${composerHTML(
     idx > 0 ? 'Taslakta başka ne değişsin?' : 'Bu maddede ne değişsin? Örn. "Başvuruların elektronik ortamda alınacağını ekle"',
     idx > 0 ? ['Daha sade yaz', 'Son değişikliği geri al'] : [])}</div>`}
 
@@ -998,6 +1026,7 @@ function editorCompare() {
 }
 
 function decisionBarHTML(isCascade, idx, locked, adapting) {
+  if (S.review_edit && S.review_edit.madde_id === S.active_madde_id) return reviewDecisionBarHTML();
   if (locked || S.all_cascade_completed) return '';
   if (!isCascade && S.primary_approved) return '';
   // H2: Kırmızı Duvar'a takılmış metin onaylanamaz (sunucu da reddeder)
@@ -1006,6 +1035,16 @@ function decisionBarHTML(isCascade, idx, locked, adapting) {
   const canApprove = (isCascade ? !adapting : idx > 0) && !redWall;
   const decided = isCascade ? S.package_decisions?.[S.active_madde_id]?.decision : null;
   const qItem = isCascade ? activeQueueItem() : null;
+  if (qItem && qItem.status === 'ONERI') {
+    return `<div class="decision-bar"><div><strong>Bu madde de konuyla ilgili görünüyor</strong>
+      <div class="card-sub">${esc(qItem.triage_gerekce || 'Ana maddedeki değişiklikle aynı kuralı içeriyor.')}<br>Bu maddeyi de değiştirmek ister misiniz? "Evet" derseniz ana maddeyle aynı değişikliği uygulayan taslak hazırlanır; onaylamadan önce inceleyebilirsiniz.</div></div>
+      <div class="actions"><button class="btn btn-outline btn-sm" data-act="peerNo" data-arg="${esc(qItem.madde_id)}" ${ui.peerDeciding ? 'disabled' : ''}>Hayır, kalsın</button>
+      <button class="btn btn-primary" data-act="peerYes" data-arg="${esc(qItem.madde_id)}" ${ui.peerDeciding ? 'disabled' : ''}>Evet, değiştir</button></div></div>`;
+  }
+  if (qItem && isPeer(qItem) && decided === 'ONAYLANMADI') {
+    return `<div class="decision-bar"><div><strong>Bu eş madde değiştirilmedi</strong>
+      <div class="card-sub">Yürürlükteki metin korundu.</div></div></div>`;
+  }
   if (qItem && qItem.otomatik_karar && decided === 'ONAYLANMADI') {
     // Ön elemede "değişiklik gerekmiyor" denip orijinali otomatik korunan madde
     return `<div class="decision-bar"><div><strong>Bu maddede değişiklik gerekmedi</strong>
@@ -1019,8 +1058,8 @@ function decisionBarHTML(isCascade, idx, locked, adapting) {
       : adapting ? 'Uyum önerisi hazırlanıyor. Bu maddede değişiklik gerekmiyorsa orijinal metni şimdi koruyabilirsiniz.'
         : 'Önerilen uyum metnini onaylayın ya da mevcut metni koruyun.'
           + (qItem && qItem.triage === 'GEREKLI' && qItem.triage_gerekce ? ` <br><span style="color:var(--muted)">Neden: ${esc(qItem.triage_gerekce)}</span>` : ''))
-    : idx > 0 ? 'Onayladığınızda bu maddeye bağlı diğer maddeler listelenir.' : 'Onaylamak için önce bir değişiklik yapın.';
-  return `<div class="decision-bar"><div><strong>${isCascade ? 'Bu bağlı madde için kararınız' : 'Taslak hazır mı?'}</strong>
+    : idx > 0 ? 'Onayladığınızda önce aynı değişikliği alması gerekebilecek eş maddelere, sonra bağlı maddelere bakılır.' : 'Onaylamak için önce bir değişiklik yapın.';
+  return `<div class="decision-bar"><div><strong>${isCascade ? (isPeer(qItem) ? 'Bu eş madde için kararınız' : 'Bu bağlı madde için kararınız') : 'Taslak hazır mı?'}</strong>
     <div class="card-sub">${sub}</div></div>
     <div class="actions">${isCascade ? '<button class="btn btn-danger-outline btn-sm" data-act="decide" data-arg="ONAYLANMADI">Orijinal metni koru</button>' : ''}
     <button class="btn btn-success" data-act="decide" data-arg="ONAYLANDI" ${canApprove ? '' : 'disabled'}>✓ Düzenlemeyi onayla</button></div></div>`;
@@ -1052,6 +1091,8 @@ function parentLabel(id) {
 }
 // Proje ekranı başlığında, bağlı maddenin hangi maddeye bağlı olarak listeye girdiği
 function chainNoteHTML(item) {
+  if (item.iliski_tipi === 'SON_KONTROL') return `<div class="card-sub" style="margin-top:6px">Son kontrolde eklendi${item.triage_gerekce ? `: ${esc(item.triage_gerekce)}` : ''}</div>`;
+  if (isPeer(item)) return `<div class="card-sub" style="margin-top:6px">Eş madde: ${esc(parentLabel(item.parent_madde_id))} ile aynı kuralı içeriyor${item.triage_gerekce ? ` — ${esc(item.triage_gerekce)}` : ''}</div>`;
   const chain = [];
   let cur = item;
   while (cur && chain.length < 6) {
@@ -1061,16 +1102,48 @@ function chainNoteHTML(item) {
   return `<div class="card-sub" style="margin-top:6px">Değişiklik zinciri: ${chain.map(esc).join(' → ')} → <strong>bu madde</strong></div>`;
 }
 
+function peerSectionHTML() {
+  const peers = (S.cascade_queue || []).filter(isPeer);
+  const searching = S.peer_phase === 'ARANIYOR';
+  if (!searching && !peers.length) return '';
+  const head = `<div class="peer-head"><strong>Konuyla ilgili diğer maddeler (eş maddeler)</strong>
+    <div class="card-sub">Bu maddeler ana maddeye atıf yapmıyor ama aynı kuralı içeriyor. Her biri için değiştirmek isteyip istemediğinizi seçin;
+      "Evet" derseniz ana maddeyle aynı değişikliği uygulayan taslak hazırlanır ve onayınıza sunulur.</div></div>`;
+  if (searching) return `<div id="peerSection">${head}<div class="peer-searching"><span class="spinner"></span>Aynı değişikliğin uygulanması gerekebilecek maddeler aranıyor...</div></div>`;
+  return '<div id="peerSection">' + head + peers.map((item) => {
+    const [label, cls] = queueStatus(item);
+    const decidedItem = ['ONAYLANDI', 'ONAYLANMADI'].includes(item.status);
+    const adapting = !decidedItem && item.status !== 'ONERI' && !item.has_draft && (item.is_adapting || ui.adaptingIds.has(item.madde_id));
+    const failed = ui.adaptFailures.has(item.madde_id) && !item.has_draft;
+    const ask = item.status === 'ONERI';
+    return `<div class="peer-item ${item.madde_id === S.active_madde_id ? 'active' : ''}">
+      <button class="queue-item peer" data-act="openArticle" data-arg="${esc(item.madde_id)}">
+        <span class="queue-num">≡</span><span class="row-main"><strong>${esc(item.mevzuat_adi)} — ${esc(item.madde_no)}</strong>${item.triage_gerekce ? `<small>${esc(item.triage_gerekce)}</small>` : ''}</span>
+        ${adapting ? '<span class="spinner" title="Taslak hazırlanıyor"></span>' : failed ? `<span class="pill red" data-act="retryAdapt" data-arg="${esc(item.madde_id)}">Hazırlanamadı · tekrar dene</span>` : ''}
+        ${pill(label, cls)}</button>
+      ${ask ? `<div class="peer-actions"><span>Bu maddeyi de değiştirmek ister misiniz?</span>
+        <button class="btn btn-outline btn-sm" data-act="peerNo" data-arg="${esc(item.madde_id)}" ${ui.peerDeciding ? 'disabled' : ''}>Hayır, kalsın</button>
+        <button class="btn btn-primary btn-sm" data-act="peerYes" data-arg="${esc(item.madde_id)}" ${ui.peerDeciding ? 'disabled' : ''}>Evet, değiştir</button></div>` : ''}
+    </div>`;
+  }).join('');
+}
+
 function dominoPanelHTML() {
-  const q = S.cascade_queue || [];
-  const done = q.filter((i) => ['ONAYLANDI', 'ONAYLANMADI'].includes(i.status)).length;
-  const pct = q.length ? Math.round((done / q.length) * 100) : 100;
+  const all = S.cascade_queue || [];
+  const q = all.filter((i) => !isPeer(i));
+  const peerOpen = ['ARANIYOR', 'SORULUYOR'].includes(S.peer_phase);
+  const done = all.filter((i) => ['ONAYLANDI', 'ONAYLANMADI'].includes(i.status)).length;
+  const pct = all.length ? Math.round((done / all.length) * 100) : (peerOpen ? 0 : 100);
   // Tüm kararlar verilince 6. adıma (Bitir ve indir) geçilir; bu panel yalnızca 5. adımda görünür
-  return `<div class="card" style="margin-bottom:14px"><div class="card-head" style="margin-bottom:4px"><div><h3>Bağlı maddeler</h3>
-    <div class="card-sub">Ana madde onaylandı. Önce hangi maddelerin değişmesi gerektiğine bakılır; gerekenler için uyum önerisi hazırlanır.
-      Değiştirerek onayladığınız maddenin kendi bağlı maddeleri de listeye eklenir.</div></div>
-    <strong style="font-size:13px">${done}/${q.length}</strong></div>
+  return `<div class="card" style="margin-bottom:14px"><div class="card-head" style="margin-bottom:4px"><div><h3>${peerOpen ? 'Ana madde onaylandı' : 'Bağlı maddeler'}</h3>
+    <div class="card-sub">${peerOpen
+      ? 'Önce aynı değişikliği alması gerekebilecek eş maddelere bakılır. Eş maddelere karar verdikten sonra, onayladığınız bütün maddelerin bağlı maddeleri listelenir.'
+      : 'Önce hangi maddelerin değişmesi gerektiğine bakılır; gerekenler için uyum önerisi hazırlanır. Değiştirerek onayladığınız maddenin kendi bağlı maddeleri de listeye eklenir.'}</div></div>
+    <strong style="font-size:13px">${done}/${all.length}</strong></div>
     <div class="progress"><div style="width:${pct}%"></div></div>
+    ${peerSectionHTML()}
+    ${!peerOpen && all.some(isPeer) && q.length ? '<div class="peer-head" style="margin-top:12px"><strong>Bağlı maddeler</strong></div>' : ''}
+    ${!peerOpen && !q.length ? '<div class="card-sub" style="margin-top:8px">Onaylanan maddelere atıf yapan, değiştirilebilir bir madde yok.</div>' : ''}
     ${q.map((item, i) => {
       const [label, cls] = queueStatus(item);
       const decidedItem = ['ONAYLANDI', 'ONAYLANMADI'].includes(item.status);
@@ -1078,7 +1151,9 @@ function dominoPanelHTML() {
       const adapting = !decidedItem && (triaging || item.is_adapting || ui.adaptingIds.has(item.madde_id));
       const failed = ui.adaptFailures.has(item.madde_id) && !item.has_draft;
       const depth = Math.max(1, item.depth || 1);
-      const sub = depth > 1 ? `${depth}. seviye · ${esc(parentLabel(item.parent_madde_id))} maddesine bağlı`
+      const sub = item.iliski_tipi === 'SON_KONTROL' ? 'Son kontrolde eklendi'
+        : depth > 1 ? `${depth}. seviye · ${esc(parentLabel(item.parent_madde_id))} maddesine bağlı`
+        : item.parent_madde_id && item.parent_madde_id !== S.primary_madde_id ? `${esc(parentLabel(item.parent_madde_id))} maddesine bağlı (eş madde)`
         : item.otomatik_karar && item.triage_gerekce ? esc(item.triage_gerekce) : '';
       return `<button class="queue-item ${item.madde_id === S.active_madde_id ? 'active' : ''} ${depth > 1 ? 'nested' : ''}" style="--depth:${depth - 1}" data-act="openArticle" data-arg="${esc(item.madde_id)}">
         <span class="queue-num">${i + 1}</span><span class="row-main"><strong>${esc(item.mevzuat_adi)} — ${esc(item.madde_no)}</strong>${sub ? `<small>${sub}</small>` : ''}</span>
@@ -1229,34 +1304,203 @@ async function drawGraph() {
 const FINAL_UYUM = { UYUMLU: ['Üst norma uygun', 'green'], UYARI: ['Uyarı', 'amber'], IHLAL: ['Aykırılık şüphesi', 'red'] };
 function finalReviewIssues(fr) {
   if (!fr) return 0;
-  return (fr.bozuk_atiflar || []).length + (fr.tutarlilik_bulgulari || []).length + (fr.ilgili_maddeler || []).length;
+  // "Kalsın" denen ilgili maddeler artık açık konu sayılmaz (08.12.2026)
+  const openRel = (fr.ilgili_maddeler || []).filter((m) => !S?.review_kept?.[m.madde_id]).length;
+  return (fr.bozuk_atiflar || []).length + (fr.tutarlilik_bulgulari || []).length + openRel;
 }
 function finalReviewHTML(fr) {
   if (!fr) return '';
   const broken = fr.bozuk_atiflar || [], cons = fr.tutarlilik_bulgulari || [], rel = fr.ilgili_maddeler || [], verdicts = fr.madde_degerlendirmeleri || [];
-  const open = (id) => `<button class="btn btn-outline btn-sm" data-act="openArticleAnywhere" data-arg="${esc(id)}">Maddeyi aç</button>`;
-  const row = (title, text, id) => `<div class="fr-item"><div><strong>${esc(title)}</strong><p>${text}</p></div>${id ? open(id) : ''}</div>`;
+  const row = (title, text, actions) => `<div class="fr-item"><div class="fr-body"><strong>${esc(title)}</strong><p>${text}</p></div>${actions || ''}</div>`;
   const llmNote = fr.llm_durumu === 'TAMAM' ? '' : fr.llm_durumu === 'HATA'
     ? '<div class="banner amber" style="margin:0 0 10px">Yapay zekâ denetimi bu sefer yapılamadı (model yanıt vermedi); kural tabanlı denetimler yapıldı. "Kontrolü yenile" ile tekrar deneyebilirsiniz.</div>' : '';
   const sections = [];
   sections.push(`<div class="fr-sec"><h4>Bozuk fıkra / bent atıfları <span class="fr-count ${broken.length ? 'bad' : ''}">${broken.length}</span></h4>${broken.length
-    ? broken.map((b) => row(b.atif_yapan_etiket, `${esc(b.sorun)}<br><small>“${esc(b.alinti)}”</small>`, b.atif_yapan_id)).join('')
+    ? broken.map((b) => row(b.atif_yapan_etiket, `${esc(b.sorun)}<br><small>“${esc(b.alinti)}”</small>`,
+      frActionsHTML(frRegister({ kaynak: 'atif', madde_id: b.atif_yapan_id, etiket: b.atif_yapan_etiket, aciklama: b.sorun }), [b.atif_yapan_id], { open: true }))).join('')
     : '<p class="fr-ok">✓ Kaldırılan ya da numarası kayan fıkra/bende yapılmış atıf yok.</p>'}</div>`);
   if (fr.llm_durumu === 'TAMAM') {
     sections.push(`<div class="fr-sec"><h4>Son metinlerin üst norm denetimi</h4>${verdicts.map((v) => `<div class="fr-item"><div><strong>${esc(v.etiket)}</strong> ${pill(...(FINAL_UYUM[v.kod] || [v.kod, '']))}<p>${esc(v.gerekce)}</p></div></div>`).join('')}</div>`);
     sections.push(`<div class="fr-sec"><h4>Değişen maddelerin birbiriyle tutarlılığı <span class="fr-count ${cons.length ? 'bad' : ''}">${cons.length}</span></h4>${cons.length
-      ? cons.map((c) => row((c.maddeler || []).join(' ↔ '), esc(c.aciklama))).join('')
+      ? `<p class="fr-hint">Bulguyu maddeyi değiştirmeden pakete not olarak ekleyebilir ya da ilgili maddeyi yeniden düzenletebilirsiniz.</p>` + cons.map((c) => {
+        const labels = c.maddeler || [];
+        const i = frRegister({ kaynak: 'tutarlilik', madde_id: (c.madde_idleri || [])[0] || '', etiket: labels.join(' ↔ '), aciklama: c.aciklama });
+        return row(labels.join(' ↔ '), esc(c.aciklama), frActionsHTML(i, c.madde_idleri || [], { labels }));
+      }).join('')
       : `<p class="fr-ok">✓ ${verdicts.length > 1 ? 'Değişen maddeler arasında çelişki bulunmadı.' : 'Tek madde değişti; karşılaştırılacak başka madde yok.'}</p>`}</div>`);
   }
-  sections.push(`<div class="fr-sec"><h4>Atıfı olmayan ama ilgili maddeler <span class="fr-count ${rel.length ? 'bad' : ''}">${rel.length}</span></h4>${rel.length
-    ? rel.map((m) => row(`${m.etiket} — ${m.baslik}`, `${esc(m.gerekce)}<br><small>Benzediği değişiklik: ${esc(m.degisen_etiket)}</small>`, m.madde_id)).join('')
-    : `<p class="fr-ok">✓ ${fr.aday_sayisi ? `Anlamsal aramada ${fr.aday_sayisi} benzer madde incelendi; gözden geçirilmesi gereken çıkmadı.` : 'Atıf grafı dışında benzer madde bulunmadı.'}</p>`}</div>`);
+  const keptIds = Object.keys(S?.review_kept || {});
+  // "Tümünü düzenle": kalsın denmemiş, değiştirilebilir ve bu rapordan sonra düzenlenmemiş maddeler
+  const batchable = rel.filter((m) => !S?.review_kept?.[m.madde_id] && !isLockedId(m.madde_id)
+    && !(S?.full_check_stale && S.package_decisions?.[m.madde_id]?.son_kontrol));
+  ui.relBatch = batchable.map((m) => ({ madde_id: m.madde_id, gerekce: m.gerekce || '', etiket: m.etiket || '', kaynak: 'ilgili' }));
+  const batchBtn = batchable.length > 1 && !(S?.review_queue || []).length
+    ? `<button class="btn btn-primary btn-sm fr-batch" data-act="reviewBatch">Tümünü düzenle (${batchable.length})</button>` : '';
+  sections.push(`<div class="fr-sec"><h4>Atıfı olmayan ama ilgili maddeler <span class="fr-count ${rel.length ? 'bad' : ''}">${rel.length}</span>${batchBtn}</h4>${rel.length
+    ? `<p class="fr-hint">"Maddeyi aç" ile metne bakıp "Değiştir" ya da "Kalsın" diyebilirsiniz.</p>` + rel.map((m) => row(`${m.etiket} — ${m.baslik}`, `${esc(m.gerekce)}<br><small>Benzediği değişiklik: ${esc(m.degisen_etiket)}</small>`,
+      frActionsHTML(frRegister({ kaynak: 'ilgili', madde_id: m.madde_id, etiket: m.etiket, baslik: m.baslik, aciklama: m.gerekce }), [m.madde_id], { open: true, keep: true }))).join('')
+    : `<p class="fr-ok">✓ ${fr.aday_sayisi ? `Anlamsal aramada ${fr.aday_sayisi} benzer madde incelendi; gözden geçirilmesi gereken çıkmadı.` : 'Atıf grafı dışında benzer madde bulunmadı.'}</p>`}
+    ${keptIds.length ? `<p class="fr-hint" style="margin-top:6px">"Kalsın" dediğiniz maddeler (tekrar önerilmez): ${keptIds.map((id) => `${esc(S.review_kept[id].etiket || id)} <a class="text-link" data-act="frUnkeep" data-arg="${esc(id)}">geri al</a>`).join(' · ')}</p>` : ''}</div>`);
+  const staleNote = S?.full_check_stale ? '<div class="banner amber" style="margin:0 0 10px">Bu rapor son düzeltmelerinizden önce hazırlandı. "✓ Düzenlendi" işaretli maddeler değişti; düzenlemeleri bitirince üstteki "Son kontrolü yenile" ile raporu güncelleyin.</div>' : '';
   return `<div class="card fr-card"><div class="card-head"><div><h3>Son kontrol</h3><div class="card-sub">Son metinler yapay zekâ ile yeniden okundu, atıflar kural ile tarandı${fr.sure_sn ? ` · ${String(fr.sure_sn).replace('.', ',')} sn` : ''}</div></div></div>
-    ${llmNote}${fr.genel_degerlendirme ? `<p class="fr-summary">${esc(fr.genel_degerlendirme)}</p>` : ''}${sections.join('')}</div>`;
+    ${staleNote}${llmNote}${fr.genel_degerlendirme ? `<p class="fr-summary">${esc(fr.genel_degerlendirme)}</p>` : ''}${sections.join('')}</div>`;
+}
+
+/* ---- Etkileşimli son kontrol (08.12.2026) ----
+   Her bulguda: "Değişiklik paketine ekle" (madde değişmez, Word çıktısına not düşer),
+   "Maddeyi düzenle" (onay aşamasına dönülür, yalnızca o madde LLM'e yeniden yazdırılır) ve
+   "Maddeyi aç" (ortada tekli önizleme; altında "Değiştir / Kalsın"). Düğmeler bulguyu sıra numarasıyla
+   (ui.frItems) gösterir; liste her rapor çiziminde yeniden kurulur. */
+function frRegister(it) {
+  it.anahtar = `${it.kaynak}|${it.madde_id || it.etiket || ''}|${String(it.aciklama || '').slice(0, 160)}`;
+  ui.frItems.push(it);
+  return ui.frItems.length - 1;
+}
+function frHasNote(it) { return (S?.review_notes || []).some((n) => n.anahtar === it.anahtar); }
+function frActionsHTML(i, ids, opts = {}) {
+  const it = ui.frItems[i];
+  const btns = [];
+  const editable = (ids || []).filter((id) => id && !isLockedId(id));
+  if (opts.keep && it.madde_id && S?.review_kept?.[it.madde_id]) {
+    return `<div class="fr-actions">${pill('Kalsın dendi', '')}<button class="btn btn-ghost btn-sm" data-act="frUnkeep" data-arg="${esc(it.madde_id)}">Geri al</button></div>`;
+  }
+  if (opts.open && it.madde_id) btns.push(`<button class="btn btn-outline btn-sm" data-act="frOpen" data-arg="${i}">Maddeyi aç</button>`);
+  btns.push(frHasNote(it)
+    ? `<button class="btn btn-ghost btn-sm" data-act="frNote" data-arg="${i}" title="Notu paketten çıkar">✓ Pakette · çıkar</button>`
+    : `<button class="btn btn-outline btn-sm" data-act="frNote" data-arg="${i}">Değişiklik paketine ekle</button>`);
+  editable.forEach((id) => {
+    const name = (opts.labels || [])[(ids || []).indexOf(id)] || '';
+    // Bu rapordan sonra son kontrolde düzenlenip onaylanan madde
+    const edited = S?.full_check_stale && S.package_decisions?.[id]?.son_kontrol;
+    if (edited) btns.unshift(pill(editable.length > 1 && name ? `✓ ${name} düzenlendi` : '✓ Düzenlendi', 'green'));
+    const lbl = editable.length > 1 ? `${name || 'Maddeyi'} ${edited ? 'tekrar ' : ''}düzenle` : (edited ? 'Tekrar düzenle' : 'Maddeyi düzenle');
+    btns.push(`<button class="btn btn-primary btn-sm" data-act="frEdit" data-arg="${i}|${esc(id)}">${esc(lbl)}</button>`);
+  });
+  return `<div class="fr-actions">${btns.join('')}</div>`;
+}
+
+function reviewPreviewHTML() {
+  const p = ui.reviewPreview;
+  if (!p) return '';
+  const doc = docIdForMadde(p.madde_id);
+  const full = doc ? ui.docCache[doc.mevzuat_id] : null;
+  if (doc && !full) setTimeout(() => ensureDoc(doc.mevzuat_id), 0);
+  const arts = full ? full.maddeler || [] : [];
+  const m = arts.find((a) => a.madde_id === p.madde_id);
+  const dec = S.package_decisions?.[p.madde_id];
+  const approvedTxt = dec?.decision === 'ONAYLANDI' ? dec.proposed_text : null;
+  const changed = {};
+  Object.values(S.package_decisions || {}).forEach((d) => { if (d.decision === 'ONAYLANDI' && d.madde_id !== p.madde_id && d.proposed_text) changed[d.madde_id] = d.proposed_text; });
+  const focus = m ? `<div class="focus-card left" id="focus-main"><div class="focus-top"><span class="focus-chip">${approvedTxt ? 'Pakette onaylanan hâli' : 'Yürürlükteki hâli'}</span></div>
+    ${m.bolum ? `<div class="pdf-bolum">${esc(m.bolum)}</div>` : ''}<div class="pdf-art-title">${esc(articleTitle(m))}</div>
+    <div class="pdf-art-body">${esc(approvedTxt || m.tam_metin || '')}</div></div>` : '';
+  const body = full
+    ? viewerHTML('main', esc(full.mevzuat_adi), approvedTxt ? pill('Bu pakette değişti', 'green') : '', docPageHTML(full.mevzuat_adi, arts, p.madde_id, focus, { changed }))
+    : '<div class="empty"><span class="spinner"></span><p>Belge yükleniyor...</p></div>';
+  const locked = isLockedId(p.madde_id);
+  return `<div class="card review-preview" id="reviewPreview">
+    <div class="card-head"><div><div class="mini-label">Son kontrol · madde önizleme</div><h3>${esc(p.etiket || p.madde_id)}${p.baslik ? ` — ${esc(p.baslik)}` : ''}</h3>
+      ${p.aciklama ? `<div class="card-sub">${esc(p.aciklama)}</div>` : ''}</div><button class="close" data-act="frClose" title="Önizlemeyi kapat">×</button></div>
+    <div class="single-view">${body}</div>
+    <div class="decision-bar">${locked
+      ? '<div><strong>Bu madde üst normdur</strong><div class="card-sub">Kanun ve YÖK düzenlemeleri değiştirilemez; isterseniz bulguyu pakete not olarak ekleyin.</div></div>'
+      : `<div><strong>Bu madde değiştirilsin mi?</strong><div class="card-sub">"Değiştir" derseniz proje onay aşamasına döner; yalnızca bu madde yapay zekâya yeniden yazdırılır ve sonucu onayınıza sunulur. Onaylarsanız sonuç çıktılara eklenir.</div></div>
+      <div class="actions"><button class="btn btn-outline btn-sm" data-act="frKeep" data-arg="${p.i}">Kalsın</button>
+      <button class="btn btn-primary" data-act="frEdit" data-arg="${p.i}|${esc(p.madde_id)}">Değiştir</button></div>`}</div></div>`;
+}
+
+// Onay aşamasında, açık son kontrol düzeltmesinin üstteki bilgi kartı
+function reviewEditCardHTML(isReviewArticle) {
+  const r = S.review_edit;
+  return `<div class="card review-edit-card"><div><div class="mini-label">Son kontrol düzeltmesi</div>
+    <strong>${esc(r.etiket)}</strong><div class="card-sub">${isReviewArticle
+      ? 'Proje onay aşamasına döndü. Yalnızca bu madde yeniden yazıldı; yeni taslağı onaylarsanız ikinci değişiklik kaydedilir, onaylamazsanız önceki hâli kalır.'
+      : 'Bu maddenin düzeltmesi onayınızı bekliyor.'}</div>
+    ${reviewQueueNoteHTML()}</div>
+    <div class="actions">${(S.review_queue || []).length ? '<button class="btn btn-ghost btn-sm" data-act="reviewBatchCancel">Kalanları iptal et</button>' : ''}
+    ${isReviewArticle ? '' : `<button class="btn btn-primary btn-sm" data-act="openArticle" data-arg="${esc(r.madde_id)}">Maddeye dön</button>`}</div></div>`;
+}
+function reviewQueueNoteHTML() {
+  const q = S.review_queue || [];
+  if (!q.length) return '';
+  const ready = new Set(S.review_prefetched || []), running = new Set(S.review_prefetching || []);
+  const tag = (x) => ready.has(x.madde_id) ? ' <span class="prefetch-tag ready">hazır ✓</span>'
+    : running.has(x.madde_id) ? ' <span class="prefetch-tag">arka planda yazılıyor…</span>' : '';
+  return `<div class="card-sub" style="margin-top:4px"><strong>Toplu düzenleme:</strong> siz bu maddeye karar verirken sıradakiler arka planda yazılır; karar verince sıradaki madde kendiliğinden açılır. Sırada ${q.length} madde var: ${q.map((x) => esc(x.etiket || x.madde_id) + tag(x)).join(', ')}.</div>`;
+}
+function reviewDecisionBarHTML() {
+  const r = S.review_edit;
+  const curVer = S.comparison_view?.current_version || {};
+  const redWall = curVer.conflict_level === 'BLOKLAYICI_KIRMIZI_DUVAR';
+  const sub = !r.draft_ready
+    ? 'Düzeltme taslağı henüz yok. Yeni taslak isteyebilir ya da önceki hâlinde bırakabilirsiniz.'
+    : redWall
+      ? `Yeni taslak üst norm denetiminde Kırmızı Duvar'a takıldı${curVer.ihlal_edilen_ust_norm_id ? ` (${esc(curVer.ihlal_edilen_ust_norm_id)})` : ''}; onaylanamaz. Metni elle düzeltin, yeni taslak isteyin ya da önceki hâli kalsın deyin.`
+      : `Onaylarsanız bu metin pakete yazılır${r.had_decision ? ' ve ilk değişikliğin yerini alır' : ''}. Onaylamazsanız ${r.had_decision ? 'ilk değişiklik' : 'yürürlükteki metin'} kalır.`;
+  return `<div class="decision-bar"><div><strong>Son kontrol düzeltmesi için kararınız</strong><div class="card-sub">${sub}</div></div>
+    <div class="actions"><button class="btn btn-danger-outline btn-sm" data-act="reviewDecide" data-arg="0">Önceki hâli kalsın</button>
+    <button class="btn btn-success" data-act="reviewDecide" data-arg="1" ${r.draft_ready && !redWall ? '' : 'disabled'}>✓ Düzeltmeyi onayla</button></div></div>
+    <div class="review-redraft"><label for="reviewNote">Taslakta neyi değiştirelim? <span>Yorumunuz mevcut taslağın üzerine uygulanır; boş bırakırsanız taslak aynı konu için yeniden yazılır.</span></label>
+      <div class="review-redraft-row"><textarea id="reviewNote" class="input" rows="2" placeholder="Örn. 2. fıkraya dokunma, yalnızca eşiği 2,50 yap; &quot;sınamalı&quot; ifadesini koru.">${esc(ui.reviewNote || '')}</textarea>
+      <button class="btn btn-primary btn-sm" data-act="reviewRedraft">↻ Yeni taslak iste</button></div></div>`;
+}
+
+async function reviewEdit(it, id) {
+  const res = await busy('Düzeltme taslağı hazırlanıyor...', 'Proje onay aşamasına döndü; yalnızca bu madde yeniden yazılıyor ve üst norm denetiminden geçiriliyor',
+    () => api('/api/review_edit', { madde_id: id, gerekce: it.aciklama || '', kaynak: it.kaynak || '', talimat: it.talimat || '' }));
+  if (!res) { ui.reviewBatchActive = false; return; }  // hata: toplu düzenleme duraklar ("Devam et" ile sürer)
+  ui.reviewPreview = null; ui.manual = false; ui.dismissedBanner = null;
+  S = res; navigate('editor'); render(); window.scrollTo(0, 0);
+  maybePrefetchReview();
+}
+// Toplu düzenleme: kullanıcı açık maddeye karar verirken sıradaki maddelerin taslakları arka planda
+// (bekleme ekranı olmadan) tek tek önceden yazılır. Yorumla yeni taslak isteği bununla aynı anda çalışır.
+function maybePrefetchReview() {
+  if (!ui.reviewBatchActive || ui.reviewPrefetching || !S) return;
+  if (ui.reviewPrefetchPauseUntil && Date.now() < ui.reviewPrefetchPauseUntil) return;
+  const done = new Set([...(S.review_prefetched || []), ...(S.review_prefetching || [])]);
+  const active = S.review_edit && S.review_edit.madde_id;
+  // Sunucuyla aynı kural: açık düzeltme yokken sıranın ilk maddesini ön plan açar
+  const candidates = (S.review_queue || []).slice(S.review_edit ? 0 : 1);
+  if (!candidates.some((q) => !done.has(q.madde_id) && q.madde_id !== active)) return;
+  ui.reviewPrefetching = true;
+  (async () => {
+    let ok = false;
+    try {
+      const data = await api('/api/review_prefetch', {});
+      // Yalnızca önbellek alanları alınır: ön planda süren bir işlemin durumunun üzerine yazılmaz
+      if (data && S) { S.review_prefetched = data.review_prefetched || []; S.review_prefetching = data.review_prefetching || []; render(); }
+      ok = true;
+    } catch (_) {
+      ui.reviewPrefetchPauseUntil = Date.now() + 15000;  // sessizce durur; madde açılınca normal yoldan yazılır
+    } finally { ui.reviewPrefetching = false; }
+    if (ok) maybePrefetchReview();
+  })();
+}
+// Toplu düzenleme: açık düzeltme yokken ve bütün kararlar verilmişken sıradaki madde açılır
+function maybeNextReview() {
+  if (!ui.reviewBatchActive || ui.reviewStarting || !S || S.review_edit || !S.all_cascade_completed) return;
+  if (!(S.review_queue || []).length) { ui.reviewBatchActive = false; return; }
+  ui.reviewStarting = true;
+  setTimeout(async () => {
+    const next = (S.review_queue || [])[0];
+    try { if (next) await reviewEdit({ aciklama: next.gerekce, kaynak: next.kaynak }, next.madde_id); } finally { ui.reviewStarting = false; }
+  }, 0);
+}
+async function reviewDecide(accept) {
+  const res = await busy(accept ? 'Düzeltme onaylanıyor...' : 'Önceki hâline dönülüyor...', '', () => api('/api/review_decision', { accept }));
+  if (!res) return;
+  ui.manual = false; ui.dismissedBanner = null;
+  applyState(res);
+  window.scrollTo(0, 0);
+  // Son kontrol kendiliğinden yenilenmez: kullanıcı düzenlemeleri bitirip "Son kontrolü yenile"ye basar
+  if ((res.review_queue || []).length) { maybeNextReview(); return; }
+  if (accept) toast(res.full_check_stale ? 'Düzeltme kaydedildi. Düzenlemeleri bitirince "Son kontrolü yenile"ye basın.' : 'Düzeltme kaydedildi.', 'success');
 }
 
 /* ---- Son kontrol raporu (proje ekranının 6. adımında gösterilir) ---- */
 function checkReportHTML(r) {
+  ui.frItems = [];
   const warnings = r.cross_check_warnings || [];
   const items = r.comparison_items || [];
   const docs = r.modified_documents_preview || [];
@@ -1265,7 +1509,7 @@ function checkReportHTML(r) {
   let body = '';
   if (ui.checkTab === 'cross') {
     body = `${warnings.length ? warnings.map((w) => `<div class="banner amber"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><h4>${esc(w.alt_mevzuat_adi)} — ${esc(w.alt_madde_no)}</h4>${w.uyari_tipi === 'ONAYLANMAYAN_ALT_MADDE' ? (w.otomatik ? `Ön değerlendirmede değişiklik gerekmediği için mevcut metin otomatik korundu${w.gerekce ? `: ${esc(w.gerekce)}` : '.'}` : 'Bu maddede mevcut metni korudunuz; ana değişiklikle çelişmediğinden emin olun.') : 'Bu madde henüz ana değişikliğe göre gözden geçirilmedi.'}</div>
-      <button class="btn btn-outline btn-sm" data-act="openArticleAnywhere" data-arg="${esc(w.alt_madde_id)}">Maddeyi aç</button></div></div>`).join('') : '<div class="banner green">✓ Bağlı maddelerde eksik kalan bir şey görünmüyor.</div>'}
+      ${frActionsHTML(frRegister({ kaynak: 'bagli', madde_id: w.alt_madde_id, etiket: shortDoc(`${w.alt_mevzuat_adi} ${w.alt_madde_no}`), aciklama: w.aciklama || '' }), [w.alt_madde_id], { open: true })}</div></div>`).join('') : '<div class="banner green">✓ Bağlı maddelerde eksik kalan bir şey görünmüyor.</div>'}
       ${finalReviewHTML(r.final_review)}
       <div class="section-title" style="margin-top:8px"><h2>Değişiklikleriniz</h2></div>
       ${items.map((it) => `<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="mini-label">${esc(it.mevzuat_adi)}</div><h3>${esc(it.madde_no)} — ${esc(it.madde_basligi)}</h3></div>
@@ -1342,6 +1586,70 @@ function donutSVG(parts, total) {
     <text x="${C}" y="${C + 20}" text-anchor="middle" font-size="11" fill="#7b828c">proje</text></svg>`;
 }
 
+/* ---- Model Ayarları (yalnızca yönetici): model, düşünme, eş madde, domino, sohbet, bağlantı ayarları ---- */
+async function loadLlmSettings() {
+  ui.llmLoading = true;
+  try { ui.llmSettings = await api('/api/admin/model_settings'); ui.llmError = ''; } catch (err) { ui.llmError = err.message; }
+  ui.llmLoading = false;
+  if (ui.page === 'llm') render();
+}
+function llmSettingItem(key) {
+  for (const g of ui.llmSettings?.groups || []) { const it = g.settings.find((x) => x.key === key); if (it) return it; }
+  return null;
+}
+async function saveLlmSetting(key, value) {
+  if (ui.llmSaving) return;
+  const it = llmSettingItem(key);
+  ui.llmSaving = true;
+  try {
+    ui.llmSettings = await api('/api/admin/model_settings', { key, value });
+
+    toast(value === null ? `${it?.label || key}: varsayılana döndü` : `${it?.label || key}: kaydedildi`);
+  } catch (err) { toast(err.message, 'error'); }
+  ui.llmSaving = false;
+  if (ui.page === 'llm') render();
+}
+async function resetLlmSettings() {
+  if (!(await confirmBox('Bütün ayarlar varsayılana dönsün mü?', 'Panelden yapılan bütün değişiklikler silinir; .env dosyasındaki ve koddaki varsayılan değerler geçerli olur.', 'Varsayılana döndür'))) return;
+  try { ui.llmSettings = await api('/api/admin/model_settings/reset', {}); toast('Bütün ayarlar varsayılana döndü'); } catch (err) { toast(err.message, 'error'); }
+  if (ui.page === 'llm') render();
+}
+function llmFmt(it, v) { return `${v}${it.unit ? ' ' + it.unit : ''}`; }
+function llmControlHTML(it) {
+  const dis = ui.llmSaving ? 'disabled' : '';
+  if (it.type === 'bool') {
+    return `<button class="switch ${it.value ? 'on' : ''}" role="switch" aria-checked="${it.value}" aria-label="${esc(it.label)}" data-act="llmToggle" data-arg="${esc(it.key)}" ${dis}><i></i></button>`;
+  }
+  if (it.type === 'select') {
+    return `<select class="input llm-select" data-llm-key="${esc(it.key)}" ${dis}>${it.options.map((o) => `<option value="${esc(o.value)}" ${o.value === it.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
+  }
+  return `<div class="llm-range"><input type="range" min="${it.min}" max="${it.max}" step="${it.step || 1}" value="${it.value}" data-llm-key="${esc(it.key)}" aria-label="${esc(it.label)}" ${dis}>
+    <b id="llmVal-${esc(it.key)}">${esc(llmFmt(it, it.value))}</b></div>
+    <div class="llm-range-ends"><span>${esc(llmFmt(it, it.min))}</span><span>${esc(llmFmt(it, it.max))}</span></div>`;
+}
+function renderLlmSettings(v) {
+  if (!isAdmin()) { navigate('chat'); return; }
+  const d = ui.llmSettings;
+  if (!d) {
+    if (!ui.llmLoading) loadLlmSettings();
+    v.innerHTML = ui.llmError
+      ? `<div class="card empty"><h3>Ayarlar yüklenemedi</h3><p>${esc(ui.llmError)}</p><button class="btn btn-primary" data-act="llmReload">Tekrar dene</button></div>`
+      : '<div class="empty"><span class="spinner"></span><p>Ayarlar yükleniyor...</p></div>';
+    return;
+  }
+  const defLabel = (it) => it.type === 'bool' ? (it.default_value ? 'açık' : 'kapalı')
+    : it.type === 'select' ? (it.options.find((o) => o.value === it.default_value)?.value || it.default_value) : llmFmt(it, it.default_value);
+  v.innerHTML = `
+  <div class="page-head"><div><h1>Model Ayarları</h1><p>Dil modelinin ve yapay zekâ adımlarının nasıl çalışacağını buradan ayarlayın. Değişiklikler kaydedildiği anda,
+    bir sonraki istekten itibaren bütün kullanıcılar için geçerli olur; sunucuyu yeniden başlatmak gerekmez. Yalnızca yönetici hesapları görebilir.</p></div>
+    <button class="btn btn-secondary" data-act="llmResetAll">Tümünü varsayılana döndür</button></div>
+  ${d.groups.map((g) => `<div class="admin-card llm-group"><h3>${esc(g.title)}</h3>
+    ${g.settings.map((it) => `<div class="llm-row">
+      <div class="llm-text"><b>${esc(it.label)}</b><p>${esc(it.desc)}</p>
+        <small>Varsayılan: ${esc(defLabel(it))}${it.changed ? ` · <a class="text-link" data-act="llmDefault" data-arg="${esc(it.key)}">varsayılana dön</a>` : ''}</small></div>
+      <div class="llm-control">${llmControlHTML(it)}</div></div>`).join('')}</div>`).join('')}`;
+}
+
 function renderAdmin(v) {
   if (!isAdmin()) { navigate('chat'); return; }
   const d = ui.admin;
@@ -1394,7 +1702,7 @@ function renderAdmin(v) {
     <table class="admin-table"><thead><tr><th>Ad / e-posta</th><th>Yetki</th><th style="text-align:right">Proje</th><th>Aşamalar</th><th style="text-align:right">Sohbet</th><th>Son giriş</th><th>Kayıt</th></tr></thead><tbody>${users}</tbody></table></div>
   <div class="admin-row">
     <div class="admin-card"><h3>Teknik bilgiler</h3><div class="kv">
-      <span>Dil modeli</span><b>${esc(sys.model_llm)}</b>
+      <span>Dil modeli</span><b>${esc(sys.model_llm)} · <a class="text-link" href="#/llm">Model Ayarları →</a></b>
       <span>Gömme modeli</span><b>${esc(sys.model_embedding)}</b>
       <span>Sıralama modeli</span><b>${esc(sys.model_reranker)}</b>
       <span>Belge seviyeleri</span><b>${esc(levels)}</b>
@@ -1492,7 +1800,11 @@ async function decide(decision) {
 
 async function openArticleAnywhere(maddeId) {
   const res = await busy('Madde açılıyor...', '', () => api('/api/open_article', { madde_id: maddeId }));
-  if (res) { ui.manual = false; ui.quote = ''; S = res; navigate('editor'); render(); maybeRunCascade(); }
+  if (res) {
+    ui.manual = false; ui.quote = ''; S = res;
+    if (activeQueueItem()?.status === 'ONERI') ui.scrollTarget = '#peerView';
+    navigate('editor'); render(); maybeRunCascade();
+  }
 }
 
 /* Bağlı maddeler için arka planda uyum taslağı üretimi.
@@ -1502,7 +1814,14 @@ async function openArticleAnywhere(maddeId) {
      (AbortController); sunucu da gelen sonucu karar verilmiş madde için yok sayar. */
 const CASCADE_CONCURRENCY = 2;
 function maybeRunCascade() {
+  maybePrefetchReview();
   if (!S || !S.primary_approved) return;
+  maybeNextReview();
+  // 0) Eş madde taraması: ana madde onaylanınca, bağlı maddelerden önce aynı değişikliği alması gereken maddeler aranır
+  if (S.peer_phase === 'ARANIYOR') {
+    if (!ui.peerSearching && !S.peer_searching && !ui.peerSearchFailed) runPeerSearch();
+    return;
+  }
   // 1) Hızlı ön eleme: bekleyen maddeler için tek çağrıda "değişiklik gerekiyor mu?" sorulur
   const untriaged = (S.cascade_queue || []).filter(needsTriage);
   if (untriaged.length && !ui.triageFailed) {
@@ -1514,9 +1833,34 @@ function maybeRunCascade() {
   (S.cascade_queue || [])
     .filter((i) => !i.has_draft && !i.is_adapting && !ui.adaptingIds.has(i.madde_id) && !ui.adaptFailures.has(i.madde_id)
       && (i.triage === 'GEREKLI' || (ui.triageFailed && i.triage == null))
-      && !['ONAYLANDI', 'ONAYLANMADI'].includes(i.status))
+      && !['ONAYLANDI', 'ONAYLANMADI', 'ONERI'].includes(i.status))
     .slice(0, slots)
     .forEach(runCascadeAdaptation);
+}
+
+async function runPeerSearch() {
+  ui.peerSearching = true;
+  if (ui.page === 'editor') render();
+  try {
+    const data = await api('/api/peer_search', {});
+    if (data) S = data;
+  } catch (err) {
+    if (err.message !== 'Oturum kapandı.') { ui.peerSearchFailed = true; toast(`Eş madde taraması yapılamadı: ${err.message}`, 'error'); }
+  } finally {
+    ui.peerSearching = false;
+  }
+  if (ME) { if (['editor', 'projects'].includes(ui.page)) render(); maybeRunCascade(); }
+}
+
+async function peerDecide(id, accept) {
+  if (ui.peerDeciding) return;
+  ui.peerDeciding = true; render();
+  try {
+    const data = await api('/api/peer_decision', { madde_id: id, accept });
+    if (data) S = data;
+  } catch (err) { toast(err.message, 'error'); }
+  ui.peerDeciding = false;
+  if (ME) { if (['editor', 'projects'].includes(ui.page)) render(); maybeRunCascade(); }
 }
 
 async function runTriage() {
@@ -1562,6 +1906,12 @@ const ACTIONS = {
   go: (page) => navigate(page),
   reload: () => location.reload(),
   adminRefresh: () => { ui.admin = null; ui.adminError = ''; render(); },
+  peerYes: (id) => peerDecide(id, true),
+  peerNo: (id) => peerDecide(id, false),
+  llmToggle: (key) => { const it = llmSettingItem(key); if (it) saveLlmSetting(key, !it.value); },
+  llmDefault: (key) => saveLlmSetting(key, null),
+  llmReload: () => { ui.llmSettings = null; ui.llmError = ''; render(); },
+  llmResetAll: () => resetLlmSettings(),
   closeModal: () => closeModal(),
   modalBackdrop: (_, el, e) => { if (e.target === el) { if (confirmResolver) { const r = confirmResolver; confirmResolver = null; r(false); } else closeModal(); } },
   confirmYes: () => { if (confirmResolver) { const r = confirmResolver; confirmResolver = null; r(true); } },
@@ -1580,11 +1930,11 @@ const ACTIONS = {
   newWork: async () => {
     // Açık proje kendi klasöründe kayıtlı; yeni proje her zaman yeni bir kimlikle açılır
     const res = await busy('Yeni proje açılıyor...', '', () => api('/api/projects/new', {}));
-    if (res) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null }); ui.adaptFailures.clear(); ui.triageFailed = false; S = res; navigate('editor'); render(); }
+    if (res) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null, reviewPreview: null }); ui.adaptFailures.clear(); ui.triageFailed = false; S = res; navigate('editor'); render(); }
   },
   openProject: async (id) => {
     const r = await busy('Proje açılıyor...', 'Değişiklikler ve kararlar yükleniyor', () => api('/api/projects/open', { project_id: id }));
-    if (r) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null }); ui.adaptFailures.clear(); ui.triageFailed = false; S = r; navigate('editor'); render(); maybeRunCascade(); }
+    if (r) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null, reviewPreview: null }); ui.adaptFailures.clear(); ui.triageFailed = false; S = r; navigate('editor'); render(); maybeRunCascade(); }
   },
   renameProject: (id) => {
     const pr = (S.projects || []).find((x) => x.project_id === id);
@@ -1651,6 +2001,64 @@ const ACTIONS = {
     if (r) { if (r.last_turn?.turn_action !== 'RED_WALL_BLOCKED') ui.manual = false; ui.dismissedBanner = null; applyState(r); }
   },
   decide: (d) => decide(d),
+  frNote: async (i) => {
+    const it = ui.frItems[Number(i)];
+    if (!it) return;
+    const res = await busy('Kaydediliyor...', '', () => api('/api/review_note', { anahtar: it.anahtar, aciklama: it.aciklama, etiket: it.etiket, madde_id: it.madde_id || '', kaynak: it.kaynak, remove: frHasNote(it) }));
+    if (res) { S = res; render(); toast(res.last_turn?.status_message || 'Kaydedildi.', 'success'); }
+  },
+  noteRemove: async (i) => {
+    const n = (S.review_notes || [])[Number(i)];
+    if (!n) return;
+    const res = await busy('Kaydediliyor...', '', () => api('/api/review_note', { anahtar: n.anahtar, remove: true }));
+    if (res) { S = res; render(); }
+  },
+  frOpen: (i) => {
+    const it = ui.frItems[Number(i)];
+    if (!it || !it.madde_id) return;
+    ui.reviewPreview = { ...it, i: Number(i) };
+    ui.scrollTarget = '#reviewPreview';
+    render();
+  },
+  frClose: () => { ui.reviewPreview = null; render(); },
+  frKeep: async (i) => {
+    const it = ui.frItems[Number(i)];
+    if (!it) return;
+    const res = await busy('Kaydediliyor...', '', () => api('/api/review_keep', { madde_id: it.madde_id, etiket: it.etiket || '', gerekce: it.aciklama || '' }));
+    if (res) { ui.reviewPreview = null; S = res; render(); toast('Madde değiştirilmeyecek.', 'success'); }
+  },
+  frUnkeep: async (id) => {
+    const res = await busy('Kaydediliyor...', '', () => api('/api/review_keep', { madde_id: id, undo: true }));
+    if (res) { S = res; render(); }
+  },
+  frEdit: (arg) => {
+    const [i, id] = String(arg).split('|');
+    const it = ui.frItems[Number(i)];
+    if (it && id) reviewEdit(it, id);
+  },
+  reviewRedraft: async () => {
+    const r = S.review_edit;
+    if (!r) return;
+    const note = ($('#reviewNote')?.value || '').trim();
+    ui.reviewNote = note;
+    await reviewEdit({ aciklama: r.gerekce, kaynak: r.kaynak, talimat: note }, r.madde_id);
+    if (S.review_edit?.madde_id === r.madde_id && S.last_turn?.turn_action === 'REVIEW_DRAFT_READY') { ui.reviewNote = ''; render(); }
+  },
+  reviewDecide: (a) => reviewDecide(a === '1'),
+  reviewBatch: async () => {
+    const items = ui.relBatch || [];
+    if (!items.length) return;
+    const yes = await confirmBox('Tümü düzenlensin mi?', `${items.length} madde sırayla yapay zekâya yeniden yazdırılacak. Her taslak için ayrı ayrı "Onayla" ya da "Önceki hâli kalsın" diyeceksiniz; istediğiniz an kalanları iptal edebilirsiniz.`, 'Başlat');
+    if (!yes) return;
+    const res = await busy('Sıra hazırlanıyor...', '', () => api('/api/review_batch', { items }));
+    if (!res) return;
+    S = res; ui.reviewPreview = null; ui.reviewBatchActive = true; ui.reviewPrefetchPauseUntil = 0; render(); maybeNextReview(); maybePrefetchReview();
+  },
+  reviewNext: () => { ui.reviewBatchActive = true; ui.reviewPrefetchPauseUntil = 0; maybeNextReview(); maybePrefetchReview(); },
+  reviewBatchCancel: async () => {
+    const res = await busy('İptal ediliyor...', '', () => api('/api/review_batch', { items: [] }));
+    if (res) { ui.reviewBatchActive = false; S = res; render(); toast('Toplu düzenleme iptal edildi.', 'success'); }
+  },
   retryAdapt: (id) => { ui.adaptFailures.delete(id); maybeRunCascade(); },
   forceAdapt: async (id) => {
     const res = await busy('Madde açılıyor...', '', () => api('/api/cascade_force_adapt', { madde_id: id }));
@@ -1670,7 +2078,7 @@ const ACTIONS = {
     const r = await busy('Son kontrol yapılıyor...', 'Son metinler üst normlarla ve birbirleriyle karşılaştırılıyor, atıflar taranıyor', () => api('/api/full_legislation_check', {}));
     if (r) { ui.checkTab = 'cross'; S = r; navigate('editor'); render(); toast('Kontrol tamamlandı.', 'success'); }
   },
-  checkTab: (t) => { ui.checkTab = t; render(); },
+  checkTab: (t) => { ui.checkTab = t; ui.reviewPreview = null; render(); },
   approveGm: async (mevzuatId) => {
     const body = { mevzuat_id: mevzuatId, gecici_madde_no: $('#gmNo').value, gecici_madde_text: $('#gmText').value, rationale: $('#gmRationale').value };
     if (!body.gecici_madde_text.trim()) { toast('Geçici madde metni boş olamaz.', 'error'); return; }
@@ -1728,6 +2136,12 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('input', (e) => {
   const id = e.target.id;
+  if (e.target.dataset.llmKey && e.target.type === 'range') {
+    const it = llmSettingItem(e.target.dataset.llmKey);
+    const out = document.getElementById(`llmVal-${e.target.dataset.llmKey}`);
+    if (it && out) out.textContent = llmFmt(it, e.target.value);
+    return;
+  }
   if (id === 'cmdInput') ui.cmd = e.target.value;
   else if (id === 'chatInput') ui.chat.draft = e.target.value;
   else if (id === 'articleSearch') { ui.articleSearch = e.target.value; const list = $('#articleList'); if (list) list.innerHTML = articleListHTML(S.selected_document_view?.maddeler || [], S.preselected_madde_id); }
@@ -1736,9 +2150,15 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'libLevel') { ui.libLevel = e.target.value; $('#libRows').innerHTML = libRowsHTML(); }
+  else if (e.target.dataset.llmKey) {
+    // Model Ayarları: kaydırma çubuğu bırakıldığında / listeden seçim yapıldığında kaydedilir
+    const it = llmSettingItem(e.target.dataset.llmKey);
+    if (it) saveLlmSetting(it.key, it.type === 'int' ? Number(e.target.value) : e.target.value);
+  }
 });
 document.addEventListener('keydown', (e) => {
   if (e.target.id === 'cmdInput' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); runPrompt(e.target.value); }
+  if (e.target.id === 'reviewNote' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ACTIONS.reviewRedraft(); }
   if (e.target.id === 'chatInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); chatSend(e.target.value); }
   if (e.target.id === 'renameInput' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ACTIONS.saveRename(e.target.closest('.modal')?.querySelector('[data-act="saveRename"]')?.dataset.arg); }
   if (e.key === 'Escape' && $('#modalRoot').innerHTML) { if (confirmResolver) { const r = confirmResolver; confirmResolver = null; r(false); } else closeModal(); }

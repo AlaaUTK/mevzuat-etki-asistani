@@ -6,6 +6,9 @@ Domino Uyumlaştırma Kuyruğu Yöneticisi (src/agents/session_state.py).
 
 from __future__ import annotations
 
+import copy
+import os
+
 import logging
 
 from datetime import datetime
@@ -56,8 +59,10 @@ class CascadeQueueItem(BaseModel):
     madde_no: str
     iliski_tipi: str
     parent_madde_id: str
-    status: str = Field(default="BEKLIYOR")  # BEKLIYOR | DUZENLENIYOR | ONAYLANDI | ONAYLANMADI
+    # BEKLIYOR | DUZENLENIYOR | ONAYLANDI | ONAYLANMADI | ONERI (eş madde: kullanıcının "değiştirelim mi?" cevabı bekleniyor)
+    status: str = Field(default="BEKLIYOR")
     # Çok seviyeli domino: 1 = ana maddeye doğrudan bağlı, 2 = bağlı maddenin bağlı maddesi, ...
+    # Eş maddeler (iliski_tipi=ES_MADDE) ana maddeyle aynı seviyededir: depth=0.
     depth: int = Field(default=1)
     # Hızlı ön eleme sonucu: None (henüz bakılmadı) | GEREKLI | GEREKSIZ
     triage: Optional[str] = Field(default=None)
@@ -68,8 +73,29 @@ class CascadeQueueItem(BaseModel):
 
 # Domino zincirinde inilecek en fazla seviye. ODTÜ zincirleri en fazla 2-3 seviye; sınır,
 # döngülü ya da çok dallı bir atıf ağında kuyruğun kontrolsüz büyümesini önler.
-MAX_CASCADE_DEPTH = 3
+MAX_CASCADE_DEPTH = 3  # üst sınır; geçerli değer Model Ayarları > cascade_max_depth (1-3)
+
+
+def max_cascade_depth() -> int:
+    from src.agents import model_settings  # döngüsel içe aktarmayı önlemek için geç yükleme
+
+    return max(1, min(MAX_CASCADE_DEPTH, int(model_settings.get("cascade_max_depth"))))
 DECIDED_STATUSES = ("ONAYLANDI", "ONAYLANMADI")
+ES_MADDE = "ES_MADDE"
+# 08.12.2026: son kontrolde bulunup kullanıcının "Maddeyi düzenle / Değiştir" dediği, kuyrukta olmayan madde
+SON_KONTROL = "SON_KONTROL"
+# Eş madde aşaması: YOK (henüz ana madde onaylanmadı) → ARANIYOR (aday taraması sürüyor) →
+# SORULUYOR (önerilere karar bekleniyor) → BITTI (bağlı maddeler kuyruğu kuruldu)
+PEER_ACTIVE_PHASES = ("ARANIYOR", "SORULUYOR")
+
+
+def peer_search_enabled() -> bool:
+    from src.agents import model_settings  # döngüsel içe aktarmayı önlemek için geç yükleme
+
+    # Domino davranışını sınayan eski testler eş madde aşamasını MEVZUAT_ES_MADDE=0 ile kapatır
+    if os.getenv("MEVZUAT_ES_MADDE") == "0":
+        return False
+    return bool(model_settings.get("es_madde_enabled"))
 
 
 def _graph_dependents_index() -> Dict[str, List[Dict[str, str]]]:
@@ -137,6 +163,8 @@ class DraftSessionManager:
         # Domino uyumlaştırma kuyruğu (etkilenen alt maddeler)
         self.cascade_queue: List[CascadeQueueItem] = []
         self.cascade_active_pos: int = -1
+        # Eş madde aşaması (bkz. PEER_ACTIVE_PHASES)
+        self.peer_phase: str = "YOK"
 
         # H19: bu çalışmanın Word/PDF dosya adlarına eklenen etiket (çalışmalar birbirini ezmez)
         self.export_tag: str = new_export_tag()
@@ -145,10 +173,27 @@ class DraftSessionManager:
         # olduğu için farklı adla kaydedildiyse beklenen ad -> gerçek ad.
         self.exports_dirty: bool = False
         self.export_aliases: Dict[str, str] = {}
+        # 08.12.2026: etkileşimli son kontrol.
+        # review_notes: "Değişiklik paketine ekle" ile Word çıktısına not olarak düşen bulgular.
+        # review_kept: son kontrolde "Kalsın" denen (ya da düzeltme taslağı reddedilen) maddeler.
+        # review_edit: açık son kontrol düzeltmesi (reddedilirse geri dönülecek önceki durumla birlikte).
+        self.review_notes: List[Dict[str, Any]] = []
+        self.review_kept: Dict[str, Dict[str, Any]] = {}
+        self.review_edit: Optional[Dict[str, Any]] = None
+        self.full_check_stale: bool = False
+        # Toplu düzenleme ("Tümünü düzenle"): sırayla yeniden yazılacak maddeler [{madde_id, gerekce, kaynak, etiket}]
+        self.review_queue: List[Dict[str, Any]] = []
+        # Sıradaki maddeler için arka planda önceden yazılmış taslaklar (madde_id -> önbellek kaydı)
+        self.review_prefetch: Dict[str, Dict[str, Any]] = {}
 
     def invalidate_full_check(self) -> None:
         """Çalışma değişince eski "Bütün Mevzuat Kontrolü" raporu geçersizdir; kullanıcı kontrolü yeniden yapar."""
+        # 08.12.2026: son kontrol düzeltmesi onaylandıktan sonra eski rapor "güncel değil" işaretiyle ekranda
+        # kalır (kullanıcı diğer bulgulara devam eder); "Son kontrolü yenile"ye basana kadar silinmez.
+        if self.full_check_stale and self.full_check_report is not None:
+            return
         self.full_check_report = None
+        self.full_check_stale = False
 
     def export_filename(self, base: str, suffix: str) -> str:
         return tagged_name(base, self.export_tag, suffix)
@@ -171,7 +216,14 @@ class DraftSessionManager:
         self.primary_approved = False
         self.cascade_queue.clear()
         self.cascade_active_pos = -1
+        self.peer_phase = "YOK"
         self.export_tag = new_export_tag()
+        self.review_notes = []
+        self.review_kept = {}
+        self.review_edit = None
+        self.full_check_stale = False
+        self.review_queue = []
+        self.review_prefetch = {}
         self.exports_dirty = False
         self.export_aliases = {}
 
@@ -500,14 +552,147 @@ class DraftSessionManager:
                     parent_madde_id=parent_id,
                 )
             )
-        first_ids = {i.madde_id for i in first_level}
-        deeper = [i for i in self.cascade_queue if i.depth > 1 and i.madde_id not in first_ids]
-        self.cascade_queue = first_level
+        peers = [i for i in self.cascade_queue if i.iliski_tipi == ES_MADDE]
+        peer_ids = {i.madde_id for i in peers}
+        first_level = [i for i in first_level if i.madde_id not in peer_ids]
+        first_ids = {i.madde_id for i in first_level} | peer_ids
+        # Eş maddelere ve onların bağlı maddelerine ait kayıtlar korunur
+        deeper = [
+            i for i in self.cascade_queue
+            if i.madde_id not in first_ids and (i.depth > 1 or i.parent_madde_id in peer_ids)
+        ]
+        # Son kontrolde eklenen maddeler (ve onların bağlı maddeleri) yeniden kurulumda kaybolmaz
+        review_items = [i for i in self.cascade_queue if i.iliski_tipi == SON_KONTROL and i.madde_id not in first_ids]
+        self.cascade_queue = peers + first_level + review_items
         # Alt seviyeler, ebeveynlerinin hemen arkasına (ağaç sırasıyla) yeniden yerleştirilir
         for item in deeper:
             if any(q.madde_id == item.parent_madde_id for q in self.cascade_queue):
                 self._insert_under_parent(item)
         self._renumber_queue()
+        return self.cascade_queue
+
+    # ---- Eş maddeler (atıfı olmayan ama aynı değişikliği alması gereken maddeler) ----
+
+    def peer_items(self) -> List[CascadeQueueItem]:
+        return [q for q in self.cascade_queue if q.iliski_tipi == ES_MADDE]
+
+    def add_peer_suggestions(self, suggestions: List[Dict[str, Any]]) -> List[CascadeQueueItem]:
+        """
+        Eş madde önerilerini kuyruğun başına "ONERI" durumunda ekler (taslak yazılmaz; kullanıcı
+        "evet" derse yazılır). Öneri yoksa aşama hemen biter ve bağlı maddeler kuyruğu kurulur.
+        """
+        if self.peer_phase != "ARANIYOR":
+            return []
+        existing = {q.madde_id for q in self.cascade_queue}
+        added: List[CascadeQueueItem] = []
+        for sug in suggestions:
+            mid = str(sug.get("madde_id") or "")
+            if not mid or mid in existing or mid == self.primary_madde_id or is_locked_article(mid):
+                continue
+            art = self.doc_loader.get_article(mid) or {}
+            item = CascadeQueueItem(
+                order=0,
+                madde_id=mid,
+                mevzuat_adi=str(art.get("mevzuat_adi") or sug.get("mevzuat_adi") or ""),
+                madde_no=str(art.get("madde_no") or sug.get("madde_no") or ""),
+                iliski_tipi=ES_MADDE,
+                parent_madde_id=self.primary_madde_id or "",
+                status="ONERI",
+                depth=0,
+                triage="GEREKLI",  # ön elemeye girmez; kararı kullanıcı verir
+                triage_gerekce=str(sug.get("gerekce") or ""),
+            )
+            existing.add(mid)
+            added.append(item)
+        others = [q for q in self.cascade_queue if q.iliski_tipi != ES_MADDE]
+        self.cascade_queue = self.peer_items() + added + others
+        self._renumber_queue()
+        if added:
+            self.peer_phase = "SORULUYOR"
+            first = added[0]
+            self.cascade_active_pos = self.cascade_queue.index(first)
+            self.open_article(first.madde_id, neighbor_count=2)
+        else:
+            self.finish_peer_phase()
+        return added
+
+    def decide_peer(self, madde_id: str, accept: bool) -> Dict[str, Any]:
+        """
+        Eş madde önerisine kullanıcının cevabı: evet → madde açılır, taslağı yazılacak;
+        hayır → madde değişmeden kalır ve sıradaki karar bekleyen madde açılır.
+        Dönüş: {item, needs_adaptation_for, phase_finished}
+        """
+        item = self._queue_item(madde_id)
+        if item is None or item.iliski_tipi != ES_MADDE:
+            raise ValueError("Bu madde eş madde önerileri arasında yok.")
+        if item.status != "ONERI":
+            raise ValueError("Bu öneri için zaten karar verildi.")
+        self.invalidate_full_check()
+        if accept:
+            item.status = "DUZENLENIYOR"
+            self.cascade_active_pos = self.cascade_queue.index(item)
+            self.open_article(madde_id, neighbor_count=2)
+            has_draft = len(self.version_stacks.get(madde_id, [])) > 1
+            return {"item": item, "needs_adaptation_for": None if has_draft else madde_id, "phase_finished": False}
+
+        self._record_peer_decline(item)
+        self.mark_exports_dirty()
+        finished = self.maybe_finish_peer_phase()
+        needs: Optional[str] = None
+        nxt = next((q for q in self.cascade_queue if q.status not in DECIDED_STATUSES), None)
+        if nxt is not None:
+            if nxt.status != "ONERI":
+                nxt.status = "DUZENLENIYOR"
+                if len(self.version_stacks.get(nxt.madde_id, [])) <= 1:
+                    needs = nxt.madde_id
+            self.cascade_active_pos = self.cascade_queue.index(nxt)
+            self.open_article(nxt.madde_id, neighbor_count=2)
+        return {"item": item, "needs_adaptation_for": needs, "phase_finished": finished}
+
+    def _record_peer_decline(self, item: CascadeQueueItem) -> None:
+        doc_info = self.doc_loader.get_article(item.madde_id) or {}
+        original = str(doc_info.get("tam_metin") or "")
+        if item.madde_id in self.version_stacks:
+            original = self.get_original_version(item.madde_id).draft_text
+        item.status = "ONAYLANMADI"
+        item.otomatik_karar = False
+        self.package_decisions[item.madde_id] = {
+            "madde_id": item.madde_id,
+            "mevzuat_adi": doc_info.get("mevzuat_adi", item.mevzuat_adi),
+            "madde_no": doc_info.get("madde_no", item.madde_no),
+            "madde_basligi": doc_info.get("madde_basligi", ""),
+            "is_primary": False,
+            "iliski_tipi": ES_MADDE,
+            "decision": "ONAYLANMADI",
+            "original_text": original,
+            "proposed_text": original,
+            "rationale": "Eş madde önerildi; kullanıcı bu maddenin değiştirilmesini istemedi.",
+            "conflict_level": "YOK",
+            "audit_gerekce": "",
+            "ihlal_edilen_ust_norm_id": None,
+            "audited": False,
+        }
+
+    def maybe_finish_peer_phase(self) -> bool:
+        """Bütün eş maddeler karara bağlandıysa aşamayı bitirir (bağlı maddeler kuyruğu kurulur)."""
+        if self.peer_phase != "SORULUYOR":
+            return False
+        if any(q.status not in DECIDED_STATUSES for q in self.peer_items()):
+            return False
+        self.finish_peer_phase()
+        return True
+
+    def finish_peer_phase(self) -> List[CascadeQueueItem]:
+        """
+        Eş madde aşamasını kapatır ve onaylanan bütün maddelerin (ana madde + değiştirilerek onaylanan
+        eş maddeler) bağlı maddelerini tek kuyrukta toplar.
+        """
+        self.peer_phase = "BITTI"
+        self.init_cascade_queue_for_primary()
+        added: List[CascadeQueueItem] = []
+        for peer in self.peer_items():
+            if peer.status == "ONAYLANDI" and self.article_changed(peer.madde_id):
+                added.extend(self.extend_cascade_with_dependents(peer.madde_id))
         return self.cascade_queue
 
     # ---- Çok seviyeli domino yardımcıları ----
@@ -552,7 +737,7 @@ class DraftSessionManager:
         tekrar eklenmez; değiştirilemez maddeler ve derinlik sınırını aşan seviyeler atlanır.
         """
         parent = self._queue_item(madde_id)
-        if parent is None or parent.depth >= MAX_CASCADE_DEPTH:
+        if parent is None or parent.depth >= max_cascade_depth():
             return []
         visited = {q.madde_id for q in self.cascade_queue}
         if self.primary_madde_id:
@@ -700,6 +885,257 @@ class DraftSessionManager:
         self.mark_exports_dirty()
         return item
 
+    # ------------------------------------------------------------------
+    # Etkileşimli son kontrol (08.12.2026)
+    # ------------------------------------------------------------------
+    def add_review_note(self, note: Dict[str, Any]) -> bool:
+        """
+        "Değişiklik paketine ekle": son kontrol bulgusu, maddeyi değiştirmeden Word çıktısına not olarak
+        düşer. Aynı anahtarlı not ikinci kez eklenmez. Dönüş: not yeni eklendiyse True.
+        """
+        key = str(note.get("anahtar") or "").strip()
+        text = str(note.get("aciklama") or "").strip()
+        if not key or not text:
+            raise ValueError("Not için bulgu açıklaması gerekli.")
+        if not self.package_decisions:
+            raise ValueError("Not eklenecek bir değişiklik paketi yok.")
+        if any(n["anahtar"] == key for n in self.review_notes):
+            return False
+        self.review_notes.append(
+            {
+                "anahtar": key,
+                "kaynak": str(note.get("kaynak") or ""),
+                "madde_id": str(note.get("madde_id") or ""),
+                "etiket": str(note.get("etiket") or "").strip(),
+                "aciklama": text,
+                "tarih": datetime.now().strftime("%d.%m.%Y %H:%M"),
+            }
+        )
+        self.mark_exports_dirty()
+        return True
+
+    def remove_review_note(self, key: str) -> bool:
+        before = len(self.review_notes)
+        self.review_notes = [n for n in self.review_notes if n["anahtar"] != key]
+        if len(self.review_notes) != before:
+            self.mark_exports_dirty()
+            return True
+        return False
+
+    def keep_review_article(self, madde_id: str, etiket: str = "", gerekce: str = "") -> None:
+        """Son kontrolde gösterilen madde için "Kalsın": madde değişmez, sonraki kontrollerde tekrar önerilmez."""
+        if not self.doc_loader.get_article(madde_id):
+            raise ValueError("Madde bulunamadı.")
+        self.review_kept[madde_id] = {
+            "etiket": etiket,
+            "gerekce": gerekce,
+            "tarih": datetime.now().strftime("%d.%m.%Y %H:%M"),
+        }
+
+    def unkeep_review_article(self, madde_id: str) -> None:
+        self.review_kept.pop(madde_id, None)
+
+    def set_review_queue(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        "Tümünü düzenle": maddeler sıraya alınır; her biri sırayla start_review_edit ile açılır ve kullanıcı
+        tek tek onaylar ya da reddeder. Değiştirilemez, bulunamayan ve "Kalsın" denen maddeler atlanır.
+        Boş liste sırayı iptal eder.
+        """
+        if items and (self.review_edit is not None or not self.is_all_cascade_completed()):
+            raise ValueError("Toplu düzenleme, açık bir düzeltme yokken ve bütün kararlar verildikten sonra başlatılabilir.")
+        out: List[Dict[str, Any]] = []
+        seen: set = set()
+        for it in items:
+            mid = str(it.get("madde_id") or "").strip()
+            if not mid or mid in seen or mid in self.review_kept or is_locked_article(mid):
+                continue
+            if not self.doc_loader.get_article(mid):
+                continue
+            seen.add(mid)
+            out.append({
+                "madde_id": mid,
+                "gerekce": str(it.get("gerekce") or "").strip()[:2000],
+                "kaynak": str(it.get("kaynak") or "ilgili"),
+                "etiket": str(it.get("etiket") or "").strip(),
+            })
+        self.review_queue = out
+        # Sıradan çıkan maddelerin önceden yazılmış taslakları atılır
+        keep = {q["madde_id"] for q in out}
+        self.review_prefetch = {k: v for k, v in self.review_prefetch.items() if k in keep}
+        return out
+
+    def start_review_edit(self, madde_id: str, gerekce: str, kaynak: str = "") -> Dict[str, Any]:
+        """
+        "Maddeyi düzenle" / "Değiştir": proje onay aşamasına döner ve yalnızca bu madde yeniden yazılır.
+        Önceki durum saklanır; kullanıcı yeni taslağı reddederse ilk değişiklik (ya da hiç değişmemişse
+        yürürlükteki metin) olduğu gibi geri gelir.
+        """
+        if self.review_edit:
+            raise ValueError("Önce açık son kontrol düzeltmesini bitirin (onaylayın ya da önceki hâli kalsın deyin).")
+        if not self.is_all_cascade_completed():
+            raise ValueError("Son kontrol düzeltmesi, bütün maddelere karar verildikten sonra yapılabilir.")
+        if is_locked_article(madde_id):
+            raise ValueError("Bu madde üst norm (Kanun / YÖK düzenlemesi) olduğu için değiştirilemez.")
+        art = self.doc_loader.get_article(madde_id)
+        if not art:
+            raise ValueError("Madde bulunamadı.")
+        item = self._queue_item(madde_id)
+        approved = self.approved_articles.get(madde_id)
+        # Toplu düzenleme sırasındaysa sıradan çıkar (açılan madde artık "sırada" değil)
+        self.review_queue = [q for q in self.review_queue if q.get("madde_id") != madde_id]
+        self.review_edit = {
+            "madde_id": madde_id,
+            "gerekce": (gerekce or "").strip(),
+            "kaynak": kaynak,
+            "draft_ready": False,
+            "had_stack": madde_id in self.version_stacks,
+            "stack": [v.model_dump(mode="json") for v in self.version_stacks.get(madde_id, [])],
+            "active_index": self.active_version_index.get(madde_id),
+            "package_decision": copy.deepcopy(self.package_decisions.get(madde_id)),
+            "approved": approved.model_dump(mode="json") if approved else None,
+            "queue_item": item.model_dump(mode="json") if item else None,
+            "cascade_active_pos": self.cascade_active_pos,
+            "active_madde_id": self.active_madde_id,
+            "full_check_report": self.full_check_report,
+            "full_check_stale": self.full_check_stale,
+            "kept": copy.deepcopy(self.review_kept.get(madde_id)),
+        }
+        if item is None and madde_id != self.primary_madde_id:
+            item = CascadeQueueItem(
+                order=0,
+                madde_id=madde_id,
+                mevzuat_adi=str(art.get("mevzuat_adi") or ""),
+                madde_no=str(art.get("madde_no") or ""),
+                iliski_tipi=SON_KONTROL,
+                parent_madde_id=self.primary_madde_id or "",
+                status="DUZENLENIYOR",
+                depth=1,
+                triage="GEREKLI",  # ön elemeye girmez; düzeltme taslağı doğrudan yazılır
+                triage_gerekce=self.review_edit["gerekce"],
+            )
+            self.cascade_queue.append(item)
+            self._renumber_queue()
+        elif item is not None:
+            item.status = "DUZENLENIYOR"
+            item.otomatik_karar = False
+        self.full_check_report = None
+        self.open_article(madde_id, neighbor_count=2)
+        stack = self.version_stacks[madde_id]
+        # Taslak, kullanıcının son onayladığı metnin üzerine yazılır (orijinali korunan maddede v0)
+        if approved is not None:
+            self.active_version_index[madde_id] = next(
+                (i for i, v in enumerate(stack) if v.version_no == approved.version_no), len(stack) - 1
+            )
+        self.cascade_active_pos = self.cascade_queue.index(item) if item is not None else self.cascade_active_pos
+        return self.review_edit
+
+    def mark_review_draft_ready(self) -> None:
+        if self.review_edit:
+            self.review_edit["draft_ready"] = True
+
+    def finish_review_edit(self, accept: bool, remember_keep: bool = True) -> Dict[str, Any]:
+        """
+        Son kontrol düzeltmesini kapatır.
+          accept=True  → aktif taslak (ikinci değişiklik) pakete ONAYLANDI olarak yazılır; madde değiştiyse
+                         ona bağlı, henüz incelenmemiş maddeler domino listesine eklenir.
+          accept=False → madde düzeltme başlamadan önceki hâline döner (ilk değişiklik ya da orijinal metin).
+        Dönüş: {madde_id, accepted, added_children}
+        """
+        snap = self.review_edit
+        if not snap:
+            raise ValueError("Açık bir son kontrol düzeltmesi yok.")
+        mid = snap["madde_id"]
+        added: List[CascadeQueueItem] = []
+        if accept:
+            if mid not in self.version_stacks:
+                raise ValueError("Bu madde için henüz düzeltme taslağı yok.")
+            curr = self.get_current_version(mid)
+            if curr.conflict_level == "BLOKLAYICI_KIRMIZI_DUVAR":
+                raise ValueError(
+                    "Düzeltme taslağı üst norm denetiminde Kırmızı Duvar'a takıldı; onaylanamaz. "
+                    "Metni elle düzeltin ya da önceki hâli kalsın deyin."
+                )
+            if not self.article_changed(mid) and not snap.get("package_decision"):
+                raise ValueError("Taslak yürürlükteki metinle aynı; değişiklik yoksa 'Önceki hâli kalsın'ı seçin.")
+            doc_info = self.doc_loader.get_article(mid) or {}
+            prev = snap.get("package_decision") or {}
+            item = self._queue_item(mid)
+            is_primary = mid == self.primary_madde_id
+            changed = self.article_changed(mid)
+            self.package_decisions[mid] = {
+                "madde_id": mid,
+                "mevzuat_adi": doc_info.get("mevzuat_adi", ""),
+                "madde_no": doc_info.get("madde_no", ""),
+                "madde_basligi": doc_info.get("madde_basligi", ""),
+                "is_primary": is_primary,
+                "iliski_tipi": prev.get("iliski_tipi") or (item.iliski_tipi if item else "ANA_MADDE"),
+                "decision": "ONAYLANDI" if changed else "ONAYLANMADI",
+                "original_text": self.get_original_version(mid).draft_text,
+                "proposed_text": curr.draft_text,
+                "rationale": curr.rationale,
+                "conflict_level": curr.conflict_level,
+                "audit_gerekce": curr.audit_gerekce,
+                "ihlal_edilen_ust_norm_id": curr.ihlal_edilen_ust_norm_id,
+                "audited": curr.audited,
+                "son_kontrol": True,
+                "son_kontrol_gerekce": snap.get("gerekce", ""),
+            }
+            if changed:
+                self.approved_articles[mid] = curr
+            else:
+                self.approved_articles.pop(mid, None)
+            if item is not None:
+                item.status = "ONAYLANDI" if changed else "ONAYLANMADI"
+                item.otomatik_karar = False
+                if changed:
+                    added = self.extend_cascade_with_dependents(mid)
+            self.review_kept.pop(mid, None)
+            self.review_edit = None
+            # Son kontrol kendiliğinden yeniden yapılmaz: kullanıcı diğer bulgulara devam edebilsin diye eski
+            # rapor "güncel değil" işaretiyle kalır; "Son kontrolü yenile" ile yenilenir.
+            self.full_check_report = snap.get("full_check_report")
+            self.full_check_stale = self.full_check_report is not None
+        else:
+            if snap.get("had_stack"):
+                self.version_stacks[mid] = [DraftVersion(**v) for v in snap.get("stack") or []]
+                if snap.get("active_index") is not None:
+                    self.active_version_index[mid] = int(snap["active_index"])
+            else:
+                self.version_stacks.pop(mid, None)
+                self.active_version_index.pop(mid, None)
+            if snap.get("package_decision") is not None:
+                self.package_decisions[mid] = snap["package_decision"]
+            else:
+                self.package_decisions.pop(mid, None)
+            if snap.get("approved") is not None:
+                self.approved_articles[mid] = DraftVersion(**snap["approved"])
+            else:
+                self.approved_articles.pop(mid, None)
+            old_item = snap.get("queue_item")
+            if old_item is not None:
+                restored = CascadeQueueItem(**old_item)
+                self.cascade_queue = [restored if q.madde_id == mid else q for q in self.cascade_queue]
+            else:
+                self.cascade_queue = [q for q in self.cascade_queue if q.madde_id != mid]
+            self._renumber_queue()
+            self.cascade_active_pos = int(snap.get("cascade_active_pos", -1))
+            prev_active = snap.get("active_madde_id")
+            if prev_active and prev_active in self.version_stacks:
+                self.active_madde_id = prev_active
+            self.review_edit = None
+            # Metinler değişmediği için önceki son kontrol raporu geçerlidir
+            self.full_check_report = snap.get("full_check_report")
+            self.full_check_stale = bool(snap.get("full_check_stale")) and self.full_check_report is not None
+            if remember_keep:
+                art = self.doc_loader.get_article(mid) or {}
+                self.review_kept[mid] = snap.get("kept") or {
+                    "etiket": f"{art.get('mevzuat_adi', '')} {art.get('madde_no', '')}".strip(),
+                    "gerekce": "Son kontrolde hazırlanan düzeltme taslağı reddedildi; önceki hâli korundu.",
+                    "tarih": datetime.now().strftime("%d.%m.%Y %H:%M"),
+                }
+        self.mark_exports_dirty()
+        return {"madde_id": mid, "accepted": accept, "added_children": added}
+
     def record_article_decision(
         self,
         decision: str,  # "ONAYLANDI" | "ONAYLANMADI"
@@ -713,10 +1149,18 @@ class DraftSessionManager:
             raise RuntimeError("Karar verilecek aktif bir madde bulunmuyor.")
 
         m_id = self.active_madde_id
+        if self.review_edit and self.review_edit.get("madde_id") == m_id:
+            raise ValueError(
+                "Bu madde için son kontrol düzeltmesi açık; 'Düzeltmeyi onayla' ya da 'Önceki hâli kalsın' seçin."
+            )
         is_primary = (m_id == self.primary_madde_id) or (self.primary_madde_id is None)
         self.invalidate_full_check()
         if is_primary and self.primary_madde_id is None:
             self.primary_madde_id = m_id
+        active_item = self._queue_item(m_id)
+        is_peer = active_item is not None and active_item.iliski_tipi == ES_MADDE
+        if is_peer and active_item.status == "ONERI":
+            raise ValueError("Önce bu maddenin de değiştirilip değiştirilmeyeceğine karar verin.")
 
         # 07.12.2026: Ana madde için "Değişiklikten vazgeç / orijinal hâlini koru" kaldırıldı. Eskiden bütün
         # oturum sıfırlanıyor, proje kimliği kalırken içi boşalıyordu. Vazgeçmek için taslak geri alınır
@@ -761,7 +1205,8 @@ class DraftSessionManager:
         # Çok seviyeli domino: bağlı madde değiştirilerek onaylandıysa ona bağlı maddeler de kuyruğa
         # girer; orijinali korunduysa (ya da metin değişmeden onaylandıysa) zincir burada durur.
         added_children: List[CascadeQueueItem] = []
-        if not is_primary:
+        # Eş maddelerin bağlı maddeleri, bütün eş maddelere karar verildikten sonra (finish_peer_phase) eklenir
+        if not is_primary and not is_peer:
             if decision == "ONAYLANDI" and self.article_changed(m_id):
                 added_children = self.extend_cascade_with_dependents(m_id)
             else:
@@ -771,7 +1216,12 @@ class DraftSessionManager:
             self.approved_articles[m_id] = curr_ver
             if is_primary:
                 self.primary_approved = True
-                self.init_cascade_queue_for_primary()
+                if self.peer_phase == "YOK" and peer_search_enabled():
+                    # Önce eş maddeler aranır (istemci /api/peer_search çağırır); bağlı maddeler sonra
+                    self.peer_phase = "ARANIYOR"
+                else:
+                    self.peer_phase = "BITTI"
+                    self.init_cascade_queue_for_primary()
         else:
             # Alt madde onaylanmadıysa aktif versiyonu v0 (Orijinal) yap
             self.active_version_index[m_id] = 0
@@ -797,6 +1247,7 @@ class DraftSessionManager:
         # Word/PDF çıktıları ilk indirmede üretilir (her kararda baştan yazılmaz)
         self.mark_exports_dirty()
 
+        peer_phase_finished = self.maybe_finish_peer_phase() if is_peer else False
         all_done = self.is_all_cascade_completed()
         remaining_count = sum(
             1 for q in self.cascade_queue if q.status not in ("ONAYLANDI", "ONAYLANMADI")
@@ -807,6 +1258,12 @@ class DraftSessionManager:
         next_opened_item: Optional[CascadeQueueItem] = None
         if not all_done and self.cascade_queue:
             for idx, q_item in enumerate(self.cascade_queue):
+                if q_item.status == "ONERI":
+                    # Sıradaki eş madde önerisi: açılır, "değiştirelim mi?" sorusu sorulur (taslak yazılmaz)
+                    self.cascade_active_pos = idx
+                    next_opened_item = q_item
+                    self.open_article(q_item.madde_id, neighbor_count=2)
+                    break
                 if q_item.status not in ("ONAYLANDI", "ONAYLANMADI"):
                     q_item.status = "DUZENLENIYOR"
                     self.cascade_active_pos = idx
@@ -816,7 +1273,12 @@ class DraftSessionManager:
                         needs_llm_adaptation_for = q_item.madde_id
                     break
 
-        if is_primary:
+        if is_primary and self.peer_phase == "ARANIYOR":
+            msg = (
+                f"Ana madde ({m_id}) düzenlemesi onaylandı. Aynı değişikliğin uygulanması gerekebilecek "
+                "diğer maddeler aranıyor..."
+            )
+        elif is_primary:
             if next_opened_item is not None:
                 msg = (
                     f"Ana madde ({m_id}) düzenlemesi onaylandı ve birleşik değişiklik belgesine (.docx) kaydedildi. "
@@ -837,6 +1299,8 @@ class DraftSessionManager:
                     f"Etkilenen alt madde ({m_id}) için değişiklik önerisi ONAYLANMADI (orijinal hali korundu) "
                     f"ve bu durum birleşik Word (.docx) belgesine işlendi."
                 )
+            if is_peer and peer_phase_finished:
+                msg += " Eş maddelerin hepsine karar verildi; onaylanan maddelerin bağlı maddeleri listelendi."
             if added_children:
                 msg += (
                     f" Bu maddeye bağlı {len(added_children)} madde daha listeye eklendi: "
@@ -953,6 +1417,7 @@ class DraftSessionManager:
         if ordered_items:
             self.consolidated_docx_path = export_consolidated_package_docx(
                 ordered_items,
+                notes=self.review_notes,
                 output_filename=self.export_filename("degisiklik_paketi", ".docx"),
                 output_dir=self.exports_dir,
             )
@@ -1135,6 +1600,10 @@ class DraftSessionManager:
     def is_all_cascade_completed(self) -> bool:
         if not self.primary_approved:
             return False
+        if self.peer_phase in PEER_ACTIVE_PHASES:
+            return False
+        if self.review_edit:
+            return False  # son kontrol düzeltmesi açık: proje onay aşamasına dönmüştür
         if not self.cascade_queue:
             return True
         return all(
@@ -1161,9 +1630,16 @@ class DraftSessionManager:
             "cached_contexts": dict(self.cached_contexts),
             "package_decisions": dict(self.package_decisions),
             "cascade_queue": [item.model_dump(mode="json") for item in self.cascade_queue],
+            "peer_phase": self.peer_phase,
             "full_check_report": self.full_check_report,
             "export_tag": self.export_tag,
             "exports_dirty": self.exports_dirty,
+            "review_notes": list(self.review_notes),
+            "review_kept": dict(self.review_kept),
+            "review_edit": self.review_edit,
+            "full_check_stale": self.full_check_stale,
+            "review_queue": list(self.review_queue),
+            "review_prefetch": dict(self.review_prefetch),
         }
 
     def load_session_snapshot(self, snapshot: Dict[str, Any]) -> None:
@@ -1191,7 +1667,15 @@ class DraftSessionManager:
         self.cascade_queue = [
             CascadeQueueItem(**item) for item in (snapshot.get("cascade_queue") or [])
         ]
+        # Eski kayıtlarda eş madde aşaması yok: ana madde onaylıysa aşama bitmiş sayılır (eski akış aynen sürer)
+        self.peer_phase = str(snapshot.get("peer_phase") or ("BITTI" if self.primary_approved else "YOK"))
         self.full_check_report = snapshot.get("full_check_report")
+        self.review_notes = list(snapshot.get("review_notes") or [])
+        self.review_kept = dict(snapshot.get("review_kept") or {})
+        self.review_edit = snapshot.get("review_edit") or None
+        self.full_check_stale = bool(snapshot.get("full_check_stale")) and self.full_check_report is not None
+        self.review_queue = list(snapshot.get("review_queue") or [])
+        self.review_prefetch = dict(snapshot.get("review_prefetch") or {})
         # H19: devam edilen çalışma kendi dosya adlarını korur (eski kayıtlarda etiket yoksa yeni etiket)
         self.export_tag = str(snapshot.get("export_tag") or self.export_tag)
         # 07.12.2026: proje açılırken çıktılar artık baştan üretilmez. Adlar hesaplanır; dosyalar daha önce

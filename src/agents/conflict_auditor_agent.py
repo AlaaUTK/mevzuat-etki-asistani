@@ -7,7 +7,7 @@ Bu modül, iki katmanlı bir denetim mekanizması çalıştırır:
     (örn. Kanun=1, YÖK Yönetmeliği=2) seviyelerini karşılaştırır; üst normda kısıtlayıcı/amir
     süre, sayı veya hak ifadeleri ("iki ek sınav hakkı verilir", "azami yedi yıl", "14 yarıyıl",
     "üç yarıyıl", "dört yarıyıl", "en çok", "aşamaz" vb.) olup olmadığını tespit eder.
-  - Katman 2 (Semantik ve Hukuki Akıl Yürütme - gemma-4-31b + Pydantic): EvrenLLMClient üzerinden
+  - Katman 2 (Semantik ve Hukuki Akıl Yürütme - qwen3.8-flash-next + Pydantic): EvrenLLMClient üzerinden
     HierarchyConflictReport şemasıyla çalışarak:
       * Üst norm ihlali varsa BLOKLAYICI_KIRMIZI_DUVAR,
       * Üst norm ihlali olmayıp yalnızca alt düzenlemelerde uyumsuzluk varsa UYARI_DUZENLEME_GEREKLI,
@@ -20,7 +20,7 @@ import json
 import time
 from typing import Any, Dict, List, Optional
 
-from src.agents.llm_client import EvrenLLMClient
+from src.agents.llm_client import EvrenLLMClient, thinking_for
 from src.utils.grade_conversion import conversion_context
 from src.agents.schemas import (
     ConflictLevel,
@@ -188,7 +188,7 @@ class ConflictAuditorAgent:
         }
 
     # ------------------------------------------------------------------------
-    # KATMAN 2: SEMANTİK VE HUKUKİ AKIL YÜRÜTME (gemma-4-31b + Pydantic)
+    # KATMAN 2: SEMANTİK VE HUKUKİ AKIL YÜRÜTME (qwen3.8-flash-next + Pydantic)
     # ------------------------------------------------------------------------
     def audit(
         self,
@@ -198,7 +198,7 @@ class ConflictAuditorAgent:
     ) -> HierarchyConflictReport:
         """
         Katman 1 (Kural Tabanlı Hiyerarşi Ön Denetimi) bulgularını ve bağlam maddelerini
-        birleştirerek gemma-4-31b üzerinden HierarchyConflictReport üretir.
+        birleştirerek qwen3.8-flash-next üzerinden HierarchyConflictReport üretir.
         """
         rule_report = self._check_rule_based_hierarchy(
             user_text=user_text,
@@ -259,6 +259,7 @@ class ConflictAuditorAgent:
             response_model=HierarchyConflictReport,
             max_retries=3,
             temperature=0.1,
+            thinking=thinking_for("denetim"),
         )
 
         # Güvenlik Kilidi: Eğer conflict_level == YOK ise is_conflict=False ve ihlal_edilen_ust_norm_id=None olmalı
