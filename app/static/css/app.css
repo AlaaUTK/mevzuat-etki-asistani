@@ -558,3 +558,36 @@ table.table{width:100%;border-collapse:collapse;font-size:12.5px}
 /* Toplu düzenleme: arka planda önceden yazılan taslak etiketi */
 .prefetch-tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--surface-2, #eef1f5); color: var(--muted, #667); margin-left: 2px; }
 .prefetch-tag.ready { background: #e3f4e8; color: #1e7a3c; }
+
+/* ---------- Karşılaştırma: ortadaki ortak kaydırma çubuğu ----------
+   Geniş ekranda panellerin kendi tekerlek kaydırması kapalı (tekerlek sayfayı kaydırır);
+   karşılaştırma yalnızca ortadaki çubukla kayar. Dar ekranda paneller alt alta ve kendi kaydırmasıyla. */
+@media(min-width:1051px){
+  .compare.has-rail{grid-template-columns:minmax(0,1fr) 30px minmax(0,1fr);gap:0}
+  .compare.has-rail .viewer-scroll{overflow-y:hidden}
+}
+.vrail{position:relative;cursor:pointer;outline:none;touch-action:none;user-select:none;-webkit-user-select:none}
+.vrail-cap{position:absolute;left:0;right:0;top:0;display:grid;place-items:center;font-size:13px;color:#a3a9b1;pointer-events:none}
+.vrail-track{position:absolute;left:50%;width:6px;transform:translateX(-50%);border-radius:6px;background:#e3e6ea;transition:width .15s,box-shadow .15s}
+.vrail-thumb{position:absolute;left:0;right:0;top:0;border-radius:6px;background:#d6aab2;cursor:grab;transition:background .15s}
+.vrail:hover .vrail-track,.vrail.dragging .vrail-track,.vrail:focus-visible .vrail-track{width:10px}
+.vrail:hover .vrail-thumb,.vrail:focus-visible .vrail-thumb{background:var(--red)}
+.vrail.dragging .vrail-thumb{background:var(--red-dark);cursor:grabbing}
+.vrail:focus-visible .vrail-track{box-shadow:0 0 0 3px #9d1d3226}
+.vrail.disabled{cursor:default}
+.vrail.disabled .vrail-thumb{display:none}
+@media(max-width:1050px){.vrail{display:none}}
+
+/* ---------- Yönlendirme: eylemden sonra yeni çıkan / değişen bölümün kısa vurgusu ---------- */
+html{scroll-padding-top:84px}
+.reveal-flash{outline:3px solid transparent;outline-offset:5px;animation:revealFlash 1.6s ease-out}
+.ws-head.reveal-flash{border-radius:8px;outline-offset:7px}
+.focus-card.right.reveal-flash{animation-name:revealFlashGreen}
+@keyframes revealFlash{0%{outline-color:#9d1d3200}12%,45%{outline-color:#9d1d3266}100%{outline-color:#9d1d3200}}
+@keyframes revealFlashGreen{0%{outline-color:#22a05a00}12%,45%{outline-color:#22a05a77}100%{outline-color:#22a05a00}}
+@media (prefers-reduced-motion: reduce){.reveal-flash{animation:none}}
+
+/* ---------- Klavyeyle gezinme: odaktaki düğme / bağlantı görünür (fareyle tıklayınca çıkmaz) ---------- */
+.btn:focus-visible,.text-link:focus-visible,.nav-item:focus-visible,.doc-row:focus-visible,.source-item:focus-visible,
+.close:focus-visible,.tab:focus-visible,.focus-btn:focus-visible,.jump-btn:focus-visible,.pdf-article.clickable:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.modal:focus{outline:none}

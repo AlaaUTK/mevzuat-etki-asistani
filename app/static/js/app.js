@@ -48,7 +48,7 @@ const ui = {
   articleSearch: '', libSearch: '', libLevel: '', libDoc: null, libArticleSearch: '',
   checkTab: 'cross', graphFocus: undefined, dismissedBanner: null, frItems: [], reviewPreview: null,
   adaptingIds: new Set(), adaptFailures: new Set(), adaptControllers: {}, triaging: false, triageFailed: false,
-  docCache: {}, docLoading: new Set(), expectedScroll: {}, syncPauseUntil: 0, scrollAnchor: null,
+  docCache: {}, docLoading: new Set(), expectedScroll: {}, syncPauseUntil: 0, scrollAnchor: null, revealUntil: 0, railDrag: null,
   chat: { loaded: false, list: [], convId: null, conv: null, sending: false, pendingText: '', draft: '', focusIdx: null, focusLabel: null, scrollBottom: false, openSources: new Set(),
     liveConvId: null, startedAck: false, followLive: false, pollTimer: null }
 };
@@ -134,14 +134,32 @@ async function busy(title, sub, fn) {
   try { return await fn(); } catch (err) { if (!(err instanceof ApiError && err.message === 'Oturum kapandı.')) toast(err.message || String(err), 'error'); return null; } finally { hideLoading(); }
 }
 
+let modalReturnFocus = null;
 function openModal(html) {
-  $('#modalRoot').innerHTML = `<div class="modal-backdrop" data-act="modalBackdrop"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
-  const first = $('#modalRoot input, #modalRoot textarea');
+  if (!$('#modalRoot').innerHTML) modalReturnFocus = document.activeElement;
+  $('#modalRoot').innerHTML = `<div class="modal-backdrop" data-act="modalBackdrop"><div class="modal" role="dialog" aria-modal="true" tabindex="-1">${html}</div></div>`;
+  // Odak pencereye geçer: önce yazı alanı, yoksa ana düğme (Enter ile onaylanır), o da yoksa pencere
+  const first = $('#modalRoot input, #modalRoot textarea') || $('#modalRoot .modal-foot .btn-primary') || $('#modalRoot .modal');
   if (first) first.focus();
 }
 function closeModal() {
   if (visNetwork) { try { visNetwork.destroy(); } catch (_) {} visNetwork = null; }
   $('#modalRoot').innerHTML = '';
+  // Odak pencereyi açan düğmeye döner (ekranda hâlâ varsa)
+  const back = modalReturnFocus;
+  modalReturnFocus = null;
+  if (back && document.contains(back) && typeof back.focus === 'function') back.focus({ preventScroll: true });
+}
+// Pencere açıkken Tab tuşu pencerenin içinde döner
+function trapModalTab(e) {
+  const modal = $('#modalRoot .modal');
+  if (!modal) return;
+  const items = [...modal.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent !== null);
+  if (!items.length) { e.preventDefault(); return; }
+  const firstEl = items[0], lastEl = items[items.length - 1];
+  if (!modal.contains(document.activeElement)) { e.preventDefault(); firstEl.focus(); }
+  else if (e.shiftKey && document.activeElement === firstEl) { e.preventDefault(); lastEl.focus(); }
+  else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); firstEl.focus(); }
 }
 
 function confirmBox(title, text, okLabel = 'Devam et', danger = false) {
@@ -240,8 +258,15 @@ async function enterApp() {
 /* ---------------------------- Yönlendirme ---------------------------- */
 function isAdmin() { return ME?.role === 'yonetici'; }
 function pageFromHash() { let p = (location.hash || '').replace('#/', ''); p = PAGE_ALIAS[p] || p; if ((p === 'admin' || p === 'llm') && !isAdmin()) return 'chat'; return PAGES[p] ? p : 'chat'; }
-function navigate(page) { page = PAGE_ALIAS[page] || page; if (location.hash !== `#/${page}`) location.hash = `#/${page}`; else { ui.page = page; render(); } }
-window.addEventListener('hashchange', () => { ui.page = pageFromHash(); if (ME && S) render(); });
+// Sayfa hemen değişir: navigate'ten sonra çağrılan render() yeni sayfayı çizer (eskiden önce eski sayfa
+// yeniden çiziliyor, yeni sayfa hashchange ile geliyordu; kaydırma hedefi ve imleç arada kayboluyordu)
+function navigate(page) { page = PAGE_ALIAS[page] || page; if (location.hash !== `#/${page}`) { location.hash = `#/${page}`; ui.page = pageFromHash(); } else { ui.page = page; render(); } }
+window.addEventListener('hashchange', () => {
+  const p = pageFromHash();
+  if (p === ui.page && ui.lastPage === p) return;  // navigate + render ile zaten çizildi
+  ui.page = p;
+  if (ME && S) render();
+});
 
 function applyState(data, { silent = false } = {}) {
   if (!data) return;
@@ -251,6 +276,9 @@ function applyState(data, { silent = false } = {}) {
 }
 
 function render() {
+  // Orta kaydırma çubuğu sürüklenirken ekran yeniden çizilmez (çubuk elden kaçmasın); bırakınca çizilir
+  if (ui.railDrag) { ui.renderPending = true; return; }
+  ui.renderPending = false;
   // Proje ekranı Projeler menüsünün altındadır
   const navPage = ui.page === 'editor' ? 'projects' : ui.page;
   document.querySelectorAll('.nav-item').forEach((a) => a.classList.toggle('active', a.dataset.page === navPage));
@@ -261,24 +289,88 @@ function render() {
   const keep = captureViewerScroll();
   const listTop = $('#articleList')?.scrollTop;
   const winTop = window.scrollY;
+  // Odaktaki yazı kutusu hatırlanır: arka plandan gelen yeniden çizimde imleç kaçmasın
+  const act = document.activeElement;
+  const keepFocus = act && act.id && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA') && ui.lastPage === ui.page
+    ? { id: act.id, s: act.selectionStart, e: act.selectionEnd } : null;
   const v = $('#view');
   const renderers = { projects: renderProjects, chat: renderChat, editor: renderEditor, library: renderLibrary, admin: renderAdmin, llm: renderLlmSettings };
   (renderers[ui.page] || renderChat)(v);
+  const nf = keepFocus && document.getElementById(keepFocus.id);
+  if (nf && document.activeElement !== nf) {
+    nf.focus({ preventScroll: true });
+    try { nf.setSelectionRange(Math.min(keepFocus.s, nf.value.length), Math.min(keepFocus.e, nf.value.length)); } catch (_) { /* seçim desteklenmeyen alan */ }
+  }
   setupViewers(keep);
-  // Aynı ekranda yeniden çizimde sol madde listesi ve sayfa konumu korunur (zıplama olmasın)
+  setupRail();
+  // Aynı ekranda yeniden çizimde sol madde listesi ve sayfa konumu korunur (zıplama olmasın).
+  // Yeni içeriğe doğru yumuşak kaydırma sürerken araya giren çizim kaydırmayı kesmesin.
   if (listTop !== undefined && $('#articleList')) $('#articleList').scrollTop = listTop;
-  if (ui.lastPage === ui.page) window.scrollTo(0, winTop); else window.scrollTo(0, 0);
+  if (Date.now() >= ui.revealUntil) { if (ui.lastPage === ui.page) window.scrollTo(0, winTop); else window.scrollTo(0, 0); }
   ui.lastPage = ui.page;
   // Eş madde aşaması başlayınca (arama ya da sorular) sayfa eş madde bölümüne kayar
   const phase = ui.page === 'editor' ? S?.peer_phase : null;
   if (phase && phase !== ui.lastPeerPhase && ['ARANIYOR', 'SORULUYOR'].includes(phase) && ui.lastPeerPhase !== undefined) ui.scrollTarget = ui.scrollTarget || '#peerSection';
   if (ui.page === 'editor') ui.lastPeerPhase = phase;
+  // Bağlı maddelerde sıradaki madde kendiliğinden açıldıysa başlığı kısa süre vurgulanır (madde değişti)
+  const activeId = ui.page === 'editor' ? S?.active_madde_id || null : undefined;
+  if (activeId && ui.lastActiveMadde && activeId !== ui.lastActiveMadde && !ui.scrollTarget) ui.scrollTarget = { sel: '#wsHead', scroll: false };
+  if (activeId !== undefined) ui.lastActiveMadde = activeId;
   if (ui.scrollTarget) {
-    const el = $(ui.scrollTarget);
+    const t = ui.scrollTarget;
     ui.scrollTarget = null;
-    if (el) requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    requestAnimationFrame(() => reveal(t));
   }
 }
+
+/* Yönlendirme: bir eylemden sonra yeni çıkan ya da değişen bölüm kullanıcıya gösterilir.
+   t: seçici, seçici listesi (ilk bulunan) ya da { sel, focus, scroll, flash, also }.
+   - Bölüm ekranda değilse yumuşakça oraya kaydırılır (üstteki sabit çubuk payı CSS'te: scroll-padding-top)
+   - Bölüm 1,5 sn hafifçe vurgulanır; "also" verilirse o öğe de vurgulanır (örn. önerilen metin kartı)
+   - focus verilirse imleç o alana konur (sayfa kaydırılmadan) */
+const REDUCED_MOTION = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+function reveal(t) {
+  if (!t) return;
+  if (typeof t === 'string' || Array.isArray(t)) t = { sel: t };
+  const pick = (s) => [].concat(s || []).map((x) => (typeof x === 'string' ? $(x) : x)).find(Boolean) || null;
+  const el = pick(t.sel);
+  if (el && t.scroll !== false && t.block === 'nearest') {
+    ui.revealUntil = Date.now() + 900;
+    el.scrollIntoView({ behavior: REDUCED_MOTION ? 'auto' : 'smooth', block: 'nearest' });
+  } else if (el && t.scroll !== false) {
+    const r = el.getBoundingClientRect();
+    const top = 72, vh = window.innerHeight;
+    // Başı üst kısımda görünüyorsa ya da tamamı ekrandaysa kaydırılmaz
+    const visible = t.always ? Math.abs(r.top - 84) < 24 : r.top >= top && (r.bottom <= vh || r.top <= vh * 0.45);
+    if (!visible) {
+      ui.revealUntil = Date.now() + 900;
+      el.scrollIntoView({ behavior: REDUCED_MOTION ? 'auto' : 'smooth', block: 'start' });
+    }
+  }
+  if (t.flash !== false) [el, pick(t.also)].forEach(flashEl);
+  const f = pick(t.focus);
+  if (f) f.focus({ preventScroll: true });
+}
+function flashEl(el) {
+  if (!el) return;
+  el.classList.remove('reveal-flash');
+  void el.offsetWidth;  // animasyonu yeniden başlat
+  el.classList.add('reveal-flash');
+  setTimeout(() => el.classList.remove('reveal-flash'), 1700);
+}
+/* Proje / madde açılınca kalınan yere gidilir: aşamaya göre komut kutusu, madde arama,
+   karşılaştırma ya da "Bitir ve indir" bölümü */
+function landingTarget() {
+  const st = currentStage();
+  if (st === 1) return { focus: '#cmdInput', scroll: false, flash: false };
+  if (st === 2) return { focus: '#articleSearch', scroll: false, flash: false };
+  if (st === 6) return { sel: '#doneCard', always: true };
+  if (activeQueueItem()?.status === 'ONERI') return { sel: '#peerView', always: true };
+  return { sel: '#wsHead', always: true, focus: st <= 4 ? '#cmdInput' : null };
+}
+/* Komut / elle düzenleme sonucu: uyarı ya da bilgi kutusu varsa ona, yoksa karşılaştırmaya;
+   önerilen metin kartı da vurgulanır */
+function resultTarget() { return { sel: ['#turnBanner', '#wsHead'], also: '#focus-right' }; }
 
 /* =====================================================================
    PDF BENZERİ BELGE GÖRÜNTÜLEYİCİ
@@ -389,6 +481,96 @@ function syncScroll(s) {
   ui.expectedScroll[other] = osc.scrollTop;
   updateJump(other);
 }
+
+/* Karşılaştırma ekranının ortasındaki ortak kaydırma çubuğu.
+   Panellerin kendi tekerlek kaydırması kapalıdır (CSS: .compare.has-rail .viewer-scroll), böylece fare
+   panelin üzerindeyken tekerlek sayfayı kaydırır. Karşılaştırma yalnızca bu çubukla kayar: üzerinde
+   tekerlek, tutup çekme, boş yere tıklama ya da (odaktayken) ok / Page Up-Down / Home-End tuşları.
+   Çubuk sol paneli sürer; sağ panel syncScroll ile hedef maddeye hizalı izler. */
+function railHTML() {
+  return `<div class="vrail" id="vrail" role="scrollbar" tabindex="0" aria-orientation="vertical" aria-controls="vs-left vs-right"
+    aria-label="Karşılaştırmayı kaydır" title="Karşılaştırmayı kaydırın: tekerlek ya da tutup çekin">
+    <div class="vrail-cap" aria-hidden="true">⇅</div>
+    <div class="vrail-track"><div class="vrail-thumb"></div></div></div>`;
+}
+function setupRail() {
+  const rail = document.getElementById('vrail');
+  const sc = document.getElementById('vs-left');
+  ui.railLayout = null;
+  if (!rail || !sc) return;
+  const track = rail.querySelector('.vrail-track');
+  const thumb = rail.querySelector('.vrail-thumb');
+  const cap = rail.querySelector('.vrail-cap');
+  const geom = () => {
+    const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+    const th = track.clientHeight;
+    const size = max > 0 ? Math.min(th, Math.max(44, (th * sc.clientHeight) / sc.scrollHeight)) : th;
+    return { max, th, size, room: Math.max(1, th - size) };
+  };
+  const layout = () => {
+    // İz, panellerin kaydırma alanıyla aynı hizada (başlık şeridinin altında) durur
+    const rr = rail.getBoundingClientRect(), sr = sc.getBoundingClientRect();
+    track.style.top = `${sr.top - rr.top}px`;
+    track.style.height = `${sr.height}px`;
+    if (cap) cap.style.height = `${sr.top - rr.top}px`;
+    const g = geom();
+    thumb.style.height = `${g.size}px`;
+    thumb.style.transform = `translateY(${g.max ? (g.room * sc.scrollTop) / g.max : 0}px)`;
+    rail.classList.toggle('disabled', !g.max);
+    rail.setAttribute('aria-valuenow', String(g.max ? Math.round((100 * sc.scrollTop) / g.max) : 0));
+  };
+  const scrollBy = (dy) => { sc.scrollTop = Math.max(0, Math.min(geom().max, sc.scrollTop + dy)); };
+  let raf = 0;
+  sc.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; layout(); }); }, { passive: true });
+  rail.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    scrollBy(e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * sc.clientHeight : e.deltaY);
+  }, { passive: false });
+  rail.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    rail.focus({ preventScroll: true });
+    const g = geom();
+    if (!g.max) return;
+    const tr = track.getBoundingClientRect();
+    let grab = e.clientY - thumb.getBoundingClientRect().top;
+    // Boş iz üzerine tıklandıysa tutamaç tıklanan yere gelir ve oradan sürüklenmeye devam edilir
+    if (e.target !== thumb) {
+      grab = g.size / 2;
+      sc.scrollTop = ((e.clientY - tr.top - grab) / g.room) * g.max;
+    }
+    ui.railDrag = { grab };
+    rail.classList.add('dragging');
+    rail.setPointerCapture(e.pointerId);
+  });
+  rail.addEventListener('pointermove', (e) => {
+    if (!ui.railDrag) return;
+    const g = geom();
+    const tr = track.getBoundingClientRect();
+    sc.scrollTop = Math.max(0, Math.min(g.max, ((e.clientY - tr.top - ui.railDrag.grab) / g.room) * g.max));
+  });
+  rail.addEventListener('pointerup', railDragEnd);
+  rail.addEventListener('pointercancel', railDragEnd);
+  rail.addEventListener('keydown', (e) => {
+    const page = sc.clientHeight * 0.9;
+    const map = { ArrowDown: 48, ArrowUp: -48, PageDown: page, PageUp: -page, Home: -Infinity, End: Infinity };
+    if (!(e.key in map)) return;
+    e.preventDefault();
+    const d = map[e.key];
+    if (d === -Infinity) sc.scrollTop = 0; else if (d === Infinity) sc.scrollTop = geom().max; else scrollBy(d);
+  });
+  ui.railLayout = layout;
+  layout();
+}
+function railDragEnd() {
+  if (!ui.railDrag) return;
+  ui.railDrag = null;
+  document.getElementById('vrail')?.classList.remove('dragging');
+  if (ui.renderPending) render();
+}
+window.addEventListener('resize', () => { if (ui.railLayout) ui.railLayout(); });
+window.addEventListener('pointerup', railDragEnd);
+window.addEventListener('blur', railDragEnd);
 
 /* ---------------------------- Aşama hesabı ---------------------------- */
 function currentStage() {
@@ -566,7 +748,7 @@ function chatMessageHTML(m, idx) {
   const open = ui.chat.openSources.has(idx);
   const src = srcs.length ? `<button class="text-link chat-src-link" data-act="chatToggleSources" data-arg="${idx}">${srcs.length} kaynak madde ${open ? '▴' : '▾'}</button>` : '';
   const sec = m.metrics?.total_ms ? `<span>${(m.metrics.total_ms / 1000).toFixed(0)} sn</span>` : '';
-  const list = open ? `<div class="source-list">${srcs.map((s) => `<button class="source-item" data-act="chatOpenSource" data-arg="${idx}|${esc(s.label)}">
+  const list = open ? `<div class="source-list" id="srcList-${idx}">${srcs.map((s) => `<button class="source-item" data-act="chatOpenSource" data-arg="${idx}|${esc(s.label)}">
       <span class="source-main"><strong>${esc(s.madde_no)} — ${esc(s.madde_basligi || 'Başlıksız')}</strong>
       <small>${s.degistirilemez ? '🔒 ' : ''}${esc(s.mevzuat_adi)}</small></span></button>`).join('')}</div>` : '';
   return `<div class="msg"><div class="msg-avatar">✳</div><div class="bubble">
@@ -814,6 +996,7 @@ async function chatStartDraft(idx) {
   Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null, reviewPreview: null });
   ui.adaptFailures.clear(); ui.triageFailed = false;
   S = r.state;
+  ui.scrollTarget = S.has_active_article ? resultTarget() : landingTarget();
   navigate('editor'); render();
   if ((S.work_stage || 0) >= 4) toast(`${S.current_project_id || 'Proje'} açıldı ve kaydedildi.`, 'success');
   else if (S.last_turn?.turn_action === 'RED_WALL_BLOCKED') toast('Proje açıldı ancak Kırmızı Duvar değişikliği durdurdu; gerekçesi ekranda.', 'error');
@@ -869,7 +1052,7 @@ function editorDoneHTML() {
   ${(S.review_queue || []).length && !S.review_edit ? `<div class="card review-edit-card"><div><div class="mini-label">Toplu düzenleme duraklatıldı</div>
     <strong>Sırada ${S.review_queue.length} madde var</strong><div class="card-sub">${S.review_queue.map((x) => esc(x.etiket || x.madde_id)).join(', ')}</div></div>
     <div class="actions"><button class="btn btn-ghost btn-sm" data-act="reviewBatchCancel">İptal et</button><button class="btn btn-primary btn-sm" data-act="reviewNext">Devam et</button></div></div>` : ''}
-  <div class="card done-card ${S.full_check_stale ? 'stale' : ''}"><div><h3>Tüm kararlar verildi</h3>
+  <div class="card done-card ${S.full_check_stale ? 'stale' : ''}" id="doneCard"><div><h3>Tüm kararlar verildi</h3>
     <div class="card-sub">${!r ? 'Son kontrolü yapın; ardından belgeleri indirin.'
       : S.full_check_stale ? 'Son kontrolden sonra değişiklik yaptınız; aşağıdaki rapor güncel değil. Düzenlemeleri bitirince son kontrolü yenileyin.'
         : 'Belgeleri aşağıdan indirebilirsiniz.'}</div></div>
@@ -887,7 +1070,7 @@ function editorDoneHTML() {
       ${notes.map((n, i) => `<div class="list-row"><div class="row-main"><strong>${esc(n.etiket || 'Son kontrol bulgusu')}</strong><small>${esc(n.aciklama)}</small></div>
         <div class="actions"><button class="btn btn-ghost btn-sm" data-act="noteRemove" data-arg="${i}">Paketten çıkar</button></div></div>`).join('')}</div>` : ''}</div>
 
-  ${r ? `<div style="margin-top:16px">${checkReportHTML(r)}</div>` : ''}`;
+  ${r ? `<div id="checkReport" style="margin-top:16px">${checkReportHTML(r)}</div>` : ''}`;
 }
 
 /* ---- Adım 1: Mevzuat seçimi ---- */
@@ -997,7 +1180,7 @@ function editorCompare() {
   ${review ? reviewEditCardHTML(isReviewArticle) : ''}
   ${S.primary_approved ? dominoPanelHTML() : ''}
   ${bannerHTML()}
-  <div class="ws-head">
+  <div class="ws-head" id="wsHead">
     <div><div class="mini-label">${esc(b.mevzuat_adi)}</div>
       <div class="ws-title">${esc(ta.madde_no)} — ${esc(ta.madde_basligi || '')}</div>
       <div class="actions" style="margin-top:6px">${isReviewArticle ? pill('Son kontrol düzeltmesi', 'blue') : isCascade ? pill(isPeer(qItem) ? 'Eş madde' : qItem && qItem.depth > 1 ? `Bağlı madde · ${qItem.depth}. seviye` : 'Bağlı madde', 'blue') : ''} ${locked ? pill('Üst norm · değiştirilemez', 'amber') : ''}
@@ -1010,8 +1193,9 @@ function editorCompare() {
 
   ${qItem?.status === 'ONERI' ? `<div class="single-view" id="peerView">
     ${viewerHTML('main', 'Yürürlükteki metin', '', docPageHTML(b.mevzuat_adi, articles, S.active_madde_id, leftFocus.replace('id="focus-left"', 'id="focus-main"'), { note, changed }))}
-  </div>` : `<div class="compare">
+  </div>` : `<div class="compare has-rail">
     ${viewerHTML('left', 'Yürürlükteki metin', pill(`−${stats.removed_words || 0}`, 'red'), docPageHTML(b.mevzuat_adi, articles, S.active_madde_id, leftFocus, { note }))}
+    ${railHTML()}
     ${viewerHTML('right', 'Önerilen metin', pill(`+${stats.added_words || 0}`, 'green'), docPageHTML(b.mevzuat_adi, articles, S.active_madde_id, rightFocus, { note, changed }))}
   </div>`}
   ${!hasDraft && !locked && !adapting ? '<div class="card-sub" style="margin-top:10px">İpucu: Sağdaki metinden bir bölümü fareyle seçerseniz değişiklik yalnızca o bölüme uygulanır.</div>' : ''}
@@ -1135,7 +1319,7 @@ function dominoPanelHTML() {
   const done = all.filter((i) => ['ONAYLANDI', 'ONAYLANMADI'].includes(i.status)).length;
   const pct = all.length ? Math.round((done / all.length) * 100) : (peerOpen ? 0 : 100);
   // Tüm kararlar verilince 6. adıma (Bitir ve indir) geçilir; bu panel yalnızca 5. adımda görünür
-  return `<div class="card" style="margin-bottom:14px"><div class="card-head" style="margin-bottom:4px"><div><h3>${peerOpen ? 'Ana madde onaylandı' : 'Bağlı maddeler'}</h3>
+  return `<div class="card" id="dominoPanel" style="margin-bottom:14px"><div class="card-head" style="margin-bottom:4px"><div><h3>${peerOpen ? 'Ana madde onaylandı' : 'Bağlı maddeler'}</h3>
     <div class="card-sub">${peerOpen
       ? 'Önce aynı değişikliği alması gerekebilecek eş maddelere bakılır. Eş maddelere karar verdikten sonra, onayladığınız bütün maddelerin bağlı maddeleri listelenir.'
       : 'Önce hangi maddelerin değişmesi gerektiğine bakılır; gerekenler için uyum önerisi hazırlanır. Değiştirerek onayladığınız maddenin kendi bağlı maddeleri de listeye eklenir.'}</div></div>
@@ -1172,7 +1356,7 @@ function bannerHTML() {
   if (t.turn_action === 'RED_WALL_BLOCKED') {
     const c = t.conflict_report || {};
     const a = t.advisor_response || {};
-    return `<div class="banner red">${close}<h4>⛔ Bu değişiklik yapılamaz: üst norma aykırı</h4>
+    return `<div id="turnBanner" class="banner red">${close}<h4>⛔ Bu değişiklik yapılamaz: üst norma aykırı</h4>
       <div>Taslağınız değiştirilmeden korundu. Aşağıdaki önerilerden birini kullanabilirsiniz.</div>
       ${c.gerekce ? `<details class="more"><summary>Neden?</summary><div>${esc(c.gerekce)}</div></details>` : ''}
       ${(a.onerilen_alternatifler || []).map((alt, i) => `<div class="alt-card"><div><div class="mini-label" style="margin-bottom:3px">Öneri ${i + 1}</div>${esc(alt)}</div>
@@ -1182,7 +1366,7 @@ function bannerHTML() {
   if (t.turn_action === 'TARGET_NEEDED') {
     // H6: komutun hangi maddeye ait olduğu belirlenemedi; hiçbir madde değiştirilmedi
     const cands = t.target_candidates || [];
-    return `<div class="banner amber">${close}<h4>Hangi maddeyi kastettiniz?</h4>
+    return `<div id="turnBanner" class="banner amber">${close}<h4>Hangi maddeyi kastettiniz?</h4>
       <div>Komutunuzun hangi maddeye uygulanacağı belirlenemedi, bu yüzden hiçbir madde değiştirilmedi. Belgeyi ve madde numarasını yazın (örn. "ODTÜ Lisans Yönetmeliği madde 35") ya da aşağıdan maddeyi açıp komutu tekrar gönderin.</div>
       ${cands.map((c) => `<div class="alt-card"><div><strong>${esc(c.mevzuat_adi)} — ${esc(c.madde_no)}</strong> ${esc(c.madde_basligi || '')}${c.degistirilemez ? ' ' + pill('Üst norm · değiştirilemez', 'amber') : ''}</div>
         ${c.degistirilemez ? '' : `<button class="btn btn-outline btn-sm" data-act="openArticleAnywhere" data-arg="${esc(c.madde_id)}">Bu maddeyi aç</button>`}</div>`).join('')}</div>`;
@@ -1191,7 +1375,7 @@ function bannerHTML() {
     const c = t.conflict_report || {};
     const warn = c.conflict_level === 'UYARI_DUZENLEME_GEREKLI';
     const reason = t.draft_output?.degisiklik_gerekcesi;
-    return `<div class="banner ${warn ? 'amber' : 'green'}">${close}<h4>${warn ? '⚠ Taslak güncellendi, dikkat edilmesi gereken bir nokta var' : '✓ Taslak güncellendi ve üst normlara uygun bulundu'}</h4>
+    return `<div id="turnBanner" class="banner ${warn ? 'amber' : 'green'}">${close}<h4>${warn ? '⚠ Taslak güncellendi, dikkat edilmesi gereken bir nokta var' : '✓ Taslak güncellendi ve üst normlara uygun bulundu'}</h4>
       ${warn && c.gerekce ? `<div>${esc(c.gerekce)}</div>` : ''}
       ${reason ? `<details class="more"><summary>Değişikliğin gerekçesi</summary><div>${esc(reason)}</div></details>` : ''}</div>`;
   }
@@ -1200,7 +1384,7 @@ function bannerHTML() {
   // Sürüm numaralı teknik mesajlar sade dille gösterilir
   const plain = { UNDO_RESTORED: 'Önceki hâline dönüldü.', REDO_RESTORED: 'Son değişiklik yeniden uygulandı.' }[t.turn_action];
   const green = /APPROVED|ONAYLANDI|ALL_COMPLETED|CASCADE_COMPLETED|LOADED|RESUMED/.test(t.turn_action || '');
-  return `<div class="banner ${green ? 'green' : 'blue'}">${close}${esc(plain || t.status_message)}</div>`;
+  return `<div id="turnBanner" class="banner ${green ? 'green' : 'blue'}">${close}${esc(plain || t.status_message)}</div>`;
 }
 
 /* ---- Komut alanı ---- */
@@ -1412,7 +1596,7 @@ function reviewPreviewHTML() {
 // Onay aşamasında, açık son kontrol düzeltmesinin üstteki bilgi kartı
 function reviewEditCardHTML(isReviewArticle) {
   const r = S.review_edit;
-  return `<div class="card review-edit-card"><div><div class="mini-label">Son kontrol düzeltmesi</div>
+  return `<div class="card review-edit-card" id="reviewEditCard"><div><div class="mini-label">Son kontrol düzeltmesi</div>
     <strong>${esc(r.etiket)}</strong><div class="card-sub">${isReviewArticle
       ? 'Proje onay aşamasına döndü. Yalnızca bu madde yeniden yazıldı; yeni taslağı onaylarsanız ikinci değişiklik kaydedilir, onaylamazsanız önceki hâli kalır.'
       : 'Bu maddenin düzeltmesi onayınızı bekliyor.'}</div>
@@ -1450,7 +1634,8 @@ async function reviewEdit(it, id) {
     () => api('/api/review_edit', { madde_id: id, gerekce: it.aciklama || '', kaynak: it.kaynak || '', talimat: it.talimat || '' }));
   if (!res) { ui.reviewBatchActive = false; return; }  // hata: toplu düzenleme duraklar ("Devam et" ile sürer)
   ui.reviewPreview = null; ui.manual = false; ui.dismissedBanner = null;
-  S = res; navigate('editor'); render(); window.scrollTo(0, 0);
+  S = res; ui.scrollTarget = { sel: ['#reviewEditCard', '#wsHead'], always: true, also: '#focus-right' };
+  navigate('editor'); render();
   maybePrefetchReview();
 }
 // Toplu düzenleme: kullanıcı açık maddeye karar verirken sıradaki maddelerin taslakları arka planda
@@ -1491,8 +1676,9 @@ async function reviewDecide(accept) {
   const res = await busy(accept ? 'Düzeltme onaylanıyor...' : 'Önceki hâline dönülüyor...', '', () => api('/api/review_decision', { accept }));
   if (!res) return;
   ui.manual = false; ui.dismissedBanner = null;
+  // Sıradaki düzeltme açılacaksa reviewEdit yönlendirir; değilse "Bitir ve indir" kartına ya da bağlı maddelere
+  ui.scrollTarget = (res.review_queue || []).length ? null : res.all_cascade_completed ? { sel: '#doneCard', always: true } : ['#dominoPanel', '#wsHead'];
   applyState(res);
-  window.scrollTo(0, 0);
   // Son kontrol kendiliğinden yenilenmez: kullanıcı düzenlemeleri bitirip "Son kontrolü yenile"ye basar
   if ((res.review_queue || []).length) { maybeNextReview(); return; }
   if (accept) toast(res.full_check_stale ? 'Düzeltme kaydedildi. Düzenlemeleri bitirince "Son kontrolü yenile"ye basın.' : 'Düzeltme kaydedildi.', 'success');
@@ -1778,6 +1964,7 @@ async function runPrompt(message) {
     showLoading('Taslak hazırlanıyor...', 'Değişiklik yazılıyor ve üst norm denetimi yapılıyor');
     const res = await api('/api/turn', { message: msg, selected_quote: quote });
     ui.cmd = ''; ui.quote = ''; ui.dismissedBanner = null;
+    ui.scrollTarget = resultTarget();
     applyState(res);
     return true;
   });
@@ -1794,6 +1981,7 @@ async function decide(decision) {
   if (!res) return;
   ui.manual = false;
   ui.dismissedBanner = null;
+  ui.scrollTarget = res.all_cascade_completed ? '#doneCard' : ['#dominoPanel', '#wsHead'];
   applyState(res);
   if (decision === 'ONAYLANDI') toast('Karar kaydedildi.', 'success');
 }
@@ -1802,7 +1990,7 @@ async function openArticleAnywhere(maddeId) {
   const res = await busy('Madde açılıyor...', '', () => api('/api/open_article', { madde_id: maddeId }));
   if (res) {
     ui.manual = false; ui.quote = ''; S = res;
-    if (activeQueueItem()?.status === 'ONERI') ui.scrollTarget = '#peerView';
+    ui.scrollTarget = landingTarget();
     navigate('editor'); render(); maybeRunCascade();
   }
 }
@@ -1857,7 +2045,7 @@ async function peerDecide(id, accept) {
   ui.peerDeciding = true; render();
   try {
     const data = await api('/api/peer_decision', { madde_id: id, accept });
-    if (data) S = data;
+    if (data) { S = data; ui.scrollTarget = landingTarget(); }
   } catch (err) { toast(err.message, 'error'); }
   ui.peerDeciding = false;
   if (ME) { if (['editor', 'projects'].includes(ui.page)) render(); maybeRunCascade(); }
@@ -1889,7 +2077,10 @@ async function runCascadeAdaptation(item) {
   if (ui.page === 'editor') render();
   try {
     const data = await api('/api/adapt_cascade_article', { madde_id: id }, undefined, ctl.signal);
-    if (!ctl.signal.aborted) S = data;
+    if (!ctl.signal.aborted) {
+      S = data;
+      if (ui.page === 'editor' && S.active_madde_id === id && !ui.scrollTarget) ui.scrollTarget = { sel: '#focus-right', scroll: false };
+    }
   } catch (err) {
     if (!ctl.signal.aborted && err.message !== 'Oturum kapandı.') {
       ui.adaptFailures.add(id);
@@ -1930,11 +2121,11 @@ const ACTIONS = {
   newWork: async () => {
     // Açık proje kendi klasöründe kayıtlı; yeni proje her zaman yeni bir kimlikle açılır
     const res = await busy('Yeni proje açılıyor...', '', () => api('/api/projects/new', {}));
-    if (res) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null, reviewPreview: null }); ui.adaptFailures.clear(); ui.triageFailed = false; S = res; navigate('editor'); render(); }
+    if (res) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null, reviewPreview: null }); ui.adaptFailures.clear(); ui.triageFailed = false; S = res; ui.scrollTarget = landingTarget(); navigate('editor'); render(); }
   },
   openProject: async (id) => {
     const r = await busy('Proje açılıyor...', 'Değişiklikler ve kararlar yükleniyor', () => api('/api/projects/open', { project_id: id }));
-    if (r) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null, reviewPreview: null }); ui.adaptFailures.clear(); ui.triageFailed = false; S = r; navigate('editor'); render(); maybeRunCascade(); }
+    if (r) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '', dismissedBanner: null, reviewPreview: null }); ui.adaptFailures.clear(); ui.triageFailed = false; S = r; ui.scrollTarget = landingTarget(); navigate('editor'); render(); maybeRunCascade(); }
   },
   renameProject: (id) => {
     const pr = (S.projects || []).find((x) => x.project_id === id);
@@ -1969,7 +2160,7 @@ const ACTIONS = {
   toggleExamples: () => { ui.showExamples = !ui.showExamples; render(); },
   selectDoc: async (id) => {
     const res = await busy('Belge açılıyor...', '', () => api('/api/select_document', { mevzuat_id: id || null }));
-    if (res) { ui.articleSearch = ''; ui.dismissedBanner = null; S = res; navigate('editor'); render(); }
+    if (res) { ui.articleSearch = ''; ui.dismissedBanner = null; S = res; ui.scrollTarget = landingTarget(); navigate('editor'); render(); }
   },
   preselect: async (id, el) => {
     // Sayfadaki maddeye tıklandıysa, maddenin ekrandaki konumunu sakla; yeniden çizimde aynı yerde tutulur
@@ -1992,20 +2183,20 @@ const ACTIONS = {
     const alt = S.last_turn?.advisor_response?.onerilen_alternatifler?.[Number(i)];
     if (alt) { ui.cmd = alt; render(); const c = $('#cmdInput'); if (c) { c.focus(); c.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }
   },
-  undo: async () => { const r = await busy('Önceki hâline dönülüyor...', '', () => api('/api/undo', {})); if (r) applyState(r); },
+  undo: async () => { const r = await busy('Önceki hâline dönülüyor...', '', () => api('/api/undo', {})); if (r) { ui.scrollTarget = { sel: '#focus-right', scroll: false }; applyState(r); } },
   toggleManual: () => { ui.manual = !ui.manual; render(); if (ui.manual) $('#manualText')?.focus(); },
   saveManual: async () => {
     const text = $('#manualText')?.value || '';
     const note = $('#manualNote')?.value || '';
     const r = await busy('Elle düzenleme denetleniyor...', 'Üst normlara uygunluk kontrol ediliyor', () => api('/api/manual_edit', { new_text: text, note }));
-    if (r) { if (r.last_turn?.turn_action !== 'RED_WALL_BLOCKED') ui.manual = false; ui.dismissedBanner = null; applyState(r); }
+    if (r) { if (r.last_turn?.turn_action !== 'RED_WALL_BLOCKED') ui.manual = false; ui.dismissedBanner = null; ui.scrollTarget = resultTarget(); applyState(r); }
   },
   decide: (d) => decide(d),
   frNote: async (i) => {
     const it = ui.frItems[Number(i)];
     if (!it) return;
     const res = await busy('Kaydediliyor...', '', () => api('/api/review_note', { anahtar: it.anahtar, aciklama: it.aciklama, etiket: it.etiket, madde_id: it.madde_id || '', kaynak: it.kaynak, remove: frHasNote(it) }));
-    if (res) { S = res; render(); toast(res.last_turn?.status_message || 'Kaydedildi.', 'success'); }
+    if (res) { S = res; render(); toast(res.last_turn?.status_message || (frHasNote(it) ? 'Not pakete eklendi; yukarıdaki "İndir" kartında görünür.' : 'Not paketten çıkarıldı.'), 'success'); }
   },
   noteRemove: async (i) => {
     const n = (S.review_notes || [])[Number(i)];
@@ -2017,15 +2208,21 @@ const ACTIONS = {
     const it = ui.frItems[Number(i)];
     if (!it || !it.madde_id) return;
     ui.reviewPreview = { ...it, i: Number(i) };
+    ui.reviewReturnY = window.scrollY;
     ui.scrollTarget = '#reviewPreview';
     render();
   },
-  frClose: () => { ui.reviewPreview = null; render(); },
+  frClose: () => {
+    const y = ui.reviewReturnY;
+    ui.reviewPreview = null; ui.reviewReturnY = null;
+    render();
+    if (y != null) { ui.revealUntil = Date.now() + 900; window.scrollTo({ top: y, behavior: REDUCED_MOTION ? 'auto' : 'smooth' }); }
+  },
   frKeep: async (i) => {
     const it = ui.frItems[Number(i)];
     if (!it) return;
     const res = await busy('Kaydediliyor...', '', () => api('/api/review_keep', { madde_id: it.madde_id, etiket: it.etiket || '', gerekce: it.aciklama || '' }));
-    if (res) { ui.reviewPreview = null; S = res; render(); toast('Madde değiştirilmeyecek.', 'success'); }
+    if (res) { const y = ui.reviewReturnY; ui.reviewPreview = null; ui.reviewReturnY = null; S = res; render(); if (y != null) window.scrollTo({ top: y, behavior: REDUCED_MOTION ? 'auto' : 'smooth' }); toast('Madde değiştirilmeyecek.', 'success'); }
   },
   frUnkeep: async (id) => {
     const res = await busy('Kaydediliyor...', '', () => api('/api/review_keep', { madde_id: id, undo: true }));
@@ -2059,10 +2256,10 @@ const ACTIONS = {
     const res = await busy('İptal ediliyor...', '', () => api('/api/review_batch', { items: [] }));
     if (res) { ui.reviewBatchActive = false; S = res; render(); toast('Toplu düzenleme iptal edildi.', 'success'); }
   },
-  retryAdapt: (id) => { ui.adaptFailures.delete(id); maybeRunCascade(); },
+  retryAdapt: (id) => { ui.adaptFailures.delete(id); reveal('#wsHead'); maybeRunCascade(); },
   forceAdapt: async (id) => {
     const res = await busy('Madde açılıyor...', '', () => api('/api/cascade_force_adapt', { madde_id: id }));
-    if (res) { S = res; render(); maybeRunCascade(); }
+    if (res) { S = res; ui.scrollTarget = { sel: '#wsHead', always: true }; render(); maybeRunCascade(); }
   },
 
   openGraph: () => openGraphModal(),
@@ -2072,11 +2269,11 @@ const ACTIONS = {
     if (!doc) return;
     closeModal();
     const res = await busy('Madde hazırlanıyor...', '', () => api('/api/projects/start_article', { madde_id: maddeId }));
-    if (res) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '' }); ui.dismissedBanner = `${res.last_turn?.turn_action}|${res.last_turn?.status_message}`; S = res; navigate('editor'); render(); }
+    if (res) { Object.assign(ui, { cmd: '', quote: '', manual: false, articleSearch: '' }); ui.dismissedBanner = `${res.last_turn?.turn_action}|${res.last_turn?.status_message}`; S = res; ui.scrollTarget = landingTarget(); navigate('editor'); render(); }
   },
   runCheck: async () => {
     const r = await busy('Son kontrol yapılıyor...', 'Son metinler üst normlarla ve birbirleriyle karşılaştırılıyor, atıflar taranıyor', () => api('/api/full_legislation_check', {}));
-    if (r) { ui.checkTab = 'cross'; S = r; navigate('editor'); render(); toast('Kontrol tamamlandı.', 'success'); }
+    if (r) { ui.checkTab = 'cross'; S = r; ui.scrollTarget = '#checkReport'; navigate('editor'); render(); toast('Kontrol tamamlandı.', 'success'); }
   },
   checkTab: (t) => { ui.checkTab = t; ui.reviewPreview = null; render(); },
   approveGm: async (mevzuatId) => {
@@ -2088,12 +2285,24 @@ const ACTIONS = {
 
   libOpen: async (id) => {
     const doc = await busy('Belge yükleniyor...', '', () => api(`/api/library/document?mevzuat_id=${encodeURIComponent(id)}`));
-    if (doc) { ui.libDoc = doc; ui.libArticleSearch = ''; render(); window.scrollTo(0, 0); }
+    if (doc) {
+      ui.libReturn = { y: ui.libDoc ? 0 : window.scrollY, id };
+      ui.libDoc = doc; ui.libArticleSearch = ''; ui.scrollTarget = { focus: '#libArticleSearch', scroll: false, flash: false }; render(); window.scrollTo(0, 0);
+    }
   },
-  libBack: () => { ui.libDoc = null; render(); },
+  libBack: () => {
+    const back = ui.libReturn;
+    ui.libDoc = null; ui.libReturn = null;
+    render();
+    if (back) {
+      window.scrollTo(0, back.y);
+      const btn = document.querySelector(`[data-act="libOpen"][data-arg="${CSS.escape(back.id)}"]`);
+      if (btn) { reveal({ sel: btn.closest('.list-row') || btn, block: 'nearest' }); btn.focus({ preventScroll: true }); }
+    }
+  },
   editArticle: async (maddeId) => {
     const res = await busy('Madde hazırlanıyor...', '', () => api('/api/projects/start_article', { madde_id: maddeId }));
-    if (res) { ui.dismissedBanner = `${res.last_turn?.turn_action}|${res.last_turn?.status_message}`; S = res; navigate('editor'); render(); }
+    if (res) { ui.dismissedBanner = `${res.last_turn?.turn_action}|${res.last_turn?.status_message}`; S = res; ui.scrollTarget = landingTarget(); navigate('editor'); render(); }
   },
 
   chatSend: () => chatSend($('#chatInput')?.value || ''),
@@ -2113,8 +2322,13 @@ const ACTIONS = {
     render();
   },
   chatOpenSource: (arg) => { const [i, lab] = String(arg).split('|'); chatOpenSource(i, lab); },
-  chatToggleSources: (i) => { const k = Number(i); if (ui.chat.openSources.has(k)) ui.chat.openSources.delete(k); else ui.chat.openSources.add(k); render(); },
-  chatOpenInLibrary: async (id) => { closeModal(); await ACTIONS.libOpen(id); navigate('library'); },
+  chatToggleSources: (i) => {
+    const k = Number(i);
+    if (ui.chat.openSources.has(k)) ui.chat.openSources.delete(k);
+    else { ui.chat.openSources.add(k); ui.scrollTarget = { sel: `#srcList-${k}`, block: 'nearest', flash: false }; }
+    render();
+  },
+  chatOpenInLibrary: async (id) => { closeModal(); ui.libDoc = null; navigate('library'); await ACTIONS.libOpen(id); },
   chatStartDraft: (i) => chatStartDraft(i),
   chatDecline: (i) => {
     const msgs = ui.chat.conv?.messages || [];
@@ -2161,6 +2375,7 @@ document.addEventListener('keydown', (e) => {
   if (e.target.id === 'reviewNote' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ACTIONS.reviewRedraft(); }
   if (e.target.id === 'chatInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); chatSend(e.target.value); }
   if (e.target.id === 'renameInput' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ACTIONS.saveRename(e.target.closest('.modal')?.querySelector('[data-act="saveRename"]')?.dataset.arg); }
+  if (e.key === 'Tab' && $('#modalRoot').innerHTML) trapModalTab(e);
   if (e.key === 'Escape' && $('#modalRoot').innerHTML) { if (confirmResolver) { const r = confirmResolver; confirmResolver = null; r(false); } else closeModal(); }
 });
 

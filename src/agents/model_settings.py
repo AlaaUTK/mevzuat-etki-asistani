@@ -40,6 +40,12 @@ THINKING_STEP_INFO: Dict[str, Dict[str, str]] = {
         "desc": "Ana madde onaylandıktan sonra, aynı değişikliğin başka hangi maddelere de uygulanması gerektiğine "
                 "karar verilirken model düşünür. Elemeyi daha dikkatli yapabilir; öneriler daha geç gelir.",
     },
+    "son_kontrol": {
+        "label": "Son kontrolde düşünme",
+        "desc": "6. adımdaki son kontrolde, değişen bütün maddelerin son metinleri birbirleriyle ve üst normlarla "
+                "tutarlı mı diye incelenirken model düşünür. Çelişkileri daha dikkatli yakalayabilir; kontrol "
+                "10-60 sn uzar.",
+    },
     "sohbet_fikir": {
         "label": "Sohbette değişiklik fikri değerlendirmesinde düşünme",
         "desc": "Sohbet Asistanı'nda \"şunu değiştirsek olur mu?\" sorularında model üst norm sınırlarını düşünerek "

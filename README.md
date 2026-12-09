@@ -89,7 +89,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8501
 | `COOKIE_SECURE` | `false` | Sunucu HTTPS arkasındaysa `true` yapın: çerez yalnızca şifreli bağlantıda gider, HSTS başlığı eklenir |
 | `ENABLE_API_DOCS` | `false` | `/docs`, `/redoc` ve `/openapi.json` sayfalarını açar; yalnızca geliştirmede kullanın |
 
-Ayar değişikliği, sunucu yeniden başlatılınca geçerli olur. `MODEL_LLM`, `LLM_THINKING_STEPS` (denetim, taslak, eş madde ve sohbet fikri adımları) ve `LLM_THINKING_BUDGET_SEC` yalnızca varsayılandır: yönetici **Model Ayarları** sayfasından değiştirirse oradaki seçim geçerli olur ve yeniden başlatma gerekmez.
+Ayar değişikliği, sunucu yeniden başlatılınca geçerli olur. `MODEL_LLM`, `LLM_THINKING_STEPS` (denetim, taslak, eş madde, son kontrol ve sohbet fikri adımları) ve `LLM_THINKING_BUDGET_SEC` yalnızca varsayılandır: yönetici **Model Ayarları** sayfasından değiştirirse oradaki seçim geçerli olur ve yeniden başlatma gerekmez.
 
 ### Sağlık kontrolü
 
@@ -109,7 +109,7 @@ Menüde üç sayfa vardır; yönetici hesaplarında bunlara **Yönetici Paneli**
 | **Projeler** | Kimlikli projeler (P-0001, P-0002, …) kutucuklar hâlinde; "＋ Yeni proje" ile yeni proje. Bir projeye girince 6 adımlı proje ekranı açılır (aşağıda) |
 | **Mevzuat Kütüphanesi** | 36 belgenin tam metni, madde madde; renkli noktalar norm seviyesini gösterir |
 | **Yönetici Paneli** (yalnızca yönetici) | Belge/madde/atıf sayıları, kullanıcılar (ad, e-posta, yetki, son giriş, proje ve sohbet sayıları, açık oturum), projelerin aşamalara göre dağılımı (pasta grafiği), son çalışılan projeler, son oturum olayları ve teknik bilgiler (modeller, veri boyutu, çalışma süresi). Salt okunurdur; `GET /api/admin/overview` yalnızca yönetici rolüne açıktır |
-| **Model Ayarları** (yalnızca yönetici) | Çalışırken değiştirilebilen ayarlar; her birinin altında neyi etkilediği yazar. Gruplar: LLM modeli; düşünme (Kırmızı Duvar denetimi, taslak, eş madde, sohbet fikri, düşünme süre sınırı); değişiklik akışı (eş madde araması, eş madde öneri sınırı 1–10, domino derinliği 1–3); sohbet kaynak sayısı; LLM zaman aşımı. Seçimler `data/app/model_ayarlari.json` dosyasına yazılır, `.env`'in önüne geçer ve bir sonraki LLM çağrısından itibaren tüm kullanıcılar için geçerlidir. Ayarlar tek tek ya da topluca varsayılana döndürülebilir (`GET/POST /api/admin/model_settings`, `POST /api/admin/model_settings/reset`) |
+| **Model Ayarları** (yalnızca yönetici) | Çalışırken değiştirilebilen ayarlar; her birinin altında neyi etkilediği yazar. Gruplar: LLM modeli; düşünme (Kırmızı Duvar denetimi, taslak, eş madde, son kontrol, sohbet fikri, düşünme süre sınırı); değişiklik akışı (eş madde araması, eş madde öneri sınırı 1–10, domino derinliği 1–3); sohbet kaynak sayısı; LLM zaman aşımı. Seçimler `data/app/model_ayarlari.json` dosyasına yazılır, `.env`'in önüne geçer ve bir sonraki LLM çağrısından itibaren tüm kullanıcılar için geçerlidir. Ayarlar tek tek ya da topluca varsayılana döndürülebilir (`GET/POST /api/admin/model_settings`, `POST /api/admin/model_settings/reset`) |
 
 ---
 
@@ -151,7 +151,12 @@ Proje ekranı altı adımdan oluşur. Etkilenen maddeler, son kontrol ve indirme
    - Ana maddede değişen süre ve sayıların alt maddelerde eski değeriyle kalıp kalmadığına da bakar.
    - **Bozuk fıkra/bent atıfları (kural ile):** Değişen maddeden bir fıkra ya da bent çıkarıldıysa veya numarası kaydıysa, ona atıf yapan maddeler bulunur. Örnek: ÇAP m.7'den 3. fıkra çıkarılırsa eski 4. fıkra 3. olur ve "7. maddesinin 4-b bendi" diyen Geçici Madde 1 yanlış yeri gösterir. Atıf yapan madde de değiştirildiyse son metni yeni numaralara göre denetlenir.
    - **Atıfı olmayan ama ilgili maddeler (anlamsal arama):** Atıf grafında bağlı görünmeyen ama içerik olarak benzeyen maddeler vektör aramasıyla bulunur (değişen madde başına en fazla 3). Eş madde olarak önerilip kararı verilen maddeler burada tekrar listelenmez.
-   - **Son metinlerin LLM ile denetimi (tek, düşünmesiz çağrı):** Değişen bütün maddelerin son metinleri birlikte okunur: üst normlara uygunluk, maddelerin birbiriyle tutarlılığı ve anlamsal aramada bulunan maddelerin gözden geçirilmesi gerekip gerekmediği. LLM yanıt vermezse kural denetimleri yine yapılır, raporda not düşülür ve "Kontrolü yenile" ile tekrar denenebilir.
+   - **Son metinlerin LLM ile denetimi (tek çağrı):** Değişen bütün maddelerin son metinleri birlikte okunur: üst normlara uygunluk, maddelerin birbiriyle tutarlılığı ve anlamsal aramada bulunan maddelerin gözden geçirilmesi gerekip gerekmediği. Düşünme varsayılan olarak kapalıdır; Model Ayarları'ndaki "Son kontrolde düşünme" ile açılır. LLM yanıt vermezse kural denetimleri yine yapılır, raporda not düşülür ve "Kontrolü yenile" ile tekrar denenebilir.
+   - **Bulgular üzerinde işlem:** Her bulgu için şunlar yapılabilir:
+     - **Değişiklik paketine ekle:** Madde değişmez; bulgu Word değişiklik paketine "Son kontrol notları" olarak eklenir (geri alınabilir).
+     - **Maddeyi düzenle / Değiştir:** Proje onay aşamasına döner; yalnızca o madde, bulunan konuyla birlikte yeniden yazdırılır ve Kırmızı Duvar denetiminden geçer. Onaylanırsa ikinci değişiklik kaydedilir, reddedilirse önceki hâli kalır. Onaylanan madde değiştiyse bağlı maddeleri domino listesine eklenir; liste boşsa son kontrol kendiliğinden yeniden çalışır.
+     - **Tümünü düzenle:** Birden fazla madde sıraya alınır; kullanıcı ekrandaki maddeye karar verirken sıradakinin taslağı arka planda hazırlanır.
+     - **Kalsın:** Madde değişmez ve sonraki kontrollerde tekrar önerilmez (geri alınabilir).
    - LLM bir son metin için uyarı ya da aykırılık şüphesi bildirirse Senato özetindeki "emredici sınırları aşan husus tespit edilmemiştir" cümlesi yazılmaz; ilgili madde belirtilir.
    - Gerekirse kazanılmış hakları koruyan bir **geçici madde** önerilir.
    - Senato'ya sunulacak özet ve gerekçe hazırlanır.
@@ -341,11 +346,12 @@ Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer ve
 
 | Komut | Kapsam | LLM gerekir mi |
 |---|---|---|
-| `python -m src.agents.test_bulgu_duzeltmeleri` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar, indirmede üretilen çıktılar (51 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
+| `python -m src.agents.test_bulgu_duzeltmeleri` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar, indirmede üretilen çıktılar (63 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
 | `python -m src.agents.test_cok_seviyeli_domino` | Çok seviyeli domino (zincir, budama, döngü ve derinlik sınırı) ve ön değerlendirme (otomatik koruma, "yine de hazırla", kural güvencesi; 40 kontrol) | Hayır |
 | `python -m src.agents.test_es_madde` | Eş madde akışı: aday toplama, öneri, evet/hayır, cevapsız onay engeli, bağlı madde kurulumu, kayıt/yükleme, son kontrol dışlaması (33 kontrol) | Hayır |
 | `python -m src.agents.test_dusunme_siniri` | Düşünme süre sınırı aşılınca düşünmesiz tekrar (akışlı ve akışsız çağrılar) | Hayır |
 | `python -m src.agents.test_son_kontrol` | Son kontrol: fıkra/bent yapısı, bozuk atıflar (ÇAP m.7, Lisans m.28), atıf biçimleri, anlamsal aday süzgeci, LLM denetimi ve LLM hatası, orkestratör raporu (35 kontrol) | Hayır |
+| `python -m src.agents.test_son_kontrol_etkilesimli` | Son kontrol bulguları üzerinde işlem: pakete not ekleme, "Kalsın", maddeyi yeniden düzenleme (onay/ret), toplu düzenleme, kayıt/yükleme, API ve LLM hatası (92 kontrol) | Hayır |
 | `python -m src.agents.test_proje_sistemi` | Proje kimlikleri, ad verme, kutucuk özeti, silinen proje; sohbetten proje açılırken LLM hatasında boş proje kalmaması (34 kontrol) | Hayır |
 | `python -m src.agents.test_phase1_foundation` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
 | `python -m src.agents.test_chat_agent` | Sohbet araması: beklenen maddenin ilk sonuçlarda gelmesi | Yalnızca embedding ve rerank |

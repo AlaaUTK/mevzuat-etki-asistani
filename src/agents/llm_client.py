@@ -33,7 +33,7 @@ DEFAULT_MODEL_LLM = model_settings.DEFAULT_MODEL_LLM
 
 # Düşünme (reasoning) adım bazında açılır. Adımlar: hedef (çok turlu niyet/hedef sınıflandırma), niyet,
 # taslak, denetim (Kırmızı Duvar), danisman, es_madde, son_kontrol, triyaj, sohbet_plan, sohbet_bilgi,
-# sohbet_sohbet, sohbet_fikir. denetim / taslak / es_madde / sohbet_fikir yönetici hesabının "Model Ayarları"
+# sohbet_sohbet, sohbet_fikir. denetim / taslak / es_madde / son_kontrol / sohbet_fikir yönetici hesabının "Model Ayarları"
 # sayfasından açılıp kapatılır (src/agents/model_settings.py); diğerleri .env'deki LLM_THINKING_STEPS'e bakar.
 # 07.12.2026 model karşılaştırması: qwen3.8-flash-next'te yalnızca denetimin düşünmesi kaliteyi korurken
 # ortalama turu gemma'nın eski ayarına göre ~3,3 kat hızlandırdı. Sohbetteki değişiklik fikrinde düşünme
