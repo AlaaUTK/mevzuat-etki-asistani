@@ -1,8 +1,7 @@
 """
-Atıf grafı (data/processed/citations_graph.json) için tek ortak yükleyici — 07.12.2026.
+Atıf grafı (data/processed/citations_graph.json) için tek ortak yükleyici.
 
-Eskiden graf dört ayrı yerde (orkestratör — her kullanıcı için ayrı —, oturum yöneticisi,
-arama motoru, sunucu) baştan okunuyordu. Artık süreç başına bir kez okunur ve
+Graf süreç başına bir kez okunur ve
 "bu maddenin atıf yaptıkları" / "bu maddeye atıf yapanlar" dizinleriyle birlikte paylaşılır.
 Dizinlerdeki kenar sırası dosyadaki sırayla aynıdır.
 """

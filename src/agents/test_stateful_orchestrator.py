@@ -1,6 +1,5 @@
 """
-2. Yol Haritası — Faz 2 (Perşembe Görev 3):
-Durum Bilgili (Stateful) ve Çok Turlu Orkestratör Doğrulama Betiği
+Canlı LLM ile test: durum bilgili (Stateful) ve Çok Turlu Orkestratör Doğrulama Betiği
 (src/agents/test_stateful_orchestrator.py).
 
 Test Edilen 4 Turlu Canlı Senaryo:
@@ -25,7 +24,7 @@ from src.agents.stateful_orchestrator import StatefulMevzuatOrchestrator
 
 def main() -> None:
     print("=" * 96)
-    print("2. YOL HARİTASI — FAZ 2 (PERŞEMBE): HAFIZALI ORKESTRATÖR (STATEFUL ORCHESTRATOR) 4 TURLU TEST")
+    print("HAFIZALI ORKESTRATÖR (STATEFUL ORCHESTRATOR) 4 TURLU TEST")
     print("=" * 96)
 
     with StatefulMevzuatOrchestrator() as orchestrator:

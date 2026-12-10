@@ -1,5 +1,5 @@
 """
-Model ve sistem ayarları (src/agents/model_settings.py) — 07.12.2026.
+Model ve sistem ayarları (src/agents/model_settings.py).
 
 Yalnızca yönetici hesaplarının açabildiği "Model Ayarları" sayfasından değiştirilen ayarlar burada
 tanımlanır ve data/app/model_ayarlari.json dosyasında saklanır. Panelden değiştirilmemiş bir ayar

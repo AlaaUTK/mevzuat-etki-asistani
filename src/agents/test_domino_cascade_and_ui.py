@@ -1,7 +1,6 @@
 """
-2. Yol Haritası — Faz 3 & Faz 4 (Perşembe):
-Domino Etkilenen Maddelere Geçiş (Cascade Transition), 0ms Hızlı Undo ve
-PDF Split-Diff Görünümü Doğrulama Betiği (src/agents/test_domino_cascade_and_ui.py).
+Domino komutu, hızlı geri alma ve yan yana fark verisi için canlı LLM ile test
+(src/agents/test_domino_cascade_and_ui.py).
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ from src.agents.stateful_orchestrator import StatefulMevzuatOrchestrator
 
 def main() -> None:
     print("=" * 96)
-    print("2. YOL HARİTASI — PERŞEMBE: DOMİNO ZİNCİRLEME GEÇİŞ & PDF SPLIT-DIFF DOĞRULAMA TESTİ")
+    print("DOMİNO ZİNCİRLEME GEÇİŞ VE YAN YANA FARK TESTİ")
     print("=" * 96)
 
     with StatefulMevzuatOrchestrator() as orchestrator:
@@ -70,7 +69,7 @@ def main() -> None:
         print("\n" + "-" * 96)
         print(f"[ADIM 2 - DOMİNO GEÇİŞ TESTİ] Kullanıcı: \"{domino_msg}\"")
         domino_res = orchestrator.process_turn(domino_msg)
-        # 07.12.2026: komut artık "Düzenlemeyi onayla" ile aynı işi yapar: ana madde onaylanır, ilk bağlı
+        # Komut "Düzenlemeyi onayla" ile aynı işi yapar: ana madde onaylanır, ilk bağlı
         # madde açılır; uyum taslağı (v1) her zamanki gibi ayrıca (/api/adapt_cascade_article) hazırlanır.
         print(f"  -> Aksiyon (`turn_action`) : {domino_res['turn_action']}")
         print(f"  -> Sistem Durum Mesajı     : {domino_res['status_message']}")
@@ -101,7 +100,7 @@ def main() -> None:
         assert split, "bağlı madde için yan yana fark verisi üretilmeli"
 
     print("\n" + "=" * 96)
-    print("DOMİNO ZİNCİRLEME GEÇİŞ, 0ms HIZLI UNDO VE PDF SPLIT-DIFF TESTİ BAŞARIYLA TAMAMLANDI.")
+    print("DOMİNO ZİNCİRLEME GEÇİŞ, HIZLI GERİ ALMA VE YAN YANA FARK TESTİ BAŞARIYLA TAMAMLANDI.")
     print("=" * 96)
 
 

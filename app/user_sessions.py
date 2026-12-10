@@ -1,8 +1,7 @@
 """
 Mevzuat Copilot — Çok Kullanıcılı Çalışma Alanı Yöneticisi (app/user_sessions.py).
 
-Eski sürümde tüm uygulama tek bir global `IDEStateStore` nesnesi üzerinden çalışıyordu;
-aynı anda iki kişi kullandığında birbirinin taslağını görüyor ve eziyordu.
+Her kullanıcı kendi çalışma alanında çalışır; kullanıcılar birbirinin taslağını göremez ve ezemez.
 Bu modülde:
   - Her kullanıcının kendi `UserWorkspace` nesnesi vardır: kendi orkestratörü, versiyon yığını,
     sohbet/işlem kayıtları, kilidi ve `data/users/<kullanıcı_id>/` altında kendi klasörü.
@@ -69,15 +68,15 @@ class UserWorkspace:
         # İşlem geçmişi kullanıcıya aittir ve diskte tutulur (sunucu yeniden başlasa da silinmez).
         # Her satır bir JSON kaydıdır; yeni kayıt dosyanın sonuna eklenir.
         self.logs_path = self.base_dir / "islem_gecmisi.jsonl"
-        # T6: "Geçmişi temizle" kayıtları silmez; bu kimliğe kadar olan kayıtlar yalnızca ekrandan gizlenir
+        # "Geçmişi temizle" kayıtları silmez; bu kimliğe kadar olan kayıtlar yalnızca ekrandan gizlenir
         self.logs_hidden_path = self.base_dir / "islem_gecmisi_gizleme.json"
         # İşlem kaydı ekleme kilidi: masa (ws.lock) dışında çalışan sohbet de kayıt yazar
         self.log_lock = threading.Lock()
         self._next_log_id = 1
         self._logs_hidden_up_to = 0
-        # T3: cevabı beklenen sohbetler; aynı sohbete ikinci mesaj, ilki bitmeden kabul edilmez
+        # Cevabı beklenen sohbetler; aynı sohbete ikinci mesaj, ilki bitmeden kabul edilmez
         self.chats_in_progress: set[str] = set()
-        # T1: yeni giriş masa meşgulken geldiyse, masa ilk boşaldığında sıfırlanır
+        # Yeni giriş çalışma alanı meşgulken geldiyse, masa ilk boşaldığında sıfırlanır
         self.fresh_pending = False
         for d in (self.exports_dir, self.chats_dir):
             d.mkdir(parents=True, exist_ok=True)
@@ -101,7 +100,7 @@ class UserWorkspace:
         self.peer_search_running: bool = False  # eş madde taraması (LLM) sürüyor mu
         self.review_drafting: bool = False  # son kontrol düzeltme taslağı (LLM) yazılıyor mu
         self.review_prefetching: set = set()  # toplu düzenlemede arka planda önceden yazılan maddeler
-        # H15: masadaki oturum her değiştiğinde (taslağa devam, kayıt yükleme, sıfırlama) artar.
+        # Çalışma alanındaki oturum her değiştiğinde (taslağa devam, kayıt yükleme, sıfırlama) artar.
         # Kilit dışında süren LLM çağrısının sonucu, bu sayı değiştiyse yeni oturuma yazılmaz.
         self.session_epoch: int = 0
         # Projeler: her proje kalıcı bir kimlik alır (P-0001 …); açık projenin kimliği ve kaynağı
@@ -112,14 +111,14 @@ class UserWorkspace:
         self._sweep_orphan_exports()
 
     # ------------------------------------------------------------------
-    # Çıktı klasörü temizliği (07.12.2026)
+    # Çıktı klasörü temizliği
     # ------------------------------------------------------------------
     def _sweep_orphan_exports(self) -> None:
         """
-        Hiçbir projeye ait olmayan Word/PDF çıktılarını siler (silinmiş projeler, eski sürümün
-        kalıntıları). Çıktılar her zaman proje verisinden yeniden üretilebildiği için kayıp olmaz;
-        eskiden klasör hiç temizlenmiyordu (bir kullanıcıda 62 MB birikmişti). Çalışma alanı oluşurken
-        masada açık bir çalışma olmadığından yalnızca kayıtlı projelerin etiketleri korunur.
+        Hiçbir projeye ait olmayan Word/PDF çıktılarını siler (silinmiş projelerden kalan dosyalar).
+        Çıktılar her zaman proje verisinden yeniden üretilebildiği için kayıp olmaz ve klasör sınırsız
+        büyümez. Çalışma alanı oluşurken açık bir çalışma olmadığından yalnızca kayıtlı projelerin
+        etiketleri korunur.
         """
         try:
             tags = self.projects.export_tags()
@@ -166,7 +165,7 @@ class UserWorkspace:
     def _load_logs(self) -> List[Dict[str, Any]]:
         """
         Diskteki işlem geçmişini yükler; en yeni kayıt en başta olacak şekilde döndürür.
-        Ekrandan gizlenmiş kayıtlar (T6) dosyada kalır ama listeye alınmaz. Kayıt kimlik sayacı
+        Ekrandan gizlenmiş kayıtlar dosyada kalır ama listeye alınmaz. Kayıt kimlik sayacı
         dosyadaki TÜM kayıtlardan hesaplanır; böylece gizlemeden sonra kimlikler baştan başlamaz.
         """
         self._logs_hidden_up_to = 0
@@ -224,7 +223,7 @@ class UserWorkspace:
         return self.orchestrator.session
 
     # ------------------------------------------------------------------
-    # Projeler (eski taslak ve kayıtlı çalışma sistemlerinin yerini alır — 01.12.2026)
+    # Projeler
     # Her proje açılışta kalıcı bir kimlik alır (P-0001, P-0002, …) ve her işlemden sonra
     # kendi klasörüne otomatik yazılır. Kullanıcı silmedikçe hiçbir proje kaybolmaz.
     # ------------------------------------------------------------------
@@ -272,8 +271,8 @@ class UserWorkspace:
     ) -> Optional[Dict[str, Any]]:
         """
         Açık projeyi kaydeder, masayı boşaltır ve yeni bir proje başlatır.
-        lazy=True (07.12.2026): proje kimliği hemen verilmez; ilk iş yapıldığında (belge/madde seçimi)
-        autosave projeyi oluşturur. Eskiden "Yeni proje"ye basıp vazgeçmek boş projeler bırakıyordu.
+        lazy=True: proje kimliği hemen verilmez; ilk iş yapıldığında (belge/madde seçimi) autosave
+        projeyi oluşturur. Böylece "Yeni proje"ye basıp vazgeçmek boş proje bırakmaz.
         """
         self.autosave()
         self.reset()
@@ -458,7 +457,7 @@ class UserWorkspace:
         self.project_origin = "Yeni proje"
 
     def record_chat(self, question: str, reply: Dict[str, Any], conversation_id: str) -> None:
-        """T5: Mevzuat Sohbeti soruları da kullanıcının işlem geçmişine yazılır."""
+        """Sohbet Asistanı soruları da kullanıcının işlem geçmişine yazılır."""
         sources = reply.get("kaynaklar") or []
         self.add_log(
             {
@@ -482,7 +481,7 @@ class UserWorkspace:
         )
 
     # ------------------------------------------------------------------
-    # T3: sohbet mesajlarının güvenli eklenmesi
+    # Sohbet mesajlarının güvenli eklenmesi
     # ------------------------------------------------------------------
     def begin_chat(self, conversation_id: str) -> bool:
         """Sohbet için cevap üretimi başlatır; aynı sohbette süren bir cevap varsa False döner."""
@@ -499,7 +498,7 @@ class UserWorkspace:
     def append_chat_messages(self, base_conv: Dict[str, Any], new_messages: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Mesajları sohbetin DİSKTEKİ son haline ekleyip kaydeder (okuma-ekleme-yazma tek kilit altında).
-        Eskiden cevap beklenirken okunan eski kopya kaydediliyordu; arada eklenen mesajlar kayboluyordu.
+        Böylece cevap beklenirken sohbete eklenen mesajlar kaybolmaz.
         """
         fpath = self._chat_path(base_conv["conversation_id"])
         with self.chat_lock:
@@ -762,7 +761,7 @@ class UserWorkspace:
             "comparison_pdf_filename": Path(session.comparison_pdf_path).name if session.comparison_pdf_path else None,
             "chat_history": self.chat_history[-60:],
             "audit_logs": self.audit_logs[:200],
-            # 08.12.2026: etkileşimli son kontrol
+            # Etkileşimli son kontrol
             "review_notes": session.review_notes,
             "review_kept": session.review_kept,
             "review_edit": self._review_edit_view(),

@@ -1,5 +1,5 @@
 """
-Eş madde akışı için LLM'siz test (src/agents/test_es_madde.py) — 07.12.2026.
+Eş madde akışı için LLM'siz test (src/agents/test_es_madde.py).
 
 Senaryo: ODTÜ Lisans m.31'de başarısızlık sınırı 2,00 → 2,50. m.30 ve m.32 aynı sınırı içerir ama
 m.31'e atıf yapmaz; eş madde olarak önerilmelidir. LLM elemesi sahte bir karar fonksiyonuyla sabitlenir.
@@ -17,9 +17,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.agents.test_bulgu_duzeltmeleri import build  # noqa: E402
+from src.agents.test_degisiklik_akisi import build  # noqa: E402
 
-# test_bulgu_duzeltmeleri eş madde aşamasını kapatır; bu test aşamayı sınar
+# test_degisiklik_akisi eş madde aşamasını kapatır; bu test aşamayı sınar
 os.environ["MEVZUAT_ES_MADDE"] = "1"
 
 from src.agents.final_check import find_related_candidates  # noqa: E402

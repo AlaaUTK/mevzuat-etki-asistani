@@ -76,7 +76,7 @@ function dlLink(kind, name, label) {
 
 class ApiError extends Error {}
 
-// Sunucu 401 ile oturumun neden kapandığını bildirir (ör. başka cihazdan giriş yapıldı, T1)
+// Sunucu 401 ile oturumun neden kapandığını bildirir (ör. başka cihazdan giriş yapıldı)
 function sessionClosedMessage(data) {
   const d = data && typeof data.detail === 'string' ? data.detail : '';
   return d && !d.startsWith('Oturumunuzun süresi doldu') ? d : 'Oturumunuzun süresi doldu. Lütfen yeniden giriş yapın.';
@@ -92,7 +92,7 @@ async function api(path, body, method, signal) {
     try { res = await fetch(path, opts); } catch (e) { if (e && e.name === 'AbortError') throw e; throw new ApiError('Sunucuya ulaşılamadı. Sunucunun çalıştığından emin olun.'); }
     data = null;
     try { data = await res.json(); } catch (_) { data = null; }
-    // T2: masada uzun bir işlem sürüyorsa okuma (GET) istekleri işlem bitene kadar kısa aralıklarla yeniden denenir
+    // Çalışma alanında uzun bir işlem sürüyorsa okuma (GET) istekleri işlem bitene kadar kısa aralıklarla yeniden denenir
     if (res.status === 409 && data && data.busy && opts.method === 'GET' && Date.now() - started < BUSY_MAX_WAIT_MS) {
       await new Promise((r) => setTimeout(r, BUSY_RETRY_MS));
       continue;
@@ -167,7 +167,7 @@ function confirmBox(title, text, okLabel = 'Devam et', danger = false) {
     openModal(`<div class="modal-head"><h2>${esc(title)}</h2><button class="close" data-act="confirmNo">×</button></div>
       <p style="color:#4b525c;line-height:1.6">${esc(text)}</p>
       <div class="modal-foot"><button class="btn btn-outline" data-act="confirmNo">Vazgeç</button>
-      <button class="btn ${danger ? 'btn-primary' : 'btn-primary'}" data-act="confirmYes">${esc(okLabel)}</button></div>`);
+      <button class="btn btn-primary" data-act="confirmYes">${esc(okLabel)}</button></div>`);
     confirmResolver = (v) => { closeModal(); resolve(v); };
   });
 }
@@ -258,8 +258,8 @@ async function enterApp() {
 /* ---------------------------- Yönlendirme ---------------------------- */
 function isAdmin() { return ME?.role === 'yonetici'; }
 function pageFromHash() { let p = (location.hash || '').replace('#/', ''); p = PAGE_ALIAS[p] || p; if ((p === 'admin' || p === 'llm') && !isAdmin()) return 'chat'; return PAGES[p] ? p : 'chat'; }
-// Sayfa hemen değişir: navigate'ten sonra çağrılan render() yeni sayfayı çizer (eskiden önce eski sayfa
-// yeniden çiziliyor, yeni sayfa hashchange ile geliyordu; kaydırma hedefi ve imleç arada kayboluyordu)
+// Sayfa hemen değişir: navigate'ten sonra çağrılan render() doğrudan yeni sayfayı çizer; böylece kaydırma
+// hedefi ve imleç konumu kaybolmaz
 function navigate(page) { page = PAGE_ALIAS[page] || page; if (location.hash !== `#/${page}`) { location.hash = `#/${page}`; ui.page = pageFromHash(); } else { ui.page = page; render(); } }
 window.addEventListener('hashchange', () => {
   const p = pageFromHash();
@@ -1213,7 +1213,7 @@ function decisionBarHTML(isCascade, idx, locked, adapting) {
   if (S.review_edit && S.review_edit.madde_id === S.active_madde_id) return reviewDecisionBarHTML();
   if (locked || S.all_cascade_completed) return '';
   if (!isCascade && S.primary_approved) return '';
-  // H2: Kırmızı Duvar'a takılmış metin onaylanamaz (sunucu da reddeder)
+  // Kırmızı Duvar'a takılmış metin onaylanamaz (sunucu da reddeder)
   const curVer = S.comparison_view?.current_version || {};
   const redWall = curVer.conflict_level === 'BLOKLAYICI_KIRMIZI_DUVAR';
   const canApprove = (isCascade ? !adapting : idx > 0) && !redWall;
@@ -1364,7 +1364,7 @@ function bannerHTML() {
       ${a.hukuki_tavsiye ? `<details class="more"><summary>Hukuki tavsiye</summary><div>${esc(a.hukuki_tavsiye)}</div></details>` : ''}</div>`;
   }
   if (t.turn_action === 'TARGET_NEEDED') {
-    // H6: komutun hangi maddeye ait olduğu belirlenemedi; hiçbir madde değiştirilmedi
+    // Komutun hangi maddeye ait olduğu belirlenemedi; hiçbir madde değiştirilmedi
     const cands = t.target_candidates || [];
     return `<div id="turnBanner" class="banner amber">${close}<h4>Hangi maddeyi kastettiniz?</h4>
       <div>Komutunuzun hangi maddeye uygulanacağı belirlenemedi, bu yüzden hiçbir madde değiştirilmedi. Belgeyi ve madde numarasını yazın (örn. "ODTÜ Lisans Yönetmeliği madde 35") ya da aşağıdan maddeyi açıp komutu tekrar gönderin.</div>
@@ -1488,7 +1488,7 @@ async function drawGraph() {
 const FINAL_UYUM = { UYUMLU: ['Üst norma uygun', 'green'], UYARI: ['Uyarı', 'amber'], IHLAL: ['Aykırılık şüphesi', 'red'] };
 function finalReviewIssues(fr) {
   if (!fr) return 0;
-  // "Kalsın" denen ilgili maddeler artık açık konu sayılmaz (08.12.2026)
+  // "Kalsın" denen ilgili maddeler açık konu sayılmaz
   const openRel = (fr.ilgili_maddeler || []).filter((m) => !S?.review_kept?.[m.madde_id]).length;
   return (fr.bozuk_atiflar || []).length + (fr.tutarlilik_bulgulari || []).length + openRel;
 }
@@ -1530,7 +1530,7 @@ function finalReviewHTML(fr) {
     ${staleNote}${llmNote}${fr.genel_degerlendirme ? `<p class="fr-summary">${esc(fr.genel_degerlendirme)}</p>` : ''}${sections.join('')}</div>`;
 }
 
-/* ---- Etkileşimli son kontrol (08.12.2026) ----
+/* ---- Etkileşimli son kontrol ----
    Her bulguda: "Değişiklik paketine ekle" (madde değişmez, Word çıktısına not düşer),
    "Maddeyi düzenle" (onay aşamasına dönülür, yalnızca o madde LLM'e yeniden yazdırılır) ve
    "Maddeyi aç" (ortada tekli önizleme; altında "Değiştir / Kalsın"). Düğmeler bulguyu sıra numarasıyla
@@ -1973,7 +1973,7 @@ async function runPrompt(message) {
 
 async function decide(decision) {
   const isPrimary = !S.primary_approved || S.active_madde_id === S.primary_madde_id;
-  // Ana madde için "Değişiklikten vazgeç" kaldırıldı (07.12.2026); yalnızca bağlı maddelerde orijinal korunabilir
+  // Ana madde için "orijinal metni koru" kararı yoktur; yalnızca bağlı maddelerde orijinal korunabilir
   if (decision === 'ONAYLANMADI' && isPrimary) return;
   // Uyum önerisi hazırlanırken "orijinal metni koru" denirse o maddenin isteği bırakılır, diğerleri sürer
   if (decision === 'ONAYLANMADI' && !isPrimary) ui.adaptControllers[S.active_madde_id]?.abort();
@@ -1997,7 +1997,7 @@ async function openArticleAnywhere(maddeId) {
 
 /* Bağlı maddeler için arka planda uyum taslağı üretimi.
    - Aynı anda en fazla 2 madde işlenir; biri bitince sıradaki başlar.
-   - Başarısız olan madde bir daha otomatik denenmez (H14), "tekrar dene" ile yeniden başlatılır.
+   - Başarısız olan madde bir daha otomatik denenmez, "tekrar dene" ile yeniden başlatılır.
    - Öneri hazırlanırken kullanıcı "Orijinal metni koru" derse o maddenin isteği iptal edilir
      (AbortController); sunucu da gelen sonucu karar verilmiş madde için yok sayar. */
 const CASCADE_CONCURRENCY = 2;
@@ -2059,7 +2059,7 @@ async function runTriage() {
     if (data) S = data;
   } catch (err) {
     if (err.message !== 'Oturum kapandı.') {
-      // Ön eleme yapılamazsa eski akışa dönülür: bütün bağlı maddeler için taslak hazırlanır
+      // Ön değerlendirme yapılamazsa bütün bağlı maddeler için taslak hazırlanır
       ui.triageFailed = true;
       toast(`Ön değerlendirme yapılamadı; bütün bağlı maddeler için uyum taslağı hazırlanacak. ${err.message}`, 'error');
     }

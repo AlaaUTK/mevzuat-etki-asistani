@@ -1,6 +1,5 @@
 """
-Faz 5 (Salı - Görev 4): Niyet Analizi ve Madde Konumlandırıcı Ajan (IntentLocatorAgent)
-Entegrasyon ve Doğrulama Betiği.
+Niyet analizi ve madde konumlandırıcı ajan (IntentLocatorAgent) için canlı LLM ile entegrasyon testi.
 
 Test Senaryoları:
   - Senaryo 1 (Doğrudan Madde Değişikliği Talebi):
@@ -83,7 +82,7 @@ def print_test_report(scenario_no: int, title: str, output: Dict[str, Any]) -> N
 
 def run_intent_locator_tests() -> None:
     print("#" * 96)
-    print("FAZ 5 (KISIM 1) — NİYET ANALİZİ VE MADDE KONUMLANDIRICI AJAN DOĞRULAMA TESTLERİ")
+    print("NİYET ANALİZİ VE MADDE KONUMLANDIRICI AJAN TESTLERİ")
     print("#" * 96)
 
     scenarios = [

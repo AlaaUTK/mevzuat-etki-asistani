@@ -1,7 +1,9 @@
 """
-2. Yol Haritası — Faz 2 (Perşembe Görev 2):
-Durum Bilgili (Stateful), Versiyon Hafızalı ve Çok Turlu Ana Orkestratör
+Durum bilgili (stateful), sürüm hafızalı ve çok turlu ana orkestratör
 (src/agents/stateful_orchestrator.py).
+
+Değişiklik akışının bütün adımlarını yönetir: hedef maddenin bulunması, taslak yazımı, Kırmızı Duvar
+denetimi, eş madde ve bağlı madde (domino) işlemleri, son kontrol ve çıktı üretimi.
 
 Yönetilen Diyalog Akışları (`process_turn`):
   1. `YENI_MADDE_AC_VE_DUZENLE` : Hedef maddeyi ve yarı şeffaf komşu maddeleri yükler,
@@ -13,8 +15,9 @@ Yönetilen Diyalog Akışları (`process_turn`):
      korur ve alt konsol için uyarı + Ajan 3 tavsiyesi döndürür.
   3. `GERI_AL_UNDO`             : LLM çağrısı beklemeden hafızadaki bir önceki versiyona (`v_{n-1}`)
      anında geri döner.
-  4. `DOMINO_ETKILENENLERE_GEC` : Ana maddedeki son taslağı onaylar, karşılaştırma ekranını
-     etkilenen alt maddeye geçirir ve onaylanan üst maddeye uyumlu intibak taslağını (`v1`) üretir.
+  4. `DOMINO_ETKILENENLERE_GEC` : "Etkilenen maddeleri de düzelt" komutu; "Düzenlemeyi onayla"
+     düğmesiyle aynı işi yapar. Uyum taslakları arka planda (ön değerlendirme + /api/adapt_cascade_article)
+     hazırlanır.
   5. `BILGI_VE_ETKI_SORUSU`     : Taslağı değiştirmeden etki ve hiyerarşi bilgisini döndürür.
 """
 
@@ -91,7 +94,7 @@ class StatefulMevzuatOrchestrator:
         self.triage_agent = CascadeTriageAgent(llm_client=self.llm_client)
         self.peer_agent = PeerArticleAgent(llm_client=self.llm_client)
         self._prepared_turn_cache: Optional[tuple[str, Any, float]] = None
-        # 07.12.2026: hedef bulmada aranan aday maddeler (mesaj, adaylar); "hangi madde?" yanıtında yeniden kullanılır
+        # Hedef bulmada aranan aday maddeler (mesaj, adaylar); "hangi madde?" yanıtında yeniden kullanılır
         self._target_candidates_cache: Optional[tuple[str, List[Dict[str, Any]]]] = None
 
     @property
@@ -218,7 +221,7 @@ class StatefulMevzuatOrchestrator:
         ]
 
     def _valid_target(self, madde_id: Optional[str]) -> Optional[str]:
-        """H6/H11: Yalnızca külliyatta gerçekten bulunan bir madde kimliğini hedef kabul eder."""
+        """Yalnızca külliyatta gerçekten bulunan bir madde kimliğini hedef kabul eder."""
         if madde_id and self.session.doc_loader.get_article(madde_id):
             return madde_id
         return None
@@ -227,9 +230,9 @@ class StatefulMevzuatOrchestrator:
 
     def _search_target_candidates(self, user_message: str) -> List[Dict[str, Any]]:
         """
-        07.12.2026: Aktif madde ve seçili belge yokken hedef bulma ajanına verilecek aday maddeler.
-        Eskiden ajan madde numarasını ezberden tahmin ediyordu (ör. dersten çekilme komutu Lisans m.34'e
-        yazılıyordu). Arama (embedding + rerank) ~2 sn sürer; sonuç "hangi madde?" yanıtında da kullanılır.
+        Aktif madde ve seçili belge yokken hedef bulma ajanına verilecek aday maddeler. Ajan madde
+        numarasını ezberden tahmin etmez, yalnızca bu listeden seçer. Arama (embedding + rerank) ~2 sn
+        sürer; sonuç "hangi madde?" yanıtında da kullanılır.
         """
         key = user_message.strip()
         if self._target_candidates_cache and self._target_candidates_cache[0] == key:
@@ -298,10 +301,10 @@ class StatefulMevzuatOrchestrator:
         intent_latency_ms: float,
     ) -> Dict[str, Any]:
         """
-        H6: Komutun hangi maddeye ait olduğu belirlenemediğinde hiçbir madde açılmaz;
+        Komutun hangi maddeye ait olduğu belirlenemediğinde hiçbir madde açılmaz;
         kullanıcıya hangi maddeyi kastettiği sorulur ve arama ile bulunan aday maddeler önerilir.
         """
-        # 07.12.2026: hedef bulmada yapılan arama varsa yeniden kullanılır (ikinci embedding+rerank yok).
+        # Hedef bulmada yapılan arama varsa yeniden kullanılır (ikinci embedding+rerank yok).
         # Düzenlenebilir maddeler önce gösterilir; kilitli üst normlar hedef olamaz.
         found = self._search_target_candidates(user_message)
         candidates = [
@@ -340,7 +343,7 @@ class StatefulMevzuatOrchestrator:
 
     def audit_cascade_draft(self, prep: Dict[str, Any], draft_out: Optional[Any]) -> Optional[Any]:
         """
-        H2: Domino (intibak) taslağını kaydetmeden önce üst norm denetiminden geçirir.
+        Bağlı madde (domino) uyum taslağını kaydetmeden önce üst norm denetiminden geçirir.
         Bağlam: alt maddenin kendi üst normları (graf) + onaylanan üst maddenin YENİ metni.
         Denetim servisi hata verirse None döner; taslak "denetlenmedi" olarak işaretlenir.
         """
@@ -383,8 +386,8 @@ class StatefulMevzuatOrchestrator:
     @staticmethod
     def _uyum_durumu(dec: Dict[str, Any], ust_madde_id: Optional[str] = None) -> Dict[str, str]:
         """
-        H5: Bir değişikliğin üst norm uyum durumu artık sabit "UYUMLU" değil, o metnin gerçekten
-        geçtiği Kırmızı Duvar denetiminin sonucudur. Orijinal metni korunan maddeler değişmediği
+        Bir değişikliğin üst norm uyum durumu, o metnin gerçekten geçtiği Kırmızı Duvar denetiminin
+        sonucudur. Orijinal metni korunan maddeler değişmediği
         için uyumlu kabul edilir; hiç denetlenmemiş metinler açıkça "denetlenmedi" diye gösterilir.
         """
         if dec.get("decision") not in ("ONAYLANDI", "TASLAK_ACIK"):
@@ -587,7 +590,7 @@ class StatefulMevzuatOrchestrator:
         self._prepared_turn_cache = (user_message.strip(), turn_cls, intent_latency_ms)
 
         is_fast_undo = turn_cls.turn_intent == SessionTurnIntentType.GERI_AL_UNDO
-        # H6: Hedef bulunamazsa artık varsayılan bir maddeye (eskiden ODTÜ Lisans m.35) düşülmez;
+        # Hedef bulunamazsa varsayılan bir maddeye düşülmez;
         # process_turn kullanıcıya "hangi madde?" diye sorar ve aday maddeleri önerir.
         target_id = self._valid_target(turn_cls.target_madde_id) or effective_active_id
 
@@ -702,9 +705,7 @@ class StatefulMevzuatOrchestrator:
 
         # ---------------------------------------------------------------------
         # DURUM 2: DOMİNO KOMUTU — "Bu düzenlemeyi beğendim, etkilenen maddeleri de düzelt"
-        # 07.12.2026: Eski yol kuyruğu ikinci kez (eski bir fonksiyonla) kuruyor, o an açık olan bağlı
-        # maddeyi ana madde sanıp kuyruğu siliyor ve projeyi "tamamlandı" gösteriyordu. Artık komut,
-        # "Düzenlemeyi onayla" düğmesiyle aynı işi yapar; uyum taslakları her zamanki gibi arka planda
+        # Komut, "Düzenlemeyi onayla" düğmesiyle aynı işi yapar (kuyruk ikinci kez kurulmaz); uyum taslakları her zamanki gibi arka planda
         # (ön eleme + /api/adapt_cascade_article) hazırlanır.
         # ---------------------------------------------------------------------
         if turn_cls.turn_intent == SessionTurnIntentType.DOMINO_ETKILENENLERE_GEC:
@@ -730,7 +731,7 @@ class StatefulMevzuatOrchestrator:
         impact_data = ctx_bundle["impact_analysis"]
 
         # "Bu düzenlemeyi geri al ve onun yerine şunu ekle": yeni talimat v_{n-1} üzerine uygulanır.
-        # H4: Geri alma artık denetimden ÖNCE yapılmıyor. Taban sürüm (v_{n-1}) yalnızca okunur;
+        # Geri alma denetimden ÖNCE yapılmaz. Taban sürüm (v_{n-1}) yalnızca okunur;
         # yeni metin denetimden geçerse geri alma + yeni sürüm birlikte uygulanır. Kırmızı Duvar
         # durumunda kullanıcının son düzenlemesi (v_n) ekranda olduğu gibi kalır.
         replace_base_idx: Optional[int] = None
@@ -802,10 +803,9 @@ class StatefulMevzuatOrchestrator:
             }
 
         # Hiyerarşi ve Kırmızı Duvar Denetimi (Ajan 2) + Taslak Yazımı (Ajan 4)
-        # H3: Denetim artık kullanıcının TALİMATINI değil, LLM'in ÜRETTİĞİ METNİ denetler.
+        # Denetim yalnızca kullanıcının talimatını değil, LLM'in ÜRETTİĞİ METNİ de denetler.
         #     Masum bir talimattan aykırı bir metin çıkarsa (halüsinasyon) metin kaydedilmez.
-        # H16: Paralel çalışan ve Kırmızı Duvar'da boşa giden taslak çağrısı kaldırıldı. Talimat
-        #     açıkça bilinen bir sınır ihlali içeriyorsa (örn. "ek sınavı üçe çıkar") önce yalnızca
+        # Talimat açıkça bilinen bir sınır ihlali içeriyorsa (örn. "ek sınavı üçe çıkar") önce yalnızca
         #     talimat denetlenir ve taslak hiç yazdırılmaz; diğer durumlarda taslak -> metin denetimi.
         audit_instruction = (
             f"[Seçili Referans Metin: \"{selected_quote.strip()}\"] {user_message}"
@@ -903,7 +903,7 @@ class StatefulMevzuatOrchestrator:
             else user_message
         )
         if reverted_before_replace:
-            # H4: geri alma yalnızca yeni metin denetimden geçtikten sonra uygulanır
+            # Geri alma yalnızca yeni metin denetimden geçtikten sonra uygulanır
             self.session.active_version_index[target_id] = replace_base_idx
         new_ver = self.session.apply_edit(
             user_instruction=recorded_instruction,
@@ -963,7 +963,7 @@ class StatefulMevzuatOrchestrator:
         if not cleaned_new:
             raise ValueError("Madde metni boş bırakılamaz.")
 
-        # 07.12.2026: Kanun / YÖK maddeleri elle de değiştirilemez (eskiden yalnızca arayüz düğmeyi gizliyordu)
+        # Kanun / YÖK maddeleri elle de değiştirilemez (arayüzdeki kısıtın sunucu tarafındaki karşılığı)
         if is_locked_article(target_id):
             raise ValueError("Bu madde üst norm (Kanun / YÖK düzenlemesi) olduğu için değiştirilemez.")
 
@@ -1069,7 +1069,7 @@ class StatefulMevzuatOrchestrator:
         Alt madde intibak taslağı için gerekli bağlamı (<5 ms) hazırlar.
         `switch_active=False` olduğunda kullanıcının o an baktığı ekranı (`active_madde_id`) değiştirmez.
         """
-        # H6: varsayılan madde yok; ana madde bilinmeden intibak taslağı üretilemez
+        # Varsayılan madde yok; ana madde bilinmeden intibak taslağı üretilemez
         primary_id = self.session.primary_madde_id
         if not primary_id:
             raise ValueError("Uyum taslağı için önce bir ana madde düzenlenip onaylanmalıdır.")
@@ -1382,7 +1382,7 @@ class StatefulMevzuatOrchestrator:
             "metrics": {"total_turn_latency_ms": total_ms},
         }
 
-    # ---- Etkileşimli son kontrol: tek maddenin yeniden yazılması (08.12.2026) ----
+    # ---- Etkileşimli son kontrol: tek maddenin yeniden yazılması ----
 
     REVIEW_CONTEXT_LIMIT = 6
 
@@ -1589,7 +1589,7 @@ class StatefulMevzuatOrchestrator:
                 changed, uppers, self.session.doc_loader, self.local_graph_edges,
                 retriever=self.retriever, llm_client=self.llm_client,
                 # Eş madde olarak önerilip kararı verilen ve kuyruktaki maddeler "ilgili madde" uyarısı olarak tekrar çıkmaz
-                # Son kontrolde "Kalsın" denen maddeler de tekrar önerilmez (08.12.2026)
+                # Son kontrolde "Kalsın" denen maddeler de tekrar önerilmez
                 exclude_ids={q.madde_id for q in self.session.cascade_queue} | set(self.session.review_kept),
             )
         except Exception as exc:  # noqa: BLE001 - yeni denetim eski raporu bozmasın
@@ -1603,8 +1603,8 @@ class StatefulMevzuatOrchestrator:
         karşılaştırır ve genel mevzuat uyumluluk raporu üretir.
 
         reuse_final_review=True: önceki raporun LLM son incelemesi (final_review) yeniden kullanılır.
-        Geçici madde onayında kullanılır: geçici madde son incelemeye girmediği için sonuç değişmez,
-        ama eskiden her onayda LLM çağrısı baştan yapılıyordu (07.12.2026).
+        Geçici madde onayında kullanılır: geçici madde son incelemeye girmediği için sonuç değişmez;
+        bu yüzden LLM çağrısı tekrarlanmaz.
         """
         t_start = time.perf_counter()
         decisions_map: Dict[str, Dict[str, Any]] = dict(self.session.package_decisions)
@@ -1637,11 +1637,11 @@ class StatefulMevzuatOrchestrator:
         upper_norm_relations: List[Dict[str, Any]] = []
         cross_check_warnings: List[Dict[str, Any]] = []
 
-        # H7: Onaylanmamış açık taslak artık "kabul edilen değişiklik" sayılmaz; ayrı sayılır.
+        # Onaylanmamış açık taslak "kabul edilen değişiklik" sayılmaz; ayrı sayılır.
         approved_count = 0
         open_draft_count = 0
         rejected_count = 0
-        audit_problem_items: List[str] = []  # H5: ihlal/uyarı/denetlenmemiş değişiklikler
+        audit_problem_items: List[str] = []  # ihlal/uyarı/denetlenmemiş değişiklikler
 
         for m_id, dec in decisions_map.items():
             decision_status = dec.get("decision", "ONAYLANDI")
@@ -1819,8 +1819,8 @@ class StatefulMevzuatOrchestrator:
                             f"alt maddede ({s_it['mevzuat_adi']} {s_it['madde_no']}) 'elektronik ortam' ifadesi yer almaktadır."
                         )
 
-            # H5: Ana maddede değiştirilen süre/sayı ifadeleri (örn. "15 gün" -> "30 gün") alt maddelerde
-            # eski değeriyle kalmışsa uyar. Bu, "elektronik ortam / yazılı dilekçe" dışındaki ilk genel kontrol.
+            # Ana maddede değiştirilen süre/sayı ifadeleri (örn. "15 gün" -> "30 gün") alt maddelerde
+            # eski değeriyle kalmışsa uyar.
             removed_vals, added_vals = _changed_quantities(
                 primary_item["original_text"], primary_item["final_text"]
             )
@@ -2019,9 +2019,8 @@ class StatefulMevzuatOrchestrator:
             doc_preview_entry["updated_pdf_filename"] = (
                 Path(updated_pdf_path).name if updated_pdf_path else None
             )
-            # 07.12.2026: Word/PDF tam belgeden üretildi; raporda (proje dosyasına ve her ekran yenilemesine
-            # giden) yalnızca değişen maddeler tutulur. Eskiden belgenin bütün maddeleri "maddeler" ve
-            # "articles" anahtarlarında iki kez saklanıyor, rapor proje dosyasının ~%80'ini oluşturuyordu.
+            # Word/PDF tam belgeden üretildi; raporda (proje dosyasına ve her ekran yenilemesine giden)
+            # yalnızca değişen maddeler tutulur. Böylece proje dosyası küçük kalır.
             doc_preview_entry["maddeler"] = [m for m in merged_articles if m.get("is_modified")]
             doc_preview_entry.pop("articles", None)
             modified_documents_preview.append(doc_preview_entry)
@@ -2097,7 +2096,7 @@ class StatefulMevzuatOrchestrator:
                     else ""
                 )
                 + (
-                    # H5: "aşan husus bulunmamaktadır" beyanı yalnızca her metin gerçekten denetlenip
+                    # "Aşan husus bulunmamaktadır" beyanı yalnızca her metin gerçekten denetlenip
                     # uyumlu bulunduysa yazılır; aksi hâlde sorunlu maddeler açıkça belirtilir.
                     f"Değişiklik metinleri {'; '.join(unique_uppers)} hükümlerine uygunluk açısından "
                     f"otomatik üst norm denetiminden geçirilmiş ve emredici sınırları aşan bir husus tespit edilmemiştir. "

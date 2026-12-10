@@ -1,5 +1,5 @@
 """
-Faz 5 (Salı - Görev 2): Merkezi ve Hata Toleranslı LLM İstemcisi (EvrenLLMClient).
+Merkezi ve hata toleranslı LLM istemcisi (EvrenLLMClient).
 
 Bu modül, Evren API üzerindeki sohbet modelini (MODEL_LLM, varsayılan qwen3.8-flash-next) çağırarak:
   - Markdown kod bloklarını (```json ... ```) ve düşünme (thinking) bloklarını temizler,
@@ -35,8 +35,8 @@ DEFAULT_MODEL_LLM = model_settings.DEFAULT_MODEL_LLM
 # taslak, denetim (Kırmızı Duvar), danisman, es_madde, son_kontrol, triyaj, sohbet_plan, sohbet_bilgi,
 # sohbet_sohbet, sohbet_fikir. denetim / taslak / es_madde / son_kontrol / sohbet_fikir yönetici hesabının "Model Ayarları"
 # sayfasından açılıp kapatılır (src/agents/model_settings.py); diğerleri .env'deki LLM_THINKING_STEPS'e bakar.
-# 07.12.2026 model karşılaştırması: qwen3.8-flash-next'te yalnızca denetimin düşünmesi kaliteyi korurken
-# ortalama turu gemma'nın eski ayarına göre ~3,3 kat hızlandırdı. Sohbetteki değişiklik fikrinde düşünme
+# Model karşılaştırmasına göre qwen3.8-flash-next'te yalnızca denetimin düşünmesi kaliteyi korurken
+# ortalama turu ~3,3 kat hızlandırır. Sohbetteki değişiklik fikrinde düşünme
 # denemelerde her seferinde süre sınırına takılıp boşa gittiği için varsayılan olarak kapalıdır.
 DEFAULT_THINKING_STEPS = model_settings.DEFAULT_THINKING_STEPS
 
@@ -51,7 +51,7 @@ def thinking_for(step: str) -> bool:
 
 
 # Düşünme süresi sınırı (sn). qwen3.8-flash-next'in düşünmesi aynı soruda 12 sn ile 300+ sn arasında
-# oynayabiliyor (ölçüm 07.12.2026) ve Evren API reasoning_effort / thinking_budget gibi bütçe
+# oynayabiliyor ve Evren API reasoning_effort / thinking_budget gibi bütçe
 # parametrelerini uygulamıyor; max_tokens ise cevabı boş bırakıyor. Bu yüzden düşünen çağrılar akışla
 # alınır: cevap başlamadan düşünme bu süreyi aşarsa istek kesilir ve aynı adım düşünmesiz tekrarlanır.
 def thinking_budget_sec() -> float:
@@ -97,7 +97,7 @@ class EvrenLLMClient:
         self.api_key = os.getenv("EVREN_API_KEY", "")
         self._model_override: Optional[str] = None
         self.client = httpx.Client(timeout=timeout)
-        # H15: metrikler iş parçacığına özeldir; paralel çağrılar (örn. arka planda üretilen domino
+        # Metrikler iş parçacığına özeldir; paralel çağrılar (örn. arka planda üretilen domino
         # taslağı ile ön plandaki denetim) birbirinin gecikme ölçümünün üzerine yazmaz.
         self._metrics_local = threading.local()
 
@@ -186,7 +186,7 @@ class EvrenLLMClient:
         }
         if not thinking:
             # vLLM sohbet şablonu (qwen3.8-flash-next ve gemma-4 aynı anahtarı kullanır): düşünme aşamasını kapatır.
-            # Ölçüm (07.12.2026, qwen3.8-flash-next): kapalıyken reasoning_tokens=0; düşünce "reasoning" alanında gelir.
+            # Ölçüm (qwen3.8-flash-next): kapalıyken reasoning_tokens=0; düşünce "reasoning" alanında gelir.
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         if stream:
             payload["stream"] = True
@@ -275,10 +275,9 @@ class EvrenLLMClient:
                     cleaning_notes.append(f"Deneme {attempt}: {exc}; düşünmesiz yeniden istendi.")
                     raw_content = self._complete(messages, temperature, False)
             except httpx.HTTPError as exc:
-                # 07.12.2026: Ağ / sunucu hataları şema hatası gibi 3 kez denenmez. Eskiden 180 sn'lik
-                # zaman aşımı üç kez tekrarlanıyor (≈9 dk, masa kilidi altında), 401/400 gibi hiç
-                # düzelmeyecek hatalar da yeniden deneniyordu. Artık yalnızca geçici hatalarda
-                # (bağlantı kopması, 429, 5xx) bir kez, kısa bir beklemeden sonra denenir.
+                # Ağ / sunucu hataları şema hatası gibi 3 kez denenmez: uzun zaman aşımının tekrarlanması
+                # kullanıcıyı dakikalarca bekletir, 401/400 gibi hatalar da tekrarla düzelmez. Yalnızca geçici
+                # hatalarda (bağlantı kopması, 429, 5xx) bir kez, kısa bir beklemeden sonra yeniden denenir.
                 if network_retries_left <= 0 or not _is_transient(exc):
                     raise
                 network_retries_left -= 1

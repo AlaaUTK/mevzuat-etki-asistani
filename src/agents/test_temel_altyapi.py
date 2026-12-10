@@ -1,6 +1,5 @@
 """
-2. Yol Haritası — Faz 1 Temel Altyapı Doğrulama Betiği
-(src/agents/test_phase1_foundation.py).
+Temel altyapı testi: madde bağlamı, sürüm geçmişi ve yan yana fark (src/agents/test_temel_altyapi.py).
 
 Test edilen modüller:
   1. DocumentContextLoader (`src/ingestion/document_context_loader.py`):
@@ -37,7 +36,7 @@ from src.ingestion.document_context_loader import DocumentContextLoader
 
 def main() -> None:
     print("=" * 88)
-    print("2. YOL HARİTASI — FAZ 1 TEMEL ALTYAPI DOĞRULAMA TESTİ")
+    print("TEMEL ALTYAPI TESTİ: MADDE BAĞLAMI, SÜRÜM GEÇMİŞİ, YAN YANA FARK")
     print("=" * 88)
 
     # -------------------------------------------------------------------------
@@ -136,7 +135,7 @@ def main() -> None:
             "iliski_tipi": "USUL_BELIRLER",
         },
     ]
-    # 07.12.2026: eski approve_current_and_start_cascade kaldırıldı; onay düğmesiyle aynı yol kullanılır.
+    # Bağlı madde kuyruğu, onay düğmesinin kullandığı yolla kurulur.
     session.cache_retrieval_context(
         madde_id="madde:odtu_lisans_m35",
         context_articles=[],
@@ -157,7 +156,7 @@ def main() -> None:
     )
 
     print("\n" + "=" * 88)
-    print("FAZ 1 TEMEL ALTYAPI DOĞRULAMASI BAŞARIYLA TAMAMLANDI.")
+    print("TEMEL ALTYAPI TESTİ BAŞARIYLA TAMAMLANDI.")
     print("=" * 88)
 
 

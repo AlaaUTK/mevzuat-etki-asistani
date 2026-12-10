@@ -1,9 +1,8 @@
 """
-Domino etki puanı kuralları (src/retrieval/impact_rules.py) — 07.12.2026.
+Domino etki puanı kuralları (src/retrieval/impact_rules.py).
 
-Eski `ImpactScorer` sınıfı SurrealDB'ye bağlıydı ve sunucu açılırken Docker'ı yoklamaya
-çalışıyordu; puanlama zaten bellekteki atıf grafından yapıldığı için sınıf kaldırıldı ve
-yalnızca kullanılan iki kural fonksiyonu buraya taşındı.
+Puanlama bellekteki atıf grafından yapılır; bu modül ilişki ağırlıklarını ve etki seviyesi ile
+usul değişikliği sınıflandırma kurallarını içerir.
 
 Etki şiddeti: 0-20 DUSUK, 21-50 ORTA, 51-80 YUKSEK, 81-100 KRITIK.
 """

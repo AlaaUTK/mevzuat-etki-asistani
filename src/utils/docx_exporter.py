@@ -1,9 +1,8 @@
 """
-Faz 5 (Perşembe - Görev 4): 3 Sütunlu Resmi Karşılaştırmalı Değişiklik Cetveli Üreticisi
-(src/utils/docx_exporter.py).
+Word (.docx) çıktıları (src/utils/docx_exporter.py).
 
-Üniversite Senatolarına ve Mevzuat Komisyonlarına sunulan resmi standarttaki
-3 sütunlu Word (.docx) tablosunu üretir:
+- `export_consolidated_package_docx`: onaylanan bütün maddelerin değişiklik paketi; Senato ve
+  mevzuat komisyonlarına sunulan resmi standartta 3 sütunlu karşılaştırma cetveli:
   - 1. Sütun: YÜRÜRLÜKTEKİ METİN
   - 2. Sütun: TASLAK / DEĞİŞİKLİK TEKLİFİ
   - 3. Sütun: GEREKÇE VE DOMİNO ETKİ ANALİZİ
@@ -59,7 +58,7 @@ def export_consolidated_package_docx(
     """
     Ana madde ve etkilenen alt maddelerin tüm kararlarını (ONAYLANDI veya
     DEĞİŞİKLİK ÖNERİSİ ONAYLANMADI) tek bir birleşik Word (.docx) belgesinde toplar.
-    notes: son kontrolde "Değişiklik paketine ekle" denen bulgular (08.12.2026); tablodan sonra
+    notes: son kontrolde "Değişiklik paketine ekle" denen bulgular; tablodan sonra
     "SON KONTROL NOTLARI" başlığıyla yazılır.
     """
     project_root = Path(__file__).resolve().parents[2]
@@ -211,7 +210,7 @@ def export_consolidated_package_docx(
     if notes:
         _add_review_notes(doc, notes)
 
-    return str(save_with_fallback(doc.save, output_file))  # H19: kilitli dosyada düşmez
+    return str(save_with_fallback(doc.save, output_file))  # dosya Word'de açıksa farklı adla kaydedilir
 
 
 REVIEW_NOTE_SOURCE = {
@@ -355,6 +354,6 @@ def export_full_modified_document_docx(
         if is_mod:
             body_run.font.color.rgb = RGBColor(0x14, 0x53, 0x2D)
 
-    return str(save_with_fallback(doc.save, output_file))  # H19: kilitli dosyada düşmez
+    return str(save_with_fallback(doc.save, output_file))  # dosya Word'de açıksa farklı adla kaydedilir
 
 

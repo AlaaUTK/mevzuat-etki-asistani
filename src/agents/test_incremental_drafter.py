@@ -1,6 +1,5 @@
 """
-2. Yol Haritası — Faz 2 (Çarşamba - Görev 2):
-Artımlı (Incremental) Resmi Mevzuat Yazıcısı (Ajan 4 - `draft_incremental`) ve
+Canlı LLM ile test: artımlı (Incremental) Resmi Mevzuat Yazıcısı (Ajan 4 - `draft_incremental`) ve
 Versiyon Hafızası (`v0 -> v1 -> v2 -> Undo v1`) Doğrulama Betiği
 (src/agents/test_incremental_drafter.py).
 """
@@ -20,7 +19,7 @@ from src.agents.session_state import DraftSessionManager
 
 def main() -> None:
     print("=" * 94)
-    print("2. YOL HARİTASI — FAZ 2 (ÇARŞAMBA): ARTIMLI (INCREMENTAL) MEVZUAT YAZICISI DOĞRULAMA TESTİ")
+    print("ARTIMLI (INCREMENTAL) MEVZUAT YAZICISI TESTİ")
     print("=" * 94)
 
     session = DraftSessionManager()

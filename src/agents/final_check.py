@@ -1,9 +1,8 @@
 """
-Gerçek son kontrol (src/agents/final_check.py) — 04.12.2026.
+Son kontrol (src/agents/final_check.py).
 
-"Bitir ve indir" adımındaki bütün mevzuat kontrolü eskiden yalnızca kurallara bakıyordu
-(karar defteri, "elektronik ortam / yazılı dilekçe" terimi, süre/sayı ifadeleri). Bu modül üç
-denetim ekler:
+"Bitir ve indir" adımında, orkestratördeki kural tabanlı kontrollere (karar defteri, "elektronik
+ortam / yazılı dilekçe" terimi, süre/sayı ifadeleri) ek olarak üç denetim yapar:
 
 1. Bozuk fıkra/bent atıfları (kural, LLM'siz):
    Değişen maddeden bir fıkra ya da bent çıkarıldıysa veya numarası kaydıysa, o fıkraya/bende

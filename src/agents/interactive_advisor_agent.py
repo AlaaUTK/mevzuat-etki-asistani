@@ -1,5 +1,5 @@
 """
-Faz 5 (Perşembe - Görev 1): Ajan 3 — Müzakereci Danışman Ajanı (InteractiveAdvisorAgent).
+Ajan 3: müzakereci danışman ajanı (InteractiveAdvisorAgent).
 
 Kullanıcı "Kırmızı Duvar" engeline takıldığında (BLOKLAYICI_KIRMIZI_DUVAR) veya alt
 düzenlemelerde risk oluştuğunda talebi sadece reddetmek yerine; üst normu (örn. 2547 sayılı

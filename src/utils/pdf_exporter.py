@@ -1,9 +1,8 @@
 """
-Mevzuat PDF çıktıları (src/utils/pdf_exporter.py) — 30.11.2026'da baştan yazıldı.
+Mevzuat PDF çıktıları (src/utils/pdf_exporter.py).
 
-Eski yöntem, `data/raw/` altındaki orijinal PDF'i açıp değişen maddeyi yerinde yamalıyordu.
-Orijinallerin çoğu web çıktısı olduğu için yazı tipleri eşlenemiyor, taşan metin yarı boş
-sayfalar üretiyordu. Yeni yöntem PDF'i madde verisinden `reportlab` ile dizer:
+PDF, orijinal dosya yamanmadan, yapılandırılmış madde verisinden `reportlab` ile dizilir (orijinallerin
+çoğu web çıktısı olduğu için yazı tipleri eşlenemez):
 
 1. `export_document_pdf`  → değişiklikler işlenmiş güncel tam metin (A4 dikey).
    - Times benzeri Türkçe destekli yazı tipi, iki yana yaslı metin.

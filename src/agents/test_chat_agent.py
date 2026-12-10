@@ -34,7 +34,7 @@ load_dotenv(PROJECT_ROOT / ".env")
 from src.agents.chat_agent import _NO_RE, _YES_RE, MevzuatChatAgent, _tr_lower, relevant_excerpt  # noqa: E402
 from src.retrieval.hybrid_retriever import HybridRetriever  # noqa: E402
 
-# Beklenen maddeler külliyatta başlık/metin araması ile doğrulanmıştır (24.11.2026).
+# Beklenen maddeler külliyatta başlık/metin araması ile doğrulanmıştır.
 RETRIEVAL_CASES: List[Dict[str, Any]] = [
     {"q": "Lisans öğrencileri için azami öğrenim süresi ne kadar?", "beklenen": ["madde:odtu_lisans_m6"]},
     {"q": "Lisansüstü programlarda azami süreler nelerdir?", "beklenen": ["madde:odtu_lisansustu_m4", "madde:odtu_lisansustu_m6"]},

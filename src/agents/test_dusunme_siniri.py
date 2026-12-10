@@ -1,5 +1,5 @@
 """
-LLM istemcisi düşünme süresi sınırı testi (07.12.2026, qwen3.8-flash-next geçişi).
+LLM istemcisi düşünme süresi sınırı testi.
 Sahte sunucuyla çalışır, Evren API çağrısı yapmaz. Çalıştırma: python -m src.agents.test_dusunme_siniri
 """
 import json

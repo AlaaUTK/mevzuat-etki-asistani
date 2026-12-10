@@ -1,8 +1,7 @@
 """
-3. Hafta — Cuma (14. Gün):
-Gelişmiş Geri Alma (Çoklu Adım Undo, Geri Al + Yerine Ekle, Konu Bazlı Seçici Geri Alma)
+Gelişmiş geri alma testi: (Çoklu Adım Undo, Geri Al + Yerine Ekle, Konu Bazlı Seçici Geri Alma)
 ve Birleşik Tekil Word (.docx) Onay/Red İş Akışı Doğrulama Betiği
-(src/agents/test_friday_features.py).
+(src/agents/test_geri_alma_ve_paket.py).
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ from src.agents.session_state import DraftSessionManager
 
 def main() -> None:
     print("=" * 96)
-    print("CUMA GÜNCELLEMESİ: GELİŞMİŞ UNDO & BİRLEŞİK WORD (.DOCX) İŞ AKIŞI DOĞRULAMA TESTİ")
+    print("GELİŞMİŞ GERİ ALMA VE BİRLEŞİK WORD (.DOCX) İŞ AKIŞI TESTİ")
     print("=" * 96)
 
     session = DraftSessionManager()
@@ -79,9 +78,9 @@ def main() -> None:
     )
     assert cls_selective.undo_and_replace is False
 
-    # 07.12.2026: Ana madde için "orijinal hâlini koru" kaldırıldı; istek reddedilir, çalışma bozulmaz
+    # Ana madde için "orijinal hâlini koru" kararı yoktur; istek reddedilir, çalışma bozulmaz
     print("\n" + "-" * 96)
-    print("[TEST 3 - ANA MADDEDE 'ORİJİNAL HALİNİ KORU' ARTIK YOK -> İSTEK REDDEDİLİR]")
+    print("[TEST 3 - ANA MADDEDE 'ORİJİNAL HALİNİ KORU' İSTEĞİ REDDEDİLİR]")
     active_before = session.active_madde_id
     try:
         session.record_article_decision("ONAYLANMADI")
@@ -148,7 +147,7 @@ def main() -> None:
     print(f"  3) Alt Madde 2 (madde:azami_sureler_m1) ONAYLANMADI -> Tüm Liste Tamamlandı mı?: {res_sub2['all_completed']}")
     print(f"  4) Üretilen Tekil Birleşik Word Dosyası: {res_sub2['consolidated_docx_path']}")
 
-    session.ensure_exports()  # 07.12.2026: Word/PDF çıktıları indirme anında üretilir
+    session.ensure_exports()  # Word/PDF çıktıları indirme anında üretilir
     doc = Document(session.consolidated_docx_path)
     rows_count = len(doc.tables[0].rows)
     row3_col2_text = doc.tables[0].rows[3].cells[1].text
@@ -160,7 +159,7 @@ def main() -> None:
     assert "ONAYLANMADI" in row3_col2_text
 
     print("\n" + "=" * 96)
-    print("TÜM CUMA ÖZELLİKLERİ (GELİŞMİŞ UNDO & BİRLEŞİK .DOCX İŞ AKIŞI) BAŞARIYLA DOĞRULANDI.")
+    print("GELİŞMİŞ GERİ ALMA VE BİRLEŞİK .DOCX İŞ AKIŞI BAŞARIYLA DOĞRULANDI.")
     print("=" * 96)
 
 

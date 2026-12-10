@@ -1,5 +1,5 @@
 """
-Etkileşimli son kontrol için LLM'siz test (src/agents/test_son_kontrol_etkilesimli.py) — 08.12.2026.
+Etkileşimli son kontrol için LLM'siz test (src/agents/test_son_kontrol_etkilesimli.py).
 
 Senaryo: ODTÜ Lisans m.31'de başarısızlık sınırı 2,00 → 2,50 onaylanır, bağlı maddelere karar verilir
 (6. adım). Son kontrol bulguları üzerinde:
@@ -22,7 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.agents.test_bulgu_duzeltmeleri import YASAK_IFADE, build  # noqa: E402  (eş madde aşamasını kapatır)
+from src.agents.test_degisiklik_akisi import YASAK_IFADE, build  # noqa: E402  (eş madde aşamasını kapatır)
 
 from docx import Document  # noqa: E402
 
@@ -77,7 +77,7 @@ def api_checks() -> None:
 
     import app.user_sessions as us
     from app import main as app_main
-    from src.agents.test_bulgu_duzeltmeleri import FakeAuditor, FakeDrafter
+    from src.agents.test_degisiklik_akisi import FakeAuditor, FakeDrafter
 
     with tempfile.TemporaryDirectory() as tmp:
         old_dir = us.USERS_DATA_DIR

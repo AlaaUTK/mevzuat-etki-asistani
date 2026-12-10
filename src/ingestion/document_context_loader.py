@@ -1,8 +1,7 @@
 """
-2. Yol Haritası — Faz 1 (Adım 1.3): Tam Belge ve Komşu Madde Yükleyici
-(src/ingestion/document_context_loader.py).
+Tam belge ve komşu madde yükleyici (src/ingestion/document_context_loader.py).
 
-Yan yana PDF önizleme ve karşılaştırma ekranında (VS Code Split-Diff):
+Yan yana karşılaştırma ekranında:
   - Hedef maddenin (ör. ODTÜ Lisans Yönetmeliği Madde 35) kutunun tam ortasında
     %100 net (opacity: 1.0) gösterilmesi,
   - Hemen üstündeki (ör. Madde 33, Madde 34) ve altındaki (ör. Madde 36, Madde 37)

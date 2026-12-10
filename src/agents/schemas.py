@@ -1,5 +1,5 @@
 """
-Faz 5 (Salı - Görev 1): Çoklu Ajan Sistemi Pydantic v2 Şemaları.
+Çoklu ajan sistemi Pydantic v2 şemaları.
 
 Bu modül, 4 uzman ajanın (Niyet ve Madde Konumlandırıcı, Hiyerarşi ve Çelişki Denetçisi,
 Müzakereci Danışman ve Resmi Mevzuat Yazıcısı) veri alışverişini standartlaştırmak
@@ -25,7 +25,7 @@ class UserIntentType(str, Enum):
 
 class SessionTurnIntentType(str, Enum):
     """
-    2. Yol Haritası (Faz 2): Çok turlu (multi-turn) ve hafızalı mevzuat düzenleme
+    Çok turlu (multi-turn) ve hafızalı mevzuat düzenleme
     oturumunda kullanıcının her bir mesajının diyalogsal niyet sınıflandırması.
     """
 
@@ -225,7 +225,6 @@ class DraftOutput(BaseModel):
 
 class TurnIntentClassificationResult(BaseModel):
     """
-    2. Yol Haritası (Faz 2 - Salı Görev 1):
     Oturum hafızalı Ajan 1 (`IntentLocatorAgent.classify_turn`) tarafından her diyalog
     adımında üretilen çok turlu niyet ve yönlendirme çıktısı.
     """

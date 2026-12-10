@@ -1,5 +1,5 @@
 """
-Proje sistemi testi (LLM'siz) — 02.12.2026.
+Proje sistemi testi (LLM'siz).
 
 ProjectStore'un kimlik, otomatik ad, ad değiştirme, kutucuk özeti, eski projelerin özetinin
 geri doldurulması ve silme davranışını geçici bir klasörde sınar.

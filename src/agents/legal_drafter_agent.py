@@ -1,5 +1,5 @@
 """
-Faz 5 (Perşembe - Görev 2): Ajan 4 — Resmi Mevzuat Yazıcı Ajanı (LegalDrafterAgent).
+Ajan 4: resmi mevzuat yazıcı ajanı (LegalDrafterAgent).
 
 Normlar Hiyerarşisi Denetçisi (Ajan 2) tarafından onaylanan (YOK veya UYARI_DUZENLEME_GEREKLI)
 mevzuat değişiklik taleplerini, Cumhurbaşkanlığı Mevzuat Hazırlama Usul ve Esasları
@@ -175,7 +175,6 @@ class LegalDrafterAgent:
         selected_quote: Optional[str] = None,
     ) -> DraftOutput:
         """
-        2. Yol Haritası — Faz 2 (Çarşamba Görev 1):
         Çok turlu (multi-turn) oturumda sıfırdan yazmak yerine, üzerinde çalışılan
         son aktif taslak (`current_draft_text` / `v_n`) üzerine kullanıcının yeni
         düzenleme talimatını cerrahi olarak uygular ve önceki adımlardaki değişiklikleri korur.

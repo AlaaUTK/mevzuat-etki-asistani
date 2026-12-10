@@ -1,5 +1,5 @@
 """
-Faz 4 (Pazartesi - Görev 3): HybridRetriever Doğrulama ve Entegrasyon Test Betiği.
+HybridRetriever için canlı embedding/rerank ile entegrasyon testi.
 
 Test Senaryoları:
   - Test Senaryosu 1 (Serbest Metin Anlamsal + Graf Genişletmeli Arama):
@@ -64,7 +64,7 @@ def print_scenario_results(
 
 def run_all_tests() -> None:
     print("#" * 92)
-    print("FAZ 4 — 3 KATMANLI HİBRİT RETRIEVER VE QWEN3 RERANKER ENTEGRASYON TESTLERİ")
+    print("3 KATMANLI HİBRİT ARAMA VE QWEN3 RERANKER ENTEGRASYON TESTLERİ")
     print("#" * 92)
 
     with HybridRetriever() as retriever:

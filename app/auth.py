@@ -7,9 +7,9 @@ Ek bağımlılık gerektirmeden Python standart kütüphanesiyle çalışır:
   - Giriş başarılı olunca rastgele bir oturum anahtarı üretilir; tarayıcıya yalnızca bu anahtar
     HttpOnly çerez olarak verilir, veritabanında ise anahtarın SHA-256 özeti saklanır.
   - Aynı e-posta için kısa sürede çok sayıda hatalı deneme yapılırsa giriş geçici olarak engellenir.
-  - Kullanıcı başına TEK oturum vardır (T1): yeni giriş, aynı hesabın diğer cihazlardaki oturumlarını kapatır.
+  - Kullanıcı başına TEK oturum vardır: yeni giriş, aynı hesabın diğer cihazlardaki oturumlarını kapatır.
   - Tüm oturum olayları (giriş, başarısız giriş, engelleme, çıkış, kapatılan oturum, kayıt) IP ve
-    tarayıcı bilgisiyle `auth_events` tablosuna kalıcı olarak yazılır (T5).
+    tarayıcı bilgisiyle `auth_events` tablosuna kalıcı olarak yazılır.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ DB_PATH = APP_DATA_DIR / "app.db"
 SESSION_COOKIE_NAME = "mevzuat_oturum"
 SESSION_TTL_HOURS = int(os.getenv("SESSION_TTL_HOURS", "12"))
 MIN_PASSWORD_LENGTH = 8
-MAX_PASSWORD_LENGTH = 128  # T9: çok uzun şifre ile yavaş özet fonksiyonu yorulmasın
+MAX_PASSWORD_LENGTH = 128  # çok uzun şifre ile yavaş özet fonksiyonu yorulmasın
 MAX_EMAIL_LENGTH = 254
 MAX_NAME_LENGTH = 100
 
@@ -42,7 +42,7 @@ _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**14, 8, 1
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
-# T7: Kaba kuvvet koruması. Sınırlar (5 dakikalık pencere):
+# Kaba kuvvet koruması. Sınırlar (5 dakikalık pencere):
 #   - aynı IP'den aynı e-postaya en fazla 5 hatalı deneme (başka IP'deki gerçek kullanıcı kilitlenmez),
 #   - aynı IP'den toplam en fazla 20 hatalı deneme (çok sayıda e-postayı tarayan saldırgan durur).
 # Ayrıca aynı IP'den saatte en fazla 10 yeni hesap açılabilir.
@@ -53,7 +53,7 @@ _MAX_REGISTER_PER_IP = 10
 _REGISTER_WINDOW_SEC = 3600
 _RATE_TABLE_MAX_KEYS = 10_000  # sayaç sözlüğü sınırsız büyümesin
 
-# T16: sık kullanılan / tahmin edilmesi kolay şifreler (küçük harfle)
+# Sık kullanılan / tahmin edilmesi kolay şifreler (küçük harfle)
 _COMMON_PASSWORDS = {
     "12345678", "123456789", "1234567890", "password", "password1", "qwerty123", "qwertyui",
     "11111111", "00000000", "abc12345", "abcd1234", "sifre123", "parola123", "odtu1234",
@@ -81,7 +81,7 @@ REVOKED_BY_ADMIN = "YONETICI"
 
 
 def validate_password(password: str, email: str = "") -> None:
-    """T16: Şifre kuralları — 8–128 karakter, en az bir harf ve bir rakam, yaygın/e-postaya benzer olmamalı."""
+    """Şifre kuralları — 8–128 karakter, en az bir harf ve bir rakam, yaygın/e-postaya benzer olmamalı."""
     pw = password or ""
     if len(pw) < MIN_PASSWORD_LENGTH:
         raise AuthError(f"Şifre en az {MIN_PASSWORD_LENGTH} karakter olmalıdır.", reason="şifre kısa")
@@ -133,9 +133,8 @@ def _token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-# T8: Kayıtlı olmayan e-postada da aynı süre harcansın diye kullanılan sahte özet.
-# Eskiden olmayan hesapta şifre hiç hesaplanmadığından cevap çok daha hızlı dönüyor,
-# bu da hangi e-postaların kayıtlı olduğunu ele veriyordu.
+# Kayıtlı olmayan e-postada da aynı süre harcansın diye kullanılan sahte özet. Olmayan hesapta
+# şifre hiç hesaplanmasaydı cevap daha hızlı döner ve hangi e-postaların kayıtlı olduğunu ele verirdi.
 _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
 
 
@@ -152,14 +151,14 @@ class AuthStore:
         self.cleanup_expired_sessions()
 
     def cleanup_expired_sessions(self) -> int:
-        """T13: Süresi dolmuş oturum kayıtlarını siler (açılışta ve her girişte çağrılır)."""
+        """Süresi dolmuş oturum kayıtlarını siler (açılışta ve her girişte çağrılır)."""
         with self._lock, self._connect() as conn:
             return conn.execute(
                 "DELETE FROM auth_sessions WHERE expires_at < ?", (datetime.now().isoformat(timespec="seconds"),)
             ).rowcount
 
     # ------------------------------------------------------------------
-    # T7: deneme sayaçları (bellekte, boyutu sınırlı, iş parçacığı güvenli)
+    # Deneme sayaçları (bellekte, boyutu sınırlı, iş parçacığı güvenli)
     # ------------------------------------------------------------------
     def _recent(self, key: str, window: int, now: float) -> List[float]:
         hits = [t for t in self._failed_attempts.get(key, []) if now - t < window]
@@ -240,7 +239,7 @@ class AuthStore:
                 CREATE INDEX IF NOT EXISTS idx_auth_events_ts ON auth_events(ts);
                 """
             )
-            # Eski veritabanları için: oturum kapatma bilgisi sütunları (T1)
+            # Eski veritabanları için: oturum kapatma bilgisi sütunları
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(auth_sessions)")}
             if "revoked_at" not in cols:
                 conn.execute("ALTER TABLE auth_sessions ADD COLUMN revoked_at TEXT")
@@ -248,7 +247,7 @@ class AuthStore:
                 conn.execute("ALTER TABLE auth_sessions ADD COLUMN revoked_reason TEXT")
 
     # ------------------------------------------------------------------
-    # Oturum olay günlüğü (T5)
+    # Oturum olay günlüğü
     # ------------------------------------------------------------------
     def log_event(
         self,
@@ -324,8 +323,8 @@ class AuthStore:
         now = datetime.now().isoformat(timespec="seconds")
         password_hash = hash_password(password)  # yavaş işlem kilit dışında yapılır
         with self._lock, self._connect() as conn:
-            # T4: "ilk hesap yönetici olur" kararı, ekleme ile aynı kilit ve işlem (transaction) içinde verilir;
-            # eskiden sayım kilit dışında yapıldığı için eşzamanlı kayıtların hepsi yönetici olabiliyordu.
+            # "İlk hesap yönetici olur" kararı, ekleme ile aynı kilit ve işlem (transaction) içinde verilir;
+            # sayım kilit dışında yapılsaydı eşzamanlı kayıtların hepsi yönetici olabilirdi.
             conn.execute("BEGIN IMMEDIATE")
             exists = conn.execute("SELECT 1 FROM users WHERE email = ?", (clean_email,)).fetchone()
             if exists:
@@ -368,7 +367,7 @@ class AuthStore:
         ).rowcount
 
     def set_active(self, email: str, active: bool) -> int:
-        """T13: Hesabı pasif/aktif yapar. Pasif yapılan hesabın açık oturumları hemen kapatılır."""
+        """Hesabı pasif/aktif yapar. Pasif yapılan hesabın açık oturumları hemen kapatılır."""
         clean = (email or "").strip().lower()
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT id FROM users WHERE email = ?", (clean,)).fetchone()
@@ -378,7 +377,7 @@ class AuthStore:
             return 0 if active else self._revoke_user_sessions(conn, row["id"], REVOKED_DEACTIVATED)
 
     def revoke_sessions(self, email: str) -> int:
-        """T13: Kullanıcının tüm açık oturumlarını kapatır (hesap aktif kalır)."""
+        """Kullanıcının tüm açık oturumlarını kapatır (hesap aktif kalır)."""
         clean = (email or "").strip().lower()
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT id FROM users WHERE email = ?", (clean,)).fetchone()
@@ -387,7 +386,7 @@ class AuthStore:
             return self._revoke_user_sessions(conn, row["id"], REVOKED_BY_ADMIN)
 
     def active_sessions(self) -> List[Dict[str, Any]]:
-        """T13: Şu an açık olan oturumlar (kimin, ne zaman açtığı, ne zaman biteceği)."""
+        """Şu an açık olan oturumlar (kimin, ne zaman açtığı, ne zaman biteceği)."""
         now_iso = datetime.now().isoformat(timespec="seconds")
         with self._connect() as conn:
             rows = conn.execute(
@@ -426,7 +425,7 @@ class AuthStore:
     ) -> tuple[Dict[str, Any], str, int]:
         """
         E-posta ve şifreyi doğrular; başarılıysa (kullanıcı, oturum_anahtarı, kapatılan_oturum_sayısı) döndürür.
-        T1: Kullanıcı başına tek oturum — yeni giriş, aynı hesabın diğer açık oturumlarını kapatır.
+        Kullanıcı başına tek oturum: yeni giriş, aynı hesabın diğer açık oturumlarını kapatır.
         """
         clean_email = (email or "").strip().lower()
         self._check_rate_limit(clean_email, ip)
@@ -437,7 +436,7 @@ class AuthStore:
             row = conn.execute("SELECT * FROM users WHERE email = ?", (clean_email,)).fetchone()
         reason = ""
         if not row:
-            verify_password(password or "", _DUMMY_HASH)  # T8: süre farkı oluşmasın
+            verify_password(password or "", _DUMMY_HASH)  # süre farkı oluşmasın
             reason = "hesap yok"
         elif not verify_password(password or "", row["password_hash"]):
             reason = "şifre hatalı"
@@ -465,7 +464,7 @@ class AuthStore:
                 "UPDATE users SET last_login_at = ? WHERE id = ?",
                 (now.isoformat(timespec="seconds"), row["id"]),
             )
-            # T1: aynı hesabın diğer açık oturumları kapatılır. Kayıt silinmez, nedeni yazılır; böylece
+            # Aynı hesabın diğer açık oturumları kapatılır. Kayıt silinmez, nedeni yazılır; böylece
             # eski cihaz bir sonraki isteğinde "başka bir cihazdan giriş yapıldı" bilgisini alır.
             revoked = conn.execute(
                 "UPDATE auth_sessions SET revoked_at = ?, revoked_reason = ? "

@@ -1,6 +1,5 @@
 """
-2. Yol Haritası — Faz 2 (Salı - Görev 3):
-Çok Turlu (Multi-Turn) ve Oturum Hafızalı Niyet Çözümleyici (Ajan 1) Doğrulama Betiği
+Canlı LLM ile test: çok turlu (Multi-Turn) ve Oturum Hafızalı Niyet Çözümleyici (Ajan 1) Doğrulama Betiği
 (src/agents/test_multiturn_intent.py).
 
 Senaryo Akışı:
@@ -36,7 +35,7 @@ from src.agents.schemas import SessionTurnIntentType
 
 def main() -> None:
     print("=" * 92)
-    print("2. YOL HARİTASI — FAZ 2 (SALI): ÇOK TURLU (MULTI-TURN) NİYET ÇÖZÜMLEYİCİ DOĞRULAMA TESTİ")
+    print("ÇOK TURLU (MULTI-TURN) NİYET ÇÖZÜMLEYİCİ TESTİ")
     print("=" * 92)
 
     turns = [

@@ -1,11 +1,11 @@
 """
-Faz 5 (Çarşamba - Görev 3): Kırmızı Duvar (ConflictAuditorAgent) ve Domino Etki Puanlayıcı
-Doğrulama ve Entegrasyon Betiği (etki puanı artık orkestratörde, src/retrieval/impact_rules.py).
+Kırmızı Duvar (ConflictAuditorAgent) ve domino etki puanı için canlı LLM ile entegrasyon testi
+(etki puanı kuralları: src/retrieval/impact_rules.py).
 
 Test Senaryoları:
   - Test Senaryosu 1 (Kırmızı Duvar Senaryosu - Üst Norma Aykırılık):
     Girdi: "Lisans yönetmeliğinin 35. maddesine göre azami süresi dolan öğrencilere verilen iki ek sınav hakkını üçe çıkarmak istiyoruz."
-    Girdi Bağlamı: Dün IntentLocatorAgent'ın topladığı Top-5 bağlam paketi
+    Girdi Bağlamı: IntentLocatorAgent'ın topladığı Top-5 bağlam paketi
                    (madde:odtu_lisans_m35, madde:kanun_2547_m44, madde:azami_sureler_m1/m3/m4).
   - Test Senaryosu 2 (Yasal Sınırlar İçinde Düzenleme Senaryosu - Geçerli Değişiklik):
     Girdi: "Lisans yönetmeliğinin 35. maddesi uyarınca ek sınav başvuru tarihlerinin Senato tarafından her dönem başlangıcında ilan edilmesini zorunlu kılalım."
@@ -78,7 +78,7 @@ def print_audit_and_impact_report(
 
 def run_conflict_and_impact_tests() -> None:
     print("#" * 98)
-    print("FAZ 5 (KISIM 2) — NORMLAR HİYERARŞİSİ DENETÇİSİ (KIRMIZI DUVAR) VE DOMİNO ETKİ PUANLAYICI TESTLERİ")
+    print("NORMLAR HİYERARŞİSİ DENETÇİSİ (KIRMIZI DUVAR) VE DOMİNO ETKİ PUANI TESTLERİ")
     print("#" * 98)
 
     target_id = "madde:odtu_lisans_m35"

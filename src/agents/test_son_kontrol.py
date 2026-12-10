@@ -1,5 +1,5 @@
 """
-Gerçek son kontrol için LLM'siz test (src/agents/test_son_kontrol.py) — 04.12.2026.
+Son kontrol için LLM'siz test (src/agents/test_son_kontrol.py).
 
 Gerçek külliyat ve atıf grafı kullanılır; LLM ve vektör araması sahte sürümlerle değiştirilir.
 Sınananlar:
@@ -42,7 +42,7 @@ from src.agents.final_check import (  # noqa: E402
     run_final_review,
     structure_changes,
 )
-from src.agents.test_bulgu_duzeltmeleri import build  # noqa: E402
+from src.agents.test_degisiklik_akisi import build  # noqa: E402
 
 CAP_M7 = "madde:odtu_cift_anadal_m7"
 CAP_GM1 = "madde:odtu_cift_anadal_gm1"

@@ -1,5 +1,5 @@
 """
-Yönetici paneli (app/admin.py) — 04.12.2026.
+Yönetici paneli (app/admin.py).
 
 Yalnızca `yonetici` rolündeki kullanıcıya açık, salt okunur sistem özeti:
 külliyat (belge / madde / atıf sayıları), kullanıcılar (ad, e-posta, yetki, son giriş,

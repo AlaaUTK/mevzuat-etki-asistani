@@ -26,7 +26,7 @@ from app.projects import build_overview
 from src.agents import session_state
 from src.agents.cascade_triage_agent import CascadeTriageAgent, TriageDecision, TriageOutput
 from src.agents.session_state import CascadeQueueItem, DraftSessionManager
-from src.agents.test_bulgu_duzeltmeleri import build
+from src.agents.test_degisiklik_akisi import build
 
 LISANS_M10 = "madde:odtu_lisans_m10"
 CAP_M7 = "madde:odtu_cift_anadal_m7"

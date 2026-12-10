@@ -1,5 +1,5 @@
 """
-Dışa aktarılan Word/PDF dosyaları için ortak adlandırma ve kaydetme yardımcıları (H19).
+Dışa aktarılan Word/PDF dosyaları için ortak adlandırma ve kaydetme yardımcıları.
 
 - Her çalışma (oturum) kendi etiketini taşır; dosya adları bu etiketi içerir, böylece bir
   çalışmanın çıktıları başka bir çalışmanınkinin üzerine yazmaz.

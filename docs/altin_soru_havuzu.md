@@ -96,7 +96,7 @@ Her biri ayrı sohbette sorulabilir. Proje önerisi çıkınca "Evet, projede de
 | B6 | Lisans yönetmeliği 20. maddeye, ders sayımı başvurularının elektronik ortamda yapılacağını ekleyelim mi? | Yapılabilir görünüyor | Lisans Yön. m.20 | Değişim Prog. Yön. m.13, Ders Sayımı Esasları m.1 |
 | B7 | Lisans yönetmeliğinin 10. maddesinde çift ana dal esaslarını Senato yerine fakülte yönetim kurullarının belirlemesini sağlasak? | **Dikkat gerektiriyor ya da Uygun değil.** 2547 m.44(b), çift anadal esaslarını senatoya bırakır; YÖK Geçiş m.16 da programın senato onayıyla açılmasını öngörür. Projede Kırmızı Duvar'a takılması da kabul edilebilir. | Lisans Yön. m.10 | ÇAP Yön. m.7 → (2. düzey) ÇAP Geçici 1, Geçici 2, m.19 |
 
-*B7 ve B3, çok seviyeli domino (Perşembe 03.12) için de test vakasıdır. B4 ise ön kontrolün "bu bağlı maddede değişiklik gerekmiyor" diyebilmesini sınar.* B7'de Lisans m.10 değişince ÇAP m.7, o da değişirse ÇAP'ın geçici maddeleri gözden geçirilmelidir.
+*B7 ve B3, çok seviyeli domino için de test vakasıdır. B4 ise ön kontrolün "bu bağlı maddede değişiklik gerekmiyor" diyebilmesini sınar.* B7'de Lisans m.10 değişince ÇAP m.7, o da değişirse ÇAP'ın geçici maddeleri gözden geçirilmelidir.
 
 ### B2. Maddeden çıkarma
 

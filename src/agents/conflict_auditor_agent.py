@@ -1,5 +1,5 @@
 """
-Faz 5 (Çarşamba - Görev 2): Hiyerarşi ve Çelişki Denetçisi Ajanı (ConflictAuditorAgent).
+Ajan 2: hiyerarşi ve çelişki denetçisi ajanı (ConflictAuditorAgent).
 
 Bu modül, iki katmanlı bir denetim mekanizması çalıştırır:
   - Katman 1 (_check_rule_based_hierarchy): Matematiksel ve kural tabanlı normlar hiyerarşisi
@@ -304,7 +304,6 @@ class ConflictAuditorAgent:
         degisiklik_ozeti: str = "",
     ) -> HierarchyConflictReport:
         """
-        2. Yol Haritası — Faz 2 (Perşembe Görev 1):
         Çok turlu düzenleme sırasında aktif taslak (`current_draft_text`) üzerine yapılmak
         istenen yeni düzenleme talimatının (`user_instruction`) üst normlarla çelişip
         çelişmediğini denetler.
@@ -340,9 +339,9 @@ class ConflictAuditorAgent:
         user_instruction: str = "",
     ) -> HierarchyConflictReport:
         """
-        H2/H3: LLM'in (Ajan 4) ÜRETTİĞİ metni denetler. Kullanıcının talimatı masum olsa bile
+        LLM'in (Ajan 4) ÜRETTİĞİ metni denetler. Kullanıcının talimatı masum olsa bile
         üretilen metin üst normu aşabilir (halüsinasyon); kaydedilen her taslak bu denetimden geçer.
-        Domino (intibak) taslakları da aynı yoldan denetlenir.
+        Bağlı madde uyum taslakları da aynı yoldan denetlenir.
         """
         if not target_mevzuat and ":" in target_madde_id and "_" in target_madde_id:
             target_mevzuat = target_madde_id.split(":", 1)[1].rsplit("_", 1)[0]

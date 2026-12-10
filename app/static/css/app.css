@@ -437,7 +437,7 @@ table.table{width:100%;border-collapse:collapse;font-size:12.5px}
 .fr-count.bad{background:var(--amber-soft);color:var(--amber)}
 .fr-item{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:6px 0}
 .fr-item p{margin:3px 0 0;font-size:12.5px;line-height:1.5;color:#3c434d}.fr-item small{color:var(--muted)}
-/* Etkileşimli son kontrol (08.12.2026) */
+/* Etkileşimli son kontrol */
 .fr-item{flex-wrap:wrap}.fr-body{flex:1 1 320px;min-width:0}
 .fr-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
 .fr-hint{margin:0 0 6px;font-size:12px;color:var(--muted)}

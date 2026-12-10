@@ -1,7 +1,9 @@
 """
-2. Yol Haritası — Faz 1 (Adım 1.1, 1.2 ve 1.4):
-Oturum Hafızası, Versiyon Yığını (Version Stack), Anlık Geri Alma (Undo) ve
-Domino Uyumlaştırma Kuyruğu Yöneticisi (src/agents/session_state.py).
+Oturum durumu (src/agents/session_state.py).
+
+Bir projenin bütün çalışma durumunu tutar: madde başına sürüm yığını ve geri alma, ana madde ve
+kararlar (değişiklik paketi), eş madde ve bağlı madde (domino) kuyruğu, son kontrol notları ve
+Word/PDF çıktılarının durumu. Proje dosyasına kayıt ve yükleme de buradadır.
 """
 
 from __future__ import annotations
@@ -82,7 +84,7 @@ def max_cascade_depth() -> int:
     return max(1, min(MAX_CASCADE_DEPTH, int(model_settings.get("cascade_max_depth"))))
 DECIDED_STATUSES = ("ONAYLANDI", "ONAYLANMADI")
 ES_MADDE = "ES_MADDE"
-# 08.12.2026: son kontrolde bulunup kullanıcının "Maddeyi düzenle / Değiştir" dediği, kuyrukta olmayan madde
+# Son kontrolde bulunup kullanıcının "Maddeyi düzenle / Değiştir" dediği, kuyrukta olmayan madde
 SON_KONTROL = "SON_KONTROL"
 # Eş madde aşaması: YOK (henüz ana madde onaylanmadı) → ARANIYOR (aday taraması sürüyor) →
 # SORULUYOR (önerilere karar bekleniyor) → BITTI (bağlı maddeler kuyruğu kuruldu)
@@ -166,14 +168,14 @@ class DraftSessionManager:
         # Eş madde aşaması (bkz. PEER_ACTIVE_PHASES)
         self.peer_phase: str = "YOK"
 
-        # H19: bu çalışmanın Word/PDF dosya adlarına eklenen etiket (çalışmalar birbirini ezmez)
+        # Bu çalışmanın Word/PDF dosya adlarına eklenen etiket (çalışmalar birbirini ezmez)
         self.export_tag: str = new_export_tag()
-        # 07.12.2026: Word/PDF çıktıları her kararda değil, ilk indirmede üretilir (ensure_exports).
+        # Word/PDF çıktıları her kararda değil, ilk indirmede üretilir (ensure_exports).
         # exports_dirty: kararlar değişti, dosyalar henüz güncel değil. export_aliases: dosya Word'de açık
         # olduğu için farklı adla kaydedildiyse beklenen ad -> gerçek ad.
         self.exports_dirty: bool = False
         self.export_aliases: Dict[str, str] = {}
-        # 08.12.2026: etkileşimli son kontrol.
+        # Etkileşimli son kontrol.
         # review_notes: "Değişiklik paketine ekle" ile Word çıktısına not olarak düşen bulgular.
         # review_kept: son kontrolde "Kalsın" denen (ya da düzeltme taslağı reddedilen) maddeler.
         # review_edit: açık son kontrol düzeltmesi (reddedilirse geri dönülecek önceki durumla birlikte).
@@ -188,7 +190,7 @@ class DraftSessionManager:
 
     def invalidate_full_check(self) -> None:
         """Çalışma değişince eski "Bütün Mevzuat Kontrolü" raporu geçersizdir; kullanıcı kontrolü yeniden yapar."""
-        # 08.12.2026: son kontrol düzeltmesi onaylandıktan sonra eski rapor "güncel değil" işaretiyle ekranda
+        # Son kontrol düzeltmesi onaylandıktan sonra eski rapor "güncel değil" işaretiyle ekranda
         # kalır (kullanıcı diğer bulgulara devam eder); "Son kontrolü yenile"ye basana kadar silinmez.
         if self.full_check_stale and self.full_check_report is not None:
             return
@@ -281,7 +283,7 @@ class DraftSessionManager:
         self.active_madde_id = madde_id
         self.preselected_madde_id = None
         self.selected_mevzuat_id = str(doc_bundle.get("mevzuat_id") or self.selected_mevzuat_id or "") or None
-        # H12: Bir maddeye yalnızca göz atmak onu "ana madde" yapmaz; ana madde ilk gerçek
+        # Bir maddeye yalnızca göz atmak onu "ana madde" yapmaz; ana madde ilk gerçek
         # düzenlemede belirlenir (bkz. apply_edit_for_article).
 
         target_article = doc_bundle["target_article"]
@@ -376,7 +378,7 @@ class DraftSessionManager:
 
     def _claim_primary_on_edit(self, madde_id: str) -> None:
         """
-        H12: Ana madde, üzerinde ilk düzenleme yapılan maddedir. Ana madde henüz onaylanmadıysa ve
+        Ana madde, üzerinde ilk düzenleme yapılan maddedir. Ana madde henüz onaylanmadıysa ve
         üzerinde etkin bir değişiklik kalmadıysa (hiç düzenlenmedi ya da v0'a geri dönüldü), başka bir
         maddede yapılan düzenleme o maddeyi ana madde yapar. Domino kuyruğu başladıktan sonra değişmez.
         """
@@ -886,7 +888,7 @@ class DraftSessionManager:
         return item
 
     # ------------------------------------------------------------------
-    # Etkileşimli son kontrol (08.12.2026)
+    # Etkileşimli son kontrol
     # ------------------------------------------------------------------
     def add_review_note(self, note: Dict[str, Any]) -> bool:
         """
@@ -1162,9 +1164,9 @@ class DraftSessionManager:
         if is_peer and active_item.status == "ONERI":
             raise ValueError("Önce bu maddenin de değiştirilip değiştirilmeyeceğine karar verin.")
 
-        # 07.12.2026: Ana madde için "Değişiklikten vazgeç / orijinal hâlini koru" kaldırıldı. Eskiden bütün
-        # oturum sıfırlanıyor, proje kimliği kalırken içi boşalıyordu. Vazgeçmek için taslak geri alınır
-        # (Önceki hâline dön) ya da proje Projeler sayfasından silinir.
+        # Ana madde için "orijinal hâlini koru" kararı yoktur: bu karar oturumu sıfırlar ve projenin içini
+        # boşaltırdı. Vazgeçmek için taslak geri alınır (Önceki hâline dön) ya da proje Projeler sayfasından
+        # silinir.
         if is_primary and decision == "ONAYLANMADI":
             raise ValueError(
                 "Ana madde için 'orijinal hâlini koru' seçeneği yok. Değişikliği geri almak için "
@@ -1175,7 +1177,7 @@ class DraftSessionManager:
         orig_ver = self.get_original_version(m_id)
         curr_ver = self.get_current_version(m_id)
 
-        # H2: Üst norm denetiminde Kırmızı Duvar'a takılmış bir metin (örn. aykırı bir domino intibak
+        # Üst norm denetiminde Kırmızı Duvar'a takılmış bir metin (örn. aykırı bir bağlı madde uyum
         # taslağı) pakete onaylanarak giremez. Kullanıcı metni düzeltmeli veya orijinali korumalıdır.
         if decision == "ONAYLANDI" and curr_ver.conflict_level == "BLOKLAYICI_KIRMIZI_DUVAR":
             raise ValueError(
@@ -1184,7 +1186,7 @@ class DraftSessionManager:
                 + "; bu metin onaylanamaz. Metni düzeltin, başka bir versiyonu seçin veya orijinal hâlini koruyun."
             )
 
-        # H1: Pakete yazılan metin, kullanıcının ekranda gördüğü ve onayladığı AKTİF sürümdür.
+        # Pakete yazılan metin, kullanıcının ekranda gördüğü ve onayladığı AKTİF sürümdür.
         # Kullanıcı v3'ten v1'e dönüp onaylarsa pakete v1 girer (yığının son elemanı değil).
         # Yalnızca 'ONAYLANMADI' durumunda, bilgi amaçlı olarak en son önerilen metin saklanır;
         # aktif görünüm ise v0 (Orijinal) haline geri çekilir.
@@ -1237,7 +1239,7 @@ class DraftSessionManager:
             "original_text": orig_ver.draft_text,
             "proposed_text": latest_proposed_ver.draft_text,
             "rationale": latest_proposed_ver.rationale,
-            # H5: pakete giren metnin gerçek denetim sonucu (Bütün Mevzuat Kontrolü bunu kullanır)
+            # Pakete giren metnin gerçek denetim sonucu (Bütün Mevzuat Kontrolü bunu kullanır)
             "conflict_level": latest_proposed_ver.conflict_level,
             "audit_gerekce": latest_proposed_ver.audit_gerekce,
             "ihlal_edilen_ust_norm_id": latest_proposed_ver.ihlal_edilen_ust_norm_id,
@@ -1667,7 +1669,7 @@ class DraftSessionManager:
         self.cascade_queue = [
             CascadeQueueItem(**item) for item in (snapshot.get("cascade_queue") or [])
         ]
-        # Eski kayıtlarda eş madde aşaması yok: ana madde onaylıysa aşama bitmiş sayılır (eski akış aynen sürer)
+        # Eski kayıtlarda eş madde aşaması yok: ana madde onaylıysa aşama bitmiş sayılır (eski projeler değişmeden açılır)
         self.peer_phase = str(snapshot.get("peer_phase") or ("BITTI" if self.primary_approved else "YOK"))
         self.full_check_report = snapshot.get("full_check_report")
         self.review_notes = list(snapshot.get("review_notes") or [])
@@ -1676,9 +1678,9 @@ class DraftSessionManager:
         self.full_check_stale = bool(snapshot.get("full_check_stale")) and self.full_check_report is not None
         self.review_queue = list(snapshot.get("review_queue") or [])
         self.review_prefetch = dict(snapshot.get("review_prefetch") or {})
-        # H19: devam edilen çalışma kendi dosya adlarını korur (eski kayıtlarda etiket yoksa yeni etiket)
+        # Devam edilen çalışma kendi dosya adlarını korur (eski kayıtlarda etiket yoksa yeni etiket)
         self.export_tag = str(snapshot.get("export_tag") or self.export_tag)
-        # 07.12.2026: proje açılırken çıktılar artık baştan üretilmez. Adlar hesaplanır; dosyalar daha önce
+        # Proje açılırken çıktılar baştan üretilmez. Adlar hesaplanır; dosyalar daha önce
         # üretilmiş ve güncelse yeniden yazılmaz, değilse ilk indirmede üretilir.
         if self.package_decisions:
             was_dirty = bool(snapshot.get("exports_dirty", True))

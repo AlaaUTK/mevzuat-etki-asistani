@@ -9,10 +9,8 @@ Katmanlar:
   3. _fuse_candidates + _rerank: iki kaynağın adayları tekilleştirilir ve Evren API /v1/rerank
      (qwen3-reranker-8b) ile yeniden sıralanır.
 
-07.12.2026: SurrealDB arka ucu kaldırıldı (sistem uzun süredir yalnızca yerel arka uçla çalışıyordu).
-Arama motoru bütün kullanıcılar arasında paylaşıldığı için ölçümler artık iş parçacığına özeldir;
-eskiden bir kullanıcının araması diğerinin `last_metrics` alanını sıfırlayıp sıralama kararını
-(belgelere yayma) bozabiliyordu.
+Arama motoru bütün kullanıcılar arasında paylaşıldığı için ölçümler iş parçacığına özeldir; bir
+kullanıcının araması diğerinin `last_metrics` alanını ve sıralama kararını (belgelere yayma) etkilemez.
 """
 
 from __future__ import annotations

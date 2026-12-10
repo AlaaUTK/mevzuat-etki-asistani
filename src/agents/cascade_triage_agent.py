@@ -1,9 +1,8 @@
 """
 Domino Ön Eleme Ajanı (src/agents/cascade_triage_agent.py).
 
-Ana madde (veya zincirdeki bir üst bağlı madde) onaylandıktan sonra, ona bağlı maddelerin her biri
-için eskiden doğrudan tam uyum taslağı (yazıcı + üst norm denetimi, madde başına ~2 dk) üretiliyordu.
-Bu ajan önce TEK, kısa ve düşünmesiz bir LLM çağrısıyla bütün bekleyen bağlı maddeler için
+Ana madde (veya zincirdeki bir üst bağlı madde) onaylandıktan sonra, ona bağlı her madde için tam
+uyum taslağı (yazıcı + üst norm denetimi) madde başına ~2 dk sürer. Bu ajan önce TEK, kısa ve düşünmesiz bir LLM çağrısıyla bütün bekleyen bağlı maddeler için
 "bu değişiklik yüzünden bu maddenin metni değişmeli mi?" sorusunu cevaplar. Yalnızca "gerekli"
 çıkan maddeler tam taslağa gider.
 

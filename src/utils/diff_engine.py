@@ -1,10 +1,7 @@
 """
-Faz 5 (Perşembe - Görev 3) & 2. Yol Haritası Faz 1/Faz 3:
-Kelime Bazlı Görsel Diff ve Yan Yana (VS Code Split-Diff) Motoru (src/utils/diff_engine.py).
+Kelime düzeyinde fark motoru (src/utils/diff_engine.py).
 
-İki farklı görselleştirme modunu destekler:
-  1. `generate_html_diff(old_text, new_text)` : Tek metin üzerinde satır içi (+/-) fark görünümü.
-  2. `generate_split_diff_html(old_text, new_text)` : VS Code karşılaştırma ekranı gibi
+  - `generate_split_diff_html(old_text, new_text)` : yan yana karşılaştırma için
      Sol (Orijinal Belge — silinen/değişen kısımlar şeffaf kırmızı arka planlı) ve
      Sağ (Güncellenmiş Belge — eklenen/değişen kısımlar şeffaf yeşil arka planlı)
      olmak üzere iki ayrı HTML metni döndürür.
@@ -55,8 +52,8 @@ def generate_split_diff_html(old_text: str, new_text: str) -> Dict[str, Any]:
       - `stats`      : Kelime bazlı fark istatistikleri.
     """
     preamble, core_new_text = _strip_framing_preamble(new_text)
-    # H22: Metin kelimelere bölünürken aradaki boşluklar da saklanır; fıkra ve satır sonları
-    # karşılaştırma görünümünde <br> olarak korunur (eskiden tek satıra yapışıyordu).
+    # Metin kelimelere bölünürken aradaki boşluklar da saklanır; fıkra ve satır sonları
+    # karşılaştırma görünümünde <br> olarak korunur.
     old_words, old_seps = _tokenize_keep_breaks(old_text)
     new_words, new_seps = _tokenize_keep_breaks(core_new_text)
 

@@ -1,7 +1,6 @@
 """
-Kullanıcı projeleri (app/projects.py) — 30.11.2026.
+Kullanıcı projeleri (app/projects.py).
 
-Eski sistemdeki "taslak", "kayıtlı çalışma" ve "geri yükle" kavramlarının yerini alır.
 Kullanıcı işe yeni bir proje açarak başlar; projedeki her şey otomatik ve kalıcı saklanır,
 kullanıcı silmedikçe hiçbir şey silinmez.
 
@@ -97,9 +96,8 @@ class ProjectStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self.index_path = self.root / "_index.json"
         self._lock = threading.Lock()
-        # 07.12.2026: liste önbelleği (proje kimliği -> (dosya zamanı, özet, çıktı etiketi)). Durum paketi her
-        # istekte proje listesini içerdiği için eskiden bütün proje dosyaları (çalışma durumu dahil) her
-        # istekte baştan okunuyordu; artık yalnızca değişen dosya okunur.
+        # Liste önbelleği (proje kimliği -> (dosya zamanı, özet, çıktı etiketi)). Durum paketi her istekte
+        # proje listesini içerdiği için yalnızca değişen proje dosyası yeniden okunur.
         self._list_cache: Dict[str, tuple] = {}
 
     # ------------------------------------------------------------------

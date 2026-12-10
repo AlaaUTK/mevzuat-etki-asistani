@@ -1,5 +1,5 @@
 """
-Eş Madde Ajanı (src/agents/peer_article_agent.py) — 07.12.2026.
+Eş madde ajanı (src/agents/peer_article_agent.py).
 
 Sorun: Bir değişiklik çoğu zaman tek bir maddeye sığmaz. Örn. "başarısızlık sınırını 2,00'dan 2,50'ye
 çıkar" talimatı Lisans Yönetmeliği m.30 (başarılı öğrenci), m.31 (başarısız öğrenci) ve m.32 (sınamalı

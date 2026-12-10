@@ -1,5 +1,5 @@
 """
-Faz 5 (Salı - Görev 3): Niyet Analizi ve Madde Konumlandırıcı Ajan (IntentLocatorAgent).
+Niyet analizi ve madde konumlandırıcı ajan (IntentLocatorAgent).
 
 Bu modül, kullanıcının girdiği serbest metni analiz ederek:
   1. Kullanıcının niyetini (UserIntentType),
@@ -29,7 +29,7 @@ PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 
 
 # ---------------------------------------------------------------------------
-# Hızlı kurallar için kelime sınırlı eşleşme yardımcıları (H9, H10)
+# Hızlı kurallar için kelime sınırlı eşleşme yardımcıları
 # ---------------------------------------------------------------------------
 _WORD_CHARS = "a-z0-9çğıöşüâîû"
 
@@ -466,9 +466,9 @@ class IntentLocatorAgent:
             body = active_madde_id.split(":", 1)[1]
             mev_code, m_no = body.rsplit("_m", 1)
 
-        # H9: Geri alma kalıpları KELİME SINIRIYLA aranır. "geri al" ifadesi "geri alma hakkı",
+        # Geri alma kalıpları KELİME SINIRIYLA aranır. "geri al" ifadesi "geri alma hakkı",
         # "iptal et" ifadesi "iptal etme süresi" içinde de geçtiği için alt-dize eşleşmesi yanlış
-        # pozitif üretiyordu. Kalıp yalnızca bir kelimenin parçası olarak geçiyorsa (örn. "geri alma",
+        # pozitif üretir. Kalıp yalnızca bir kelimenin parçası olarak geçiyorsa (örn. "geri alma",
         # ama "geri alın" gibi çekimli emir kipi de olabilir) karar hızlı kurala bırakılmaz, LLM'e devredilir.
         undo_words = (
             "geri al",
@@ -638,9 +638,9 @@ class IntentLocatorAgent:
                     )
 
         # 4. Aktif madde zaten açıkken doğrudan düzenleme/ekleme/değiştirme komutu gelmişse 0 ms'de AKTIF_TASLAGI_REVIZE_ET döndür.
-        # H10: Eskiden "?" ile bitmeyen her cümle düzenleme sayılıyordu ("Bu maddenin etkisini açıkla"
-        # taslağı değiştiriyordu). Artık hızlı yol yalnızca cümlede açık bir düzenleme fiili varsa ve
-        # soru/açıklama isteği işareti yoksa kullanılır; emin olunamayan her durumda LLM karar verir.
+        # Hızlı yol yalnızca cümlede açık bir düzenleme fiili varsa ve soru/açıklama isteği işareti
+        # yoksa kullanılır ("Bu maddenin etkisini açıkla" taslağı değiştirmemeli); emin olunamayan her
+        # durumda LLM karar verir.
         if not _looks_like_question(low) and _has_edit_verb(low) and not explicit_doc_prefix:
             self.last_diagnostics = {
                 "llm_latency_ms": 0.0,
@@ -669,9 +669,9 @@ class IntentLocatorAgent:
         candidate_provider: Optional[Callable[[], List[Dict[str, Any]]]] = None,
     ) -> TurnIntentClassificationResult:
         """
-        candidate_provider (07.12.2026): aktif madde ve seçili belge yokken arama ile bulunan aday
+        candidate_provider: aktif madde ve seçili belge yokken arama ile bulunan aday
         maddeleri döndürür; yalnızca kural tabanlı hızlı yol hedefi çözemezse çağrılır.
-        2. Yol Haritası (Faz 2 - Salı Görev 2):
+
         Çok turlu (multi-turn) oturumda kullanıcının mesajını mevcut oturum durumuyla
         (`active_madde_id`, `active_version_label`, `recent_instructions`, `selected_mevzuat_id`)
         birlikte değerlendirir.
@@ -736,8 +736,8 @@ class IntentLocatorAgent:
             response_model=TurnIntentClassificationResult,
             max_retries=3,
             temperature=0.1,
-            # 07.12.2026: sınıflandırma + listeden seçim; düşünme kapalı (ölçüm: ~25 sn → ~5 sn,
-            # 3 vakada hedef ve karar aynı kaldı).
+            # Sınıflandırma + listeden seçim; düşünme kapalı (ölçümde ~25 sn yerine ~5 sn,
+            # hedef ve karar aynı kaldı).
             thinking=thinking_for("hedef"),
         )
 
@@ -753,9 +753,8 @@ class IntentLocatorAgent:
                 result.target_madde_id = f"madde:{result.target_mevzuat}_m{result.target_madde_no}"
             if result.target_madde_id and not result.target_madde_id.startswith("madde:"):
                 result.target_madde_id = f"madde:{result.target_madde_id.strip()}"
-            # H11: LLM'in ürettiği kimlik külliyatta yoksa (uydurma / yanlış biçim) None'a çekilir.
-            # Orkestratör hedefi olmayan komutta kullanıcıya "hangi madde?" diye sorar (H6);
-            # eskiden geçersiz kimlik open_article'da ValueError -> HTTP 500 üretiyordu.
+            # LLM'in ürettiği kimlik külliyatta yoksa (uydurma / yanlış biçim) None'a çekilir.
+            # Orkestratör hedefi olmayan komutta kullanıcıya "hangi madde?" diye sorar.
             if (
                 result.target_madde_id
                 and self.valid_madde_ids
@@ -770,7 +769,7 @@ class IntentLocatorAgent:
                             fallback_id = cand
                             break
                 result.target_madde_id = fallback_id
-            # 07.12.2026: aday listesi verildiyse ve kullanıcı açık bir madde numarası yazmadıysa,
+            # Aday listesi verildiyse ve kullanıcı açık bir madde numarası yazmadıysa,
             # listede olmayan ya da kilitli bir hedef kabul edilmez -> orkestratör "hangi madde?" diye sorar.
             # Böylece yanlış madde sessizce düzenlenmez.
             if candidates and result.target_madde_id:
