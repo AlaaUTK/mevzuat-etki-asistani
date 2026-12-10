@@ -960,7 +960,6 @@ class MevzuatStateMachineParser:
         current_madde: Optional[MaddeItem] = None
         current_fikra: Optional[FikraItem] = None
         current_bent: Optional[BentItem] = None
-        in_grade_table: bool = False
 
         for idx, line in enumerate(lines):
             if idx in consumed_indices:
@@ -969,7 +968,6 @@ class MevzuatStateMachineParser:
             # 1. DURUM: BÖLÜM DEĞİŞİMİ
             if idx in bolum_titles:
                 current_bolum = bolum_titles[idx]
-                in_grade_table = False
                 continue
 
             # 2. DURUM: YENİ MADDE BAŞLANGICI
@@ -990,7 +988,6 @@ class MevzuatStateMachineParser:
                 maddeler.append(current_madde)
                 current_fikra = None
                 current_bent = None
-                in_grade_table = False
 
                 remainder = remainder.strip()
                 if remainder:
@@ -1004,7 +1001,7 @@ class MevzuatStateMachineParser:
                     elif remainder.startswith("(Ek:RG-") or remainder.startswith("(Değişik:RG-"):
                         # EK MADDE 1 – (Ek:RG-...) gibi satırlarda RG bilgisini sakla,
                         # bir sonraki satırdaki (1) geldiğinde onunla birleştir
-                        current_fikra = FIKRAItem_placeholder = FikraItem(
+                        current_fikra = FikraItem(
                             fikra_no=1, metin=remainder
                         )
                         current_madde.fikralar.append(current_fikra)
@@ -1039,7 +1036,6 @@ class MevzuatStateMachineParser:
                     current_madde.fikralar.append(current_fikra)
 
                 current_bent = None
-                in_grade_table = False
                 continue
 
             # 4. DURUM: YENİ BENT BAŞLANGICI ^[a-zçğıöşü]\)
@@ -1054,7 +1050,6 @@ class MevzuatStateMachineParser:
 
                 current_bent = BentItem(bent_no=b_letter, metin=b_text)
                 current_fikra.bentler.append(current_bent)
-                in_grade_table = b_text == ""
                 continue
 
             # 5. DURUM: ALT BENT BAŞLANGICI ^(\d+)\) (Örn: 1), 2), 3))

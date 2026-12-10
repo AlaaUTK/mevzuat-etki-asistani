@@ -42,10 +42,7 @@ from src.retrieval import citation_graph
 from src.retrieval.hybrid_retriever import HybridRetriever
 from src.retrieval.impact_rules import RELATION_WEIGHTS, classify_impact_level, is_procedural_change
 from src.utils.diff_engine import generate_split_diff_html, get_diff_statistics
-from src.utils.docx_exporter import (
-    export_comparison_table,
-    export_full_modified_document_docx,
-)
+from src.utils.docx_exporter import export_full_modified_document_docx
 from src.utils.pdf_exporter import export_comparison_pdf, export_document_pdf
 
 logger = logging.getLogger(__name__)

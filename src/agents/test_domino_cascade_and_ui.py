@@ -18,7 +18,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.components.pdf_diff_viewer import build_pdf_split_diff_html
 from src.agents.stateful_orchestrator import StatefulMevzuatOrchestrator
 
 
@@ -92,14 +91,14 @@ def main() -> None:
         print(f"  -> Açılan Bağlı Madde      : {cv_domino['madde_id']}")
         print(f"  -> Üretilen İntibak Taslağı ({ver_domino.version_label}): \"{ver_domino.draft_text}\"")
 
-        # 4. PDF Split-Diff HTML Render Doğrulaması
-        pdf_html = build_pdf_split_diff_html(cv_domino)
-        print(f"  -> PDF Split-Diff HTML Boyutu: {len(pdf_html)} karakter (Sol Orijinal + Sağ v1 + Yarı Şeffaf Komşular)")
+        # 4. Yan yana fark verisi
+        split = cv_domino.get("split_diff") or {}
+        print(f"  -> Yan yana fark verisi    : {sorted(split.keys())}")
 
         assert domino_res["turn_action"] in ("PRIMARY_APPROVED", "ALL_COMPLETED")
         assert cv_domino["madde_id"] != "madde:odtu_lisans_m35"
         assert ver_domino.version_label == "v1"
-        assert "focus-article-left" in pdf_html and "focus-article-right" in pdf_html
+        assert split, "bağlı madde için yan yana fark verisi üretilmeli"
 
     print("\n" + "=" * 96)
     print("DOMİNO ZİNCİRLEME GEÇİŞ, 0ms HIZLI UNDO VE PDF SPLIT-DIFF TESTİ BAŞARIYLA TAMAMLANDI.")

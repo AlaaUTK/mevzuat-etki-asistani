@@ -40,7 +40,6 @@ LEVEL_LABEL = {
 }
 
 HISTORY_WINDOW = 6          # plana ve cevaba verilen son mesaj sayısı
-RETRIEVE_TOP_N = 6          # aramadan gelen madde sayısı (varsayılan; Model Ayarları > chat_source_count)
 PREVIOUS_SOURCE_LIMIT = 4   # önceki cevaptan taşınan kaynak sayısı
 RELATION_LIMIT = 4          # fikir danışmada aday başına eklenen üst norm / etkilenen madde sayısı
 MAX_SOURCES = 16

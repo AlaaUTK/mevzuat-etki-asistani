@@ -18,13 +18,6 @@ import re
 from typing import Any, Dict, List
 
 
-ADDED_SPAN_STYLE = (
-    "background-color: #d4edda; color: #155724; font-weight: bold; text-decoration: underline;"
-)
-REMOVED_SPAN_STYLE = (
-    "background-color: #f8d7da; color: #721c24; text-decoration: line-through;"
-)
-
 # VS Code Split-Diff (Yan Yana PDF Önizleme) için şeffaf yeşil ve şeffaf kırmızı stiller
 SPLIT_REMOVED_STYLE = (
     "background-color: rgba(239, 68, 68, 0.22); "
@@ -51,38 +44,6 @@ def _strip_framing_preamble(text: str) -> tuple[str, str]:
     ):
         return lines[0], "\n".join(lines[1:])
     return "", text.strip()
-
-
-def generate_html_diff(old_text: str, new_text: str) -> str:
-    """
-    difflib.ndiff kullanarak eski ve yeni mevzuat metinleri arasındaki farkları
-    kelime bazında karşılaştırır ve tek blok HTML üretir.
-    """
-    preamble, core_new_text = _strip_framing_preamble(new_text)
-    old_words = old_text.strip().split()
-    new_words = core_new_text.strip().split()
-
-    diff_tokens = list(difflib.ndiff(old_words, new_words))
-    html_parts: List[str] = []
-
-    if preamble:
-        escaped_preamble = html.escape(preamble)
-        html_parts.append(
-            f'<div style="margin-bottom: 8px; font-style: italic; color: #2c3e50;">'
-            f'<span style="{ADDED_SPAN_STYLE}">+{escaped_preamble}</span></div>'
-        )
-
-    for token in diff_tokens:
-        code = token[:2]
-        word = html.escape(token[2:])
-        if code == "+ ":
-            html_parts.append(f'<span style="{ADDED_SPAN_STYLE}">+{word}</span>')
-        elif code == "- ":
-            html_parts.append(f'<span style="{REMOVED_SPAN_STYLE}">-{word}</span>')
-        elif code == "  ":
-            html_parts.append(word)
-
-    return " ".join(html_parts)
 
 
 def generate_split_diff_html(old_text: str, new_text: str) -> Dict[str, Any]:

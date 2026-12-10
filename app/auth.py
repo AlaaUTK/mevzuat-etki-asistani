@@ -397,9 +397,6 @@ class AuthStore:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def user_count(self) -> int:
-        with self._connect() as conn:
-            return int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
 
     # ------------------------------------------------------------------
     # Giriş / çıkış ve oturum doğrulama

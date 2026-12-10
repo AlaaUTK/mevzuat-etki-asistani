@@ -313,10 +313,6 @@ def export_document_pdf(
     return str(saved)
 
 
-# Eski adla çağıran kod kalmasın diye geçiş takma adı (yeni kod export_document_pdf kullanmalı)
-export_updated_original_pdf = export_document_pdf
-
-
 # ----------------------------------------------------------------------------
 # 2) Karşılaştırma cetveli
 # ----------------------------------------------------------------------------

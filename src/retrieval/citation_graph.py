@@ -51,6 +51,3 @@ def in_edges(madde_id: str) -> List[Edge]:
     return _load()[2].get(madde_id, [])
 
 
-def reload() -> None:
-    """Külliyat yeniden kurulduktan sonra (build_corpus) önbelleği boşaltır."""
-    _load.cache_clear()

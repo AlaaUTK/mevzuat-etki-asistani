@@ -41,7 +41,6 @@ class InteractiveAdvisorAgent:
     def __init__(self, llm_client: Optional[EvrenLLMClient] = None) -> None:
         self._owns_llm = llm_client is None
         self.llm_client = llm_client or EvrenLLMClient()
-        self.last_advisor_metrics: Dict[str, Any] = {}
 
     def close(self) -> None:
         if self._owns_llm:
@@ -93,5 +92,4 @@ class InteractiveAdvisorAgent:
             thinking=thinking_for("danisman"),
         )
 
-        self.last_advisor_metrics = dict(self.llm_client.last_call_metrics)
         return response

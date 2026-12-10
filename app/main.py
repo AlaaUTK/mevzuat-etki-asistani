@@ -1353,7 +1353,7 @@ def post_chat_ask_stream(req: ChatAskRequest, ws: UserWorkspace = Depends(curren
             # Liste "bekliyor" işareti kalkmış hâliyle gönderilsin diye sohbet önce serbest bırakılır
             ws.end_chat(conv["conversation_id"])
             events.put(("done", {"conversation": saved, "conversations": ws.list_conversations()}))
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             logger.exception("Sohbet cevabı üretilemedi")
             ws.drop_pending_question(conv["conversation_id"], pending_id)
             # T12: iç hata ayrıntısı (servis adresi vb.) kullanıcıya gönderilmez, günlüğe yazılır

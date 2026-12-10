@@ -22,7 +22,6 @@ import logging
 from pathlib import Path
 import re
 import threading
-import unicodedata
 from typing import Any, Dict, List, Optional
 
 from app.components.graph_view import (
@@ -49,13 +48,6 @@ MAX_LOGS_IN_MEMORY = 500
 _TR_ASCII = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
 
 
-def slugify_tr(text: str, fallback: str = "calisma") -> str:
-    """Türkçe karakterleri ASCII karşılıklarına çevirerek dosya adı için güvenli kısa ad üretir."""
-    ascii_text = unicodedata.normalize("NFKD", text.translate(_TR_ASCII)).encode("ascii", "ignore").decode()
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", ascii_text.lower()).strip("_")
-    return slug[:60] or fallback
-
-
 class UserWorkspace:
     """Tek bir kullanıcıya ait tüm oturum durumu ve işlemleri."""
 
@@ -74,7 +66,6 @@ class UserWorkspace:
         self.base_dir = USERS_DATA_DIR / str(user["id"])
         self.exports_dir = self.base_dir / "exports"
         self.chats_dir = self.base_dir / "chats"
-        self.legacy_autosave_path = self.base_dir / "autosave.json"
         # İşlem geçmişi kullanıcıya aittir ve diskte tutulur (sunucu yeniden başlasa da silinmez).
         # Her satır bir JSON kaydıdır; yeni kayıt dosyanın sonuna eklenir.
         self.logs_path = self.base_dir / "islem_gecmisi.jsonl"

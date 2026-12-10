@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from src.agents.cascade_triage_agent import quantities
 from src.agents.llm_client import EvrenLLMClient, thinking_for
-from src.utils.text_excerpt import relevant_excerpt, tr_lower
+from src.utils.text_excerpt import relevant_excerpt
 
 logger = logging.getLogger(__name__)
 
@@ -272,5 +272,3 @@ def peer_instruction(primary_label: str, primary_instruction: str, primary_new_t
     )
 
 
-def tr_norm(text: str) -> str:  # testlerde kullanılır
-    return tr_lower(text or "")

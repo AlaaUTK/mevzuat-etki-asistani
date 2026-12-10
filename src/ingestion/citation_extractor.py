@@ -47,7 +47,6 @@ if hasattr(sys.stdout, "reconfigure"):
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROCESSED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
-CITATIONS_OUTPUT_PATH = PROCESSED_DATA_DIR / "citations_graph.json"
 NON_DOCUMENT_FILES = {"citations_graph.json", "embeddings_index.json", "embeddings_4096_cache.json"}
 
 RelationType = Literal[
