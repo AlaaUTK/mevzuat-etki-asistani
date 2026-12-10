@@ -344,22 +344,42 @@ Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer ve
 
 ## Testler
 
+### Tek komutla
+
+```bash
+python -m tests.run_all                     # çevrimdışı testlerin hepsi (LLM gerekmez, ~30 sn)
+python -m tests.run_all --tarayici          # + gerçek tarayıcıda arayüz testleri (LLM gerekmez)
+python -m tests.run_all --tarayici --canli  # + canlı LLM isteyen tarayıcı testleri (birkaç dakika)
+python -m tests.run_all --sadece domino     # yalnızca adında "domino" geçen testler
+```
+
+- Her test ayrı süreçte çalışır. Sonunda geçen/kalan testler ve kontrol sayıları özetlenir; bir test bile kalırsa çıkış kodu 1 olur.
+- Tarayıcı testleri için önce `pip install -r requirements-dev.txt` (Playwright) gerekir; bilgisayarda kurulu Google Chrome kullanılır. Çalıştırıcı sunucuyu boş bir portta kendisi başlatır ve sonunda kapatır.
+- Tarayıcı testleri `domino-test@example.com` test hesabını kullanır (yoksa kayıt ekranından açılır; kayıt kapalıysa `manage_users olustur` ile açın). Her test kendi açtığı projeyi sonunda siler. Ekran görüntüleri ve sunucu günlüğü `tests/tarayici/_cikti/` klasörüne yazılır.
+
+### Test listesi
+
 | Komut | Kapsam | LLM gerekir mi |
 |---|---|---|
-| `python -m src.agents.test_bulgu_duzeltmeleri` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar, indirmede üretilen çıktılar (63 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
+| `python -m src.agents.test_degisiklik_akisi` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar, indirmede üretilen çıktılar (63 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
 | `python -m src.agents.test_cok_seviyeli_domino` | Çok seviyeli domino (zincir, budama, döngü ve derinlik sınırı) ve ön değerlendirme (otomatik koruma, "yine de hazırla", kural güvencesi; 40 kontrol) | Hayır |
 | `python -m src.agents.test_es_madde` | Eş madde akışı: aday toplama, öneri, evet/hayır, cevapsız onay engeli, bağlı madde kurulumu, kayıt/yükleme, son kontrol dışlaması (33 kontrol) | Hayır |
 | `python -m src.agents.test_dusunme_siniri` | Düşünme süre sınırı aşılınca düşünmesiz tekrar (akışlı ve akışsız çağrılar) | Hayır |
 | `python -m src.agents.test_son_kontrol` | Son kontrol: fıkra/bent yapısı, bozuk atıflar (ÇAP m.7, Lisans m.28), atıf biçimleri, anlamsal aday süzgeci, LLM denetimi ve LLM hatası, orkestratör raporu (35 kontrol) | Hayır |
 | `python -m src.agents.test_son_kontrol_etkilesimli` | Son kontrol bulguları üzerinde işlem: pakete not ekleme, "Kalsın", maddeyi yeniden düzenleme (onay/ret), toplu düzenleme, kayıt/yükleme, API ve LLM hatası (92 kontrol) | Hayır |
 | `python -m src.agents.test_proje_sistemi` | Proje kimlikleri, ad verme, kutucuk özeti, silinen proje; sohbetten proje açılırken LLM hatasında boş proje kalmaması (34 kontrol) | Hayır |
-| `python -m src.agents.test_phase1_foundation` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
+| `python -m src.agents.test_temel_altyapi` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
+| `python -m src.agents.test_geri_alma_ve_paket` | Çok adımlı geri alma, "geri al ve yerine şunu ekle", konu bazlı seçici geri alma, birleşik Word paketi | Hayır |
+| `python -m tests.tarayici.test_guvenlik_ve_harita` | Gerçek tarayıcıda CSP, bütün sayfalar ve ilişki haritasının çizilmesi (9 kontrol) | Hayır |
+| `python -m tests.tarayici.test_odak_ve_pencereler` | Onay penceresinde odak ve Tab/Esc, kütüphanede aç/geri dön odağı (5 kontrol) | Hayır |
+| `python -m tests.tarayici.test_karsilastirma_ekrani` | Ortak kaydırma çubuğu, elle düzenleme sonrası yönlendirme, proje açılışı, dar ekran (14 kontrol) | Evet |
+| `python -m tests.tarayici.test_domino_ekrani` | Onaydan sonra bağlı maddeler paneli, eş madde "Hayır", arka plan uyum taslağı (3 kontrol) | Evet |
 | `python -m src.agents.test_chat_agent` | Sohbet araması: beklenen maddenin ilk sonuçlarda gelmesi | Yalnızca embedding ve rerank |
 | `python -m src.agents.test_chat_agent --tam` | Sohbet senaryoları: takip sorusu, fikir danışma, kilitli üst norm, not dönüşümü | Evet |
 
 `src/agents/` ve `src/retrieval/` altındaki diğer `test_*.py` betikleri tek tek bileşenleri canlı LLM ile dener.
 
-Eski akış testleri (`test_bulgu_duzeltmeleri`, `test_cok_seviyeli_domino` vb.) `MEVZUAT_ES_MADDE=0` ile eş madde aşamasını kapatır; ana madde onayından hemen sonra bağlı maddelere geçilir.
+Eş madde aşamasından bağımsız testler (`test_degisiklik_akisi`, `test_cok_seviyeli_domino` vb.) `MEVZUAT_ES_MADDE=0` ile eş madde aşamasını kapatır; ana madde onayından hemen sonra bağlı maddelere geçilir.
 
 ---
 
@@ -402,8 +422,12 @@ mevzuat-etki-asistani/
 │   ├── reference/               # Not dönüşüm tabloları
 │   ├── app/                     # app.db ve sunucu günlüğü (git'e girmez)
 │   └── users/                   # Kullanıcı verileri (git'e girmez)
+├── tests/
+│   ├── run_all.py               # Bütün testleri tek komutla çalıştırır
+│   └── tarayici/                # Gerçek tarayıcıda (Playwright + Chrome) arayüz testleri
 ├── run.bat                      # Windows: kurulum ve başlatma
 ├── .env.example                 # Ayar şablonu
 ├── requirements.txt             # Doğrudan kullanılan paketler (sabit sürüm)
-└── requirements.lock            # Alt bağımlılıklar dahil test edilmiş tam liste
+├── requirements.lock            # Alt bağımlılıklar dahil test edilmiş tam liste
+└── requirements-dev.txt         # Yalnızca testler için (Playwright)
 ```

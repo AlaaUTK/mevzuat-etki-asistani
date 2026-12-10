@@ -26,9 +26,11 @@ wheels/
 .env.local
 
 
-# Kullanıcı oturum çıktıları (Word/PDF dışa aktarımları ve kayıtlı çalışmalar)
+# Varsayılan Word/PDF çıktı klasörü (kullanıcıya bağlı olmayan çağrılar)
 data/processed/exports/
-data/processed/saved_sessions/
+
+# Tarayıcı testlerinin ekran görüntüleri ve sunucu günlüğü
+tests/tarayici/_cikti/
 
 # IDE ve işletim sistemi dosyaları
 .vscode/
