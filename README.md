@@ -255,6 +255,7 @@ Tarayıcı (app/static: tek sayfa arayüz)
    │  HTTP + SSE, oturum çerezi
    ▼
 FastAPI sunucusu (app/main.py)
+   ├── api/               uç noktalar (routers/), ortak bağımlılıklar, istek modelleri, hata yönetimi
    ├── auth.py            hesaplar, oturumlar, oturum günlüğü (SQLite)
    ├── user_sessions.py   kullanıcı başına çalışma alanı, projeler, sohbetler, işlem geçmişi
    ├── projects.py        kimlikli projeler (P-0001 …), otomatik kayıt, silinen proje kaydı
@@ -401,7 +402,12 @@ Eş madde aşamasından bağımsız testler (`test_degisiklik_akisi`, `test_cok_
 ```text
 mevzuat-etki-asistani/
 ├── app/
-│   ├── main.py                  # FastAPI sunucusu: giriş, API uç noktaları, güvenlik başlıkları, /health
+│   ├── main.py                  # Uygulama kurulumu: güvenlik ara katmanı, statik dosyalar, router'lar
+│   ├── api/
+│   │   ├── deps.py              # Ortak bileşenler ve bağımlılıklar (current_user, current_ws, ws_locked)
+│   │   ├── schemas.py           # İstek modelleri ve alan sınırları
+│   │   ├── errors.py            # Hata işleyicileri (Türkçe kullanıcı mesajları)
+│   │   └── routers/             # auth, library, admin, editor, review, chat, projects uç noktaları
 │   ├── auth.py                  # Hesaplar, oturumlar, giriş sınırları, oturum günlüğü (SQLite)
 │   ├── user_sessions.py         # Kullanıcı başına çalışma alanı, projeler, sohbetler, işlem geçmişi
 │   ├── projects.py              # Kimlikli projeler (P-0001 …) ve silinen proje kaydı

@@ -76,14 +76,16 @@ def api_checks() -> None:
     import tempfile
 
     import app.user_sessions as us
-    from app import main as app_main
+    from fastapi import HTTPException
+    from app.api import deps, schemas
+    from app.api.routers import review as review_api
     from src.agents.test_degisiklik_akisi import FakeAuditor, FakeDrafter
 
     with tempfile.TemporaryDirectory() as tmp:
         old_dir = us.USERS_DATA_DIR
         us.USERS_DATA_DIR = Path(tmp)
         try:
-            ws = app_main.registry.get({"id": 990002, "email": "test2@example.com", "full_name": "Test", "role": "kullanici"})
+            ws = deps.registry.get({"id": 990002, "email": "test2@example.com", "full_name": "Test", "role": "kullanici"})
             ws.new_project()
             ws.orchestrator.drafter_agent = FakeDrafter()
             ws.orchestrator.conflict_auditor = FakeAuditor()
@@ -95,21 +97,21 @@ def api_checks() -> None:
             finish_cascade(s)
             ws.autosave()
 
-            st = app_main.post_review_note(app_main.ReviewNoteRequest(
+            st = review_api.post_review_note(schemas.ReviewNoteRequest(
                 anahtar="tutarlilik|x|fark", aciklama="İfade farkı", etiket="m.30 ↔ m.31", kaynak="tutarlilik"), ws)
             check("API not: durumda review_notes var", len(st["review_notes"]) == 1)
 
-            st = app_main.post_review_edit(app_main.ReviewEditRequest(madde_id=M30, gerekce="2,00 kaldı", kaynak="ilgili"), ws)
+            st = review_api.post_review_edit(schemas.ReviewEditRequest(madde_id=M30, gerekce="2,00 kaldı", kaynak="ilgili"), ws)
             re_ = st.get("review_edit") or {}
             check("API düzenle: taslak hazır, onay aşamasına dönüldü",
                   re_.get("draft_ready") and not st["all_cascade_completed"] and st["active_madde_id"] == M30
                   and st["last_turn"]["turn_action"] == "REVIEW_DRAFT_READY", str(re_))
             check("API düzenle: istemciye geri dönüş verisi gönderilmez", "stack" not in re_ and "full_check_report" not in re_)
-            st = app_main.post_review_edit(app_main.ReviewEditRequest(
+            st = review_api.post_review_edit(schemas.ReviewEditRequest(
                 madde_id=M30, gerekce="2,00 kaldı", kaynak="ilgili", talimat="ilk fıkrayı koru"), ws)
             check("API yorumlu yeni taslak: yeni sürüm, yorum sürüm notunda",
                   len(st["versions"]) == 3 and "ilk fıkrayı koru" in st["versions"][-1]["user_instruction"], str(len(st["versions"])))
-            st = app_main.post_review_decision(app_main.ReviewDecisionRequest(accept=False), ws)
+            st = review_api.post_review_decision(schemas.ReviewDecisionRequest(accept=False), ws)
             check("API ret: 6. adım, düzeltme kapandı", st["all_cascade_completed"] and st["review_edit"] is None
                   and M30 in st["review_kept"])
 
@@ -117,7 +119,7 @@ def api_checks() -> None:
                 raise RuntimeError("EvrenLLMClient: geçersiz yanıt")
             ws.orchestrator.drafter_agent.draft_incremental = boom
             try:
-                app_main.post_review_edit(app_main.ReviewEditRequest(madde_id=M32, gerekce="x"), ws)
+                review_api.post_review_edit(schemas.ReviewEditRequest(madde_id=M32, gerekce="x"), ws)
                 check("API LLM hatası iletilir", False)
             except RuntimeError:
                 check("API LLM hatası iletilir", True)
@@ -126,67 +128,67 @@ def api_checks() -> None:
                   and M32 not in s.review_kept and not ws.review_drafting)
 
             ws.orchestrator.drafter_agent = FakeDrafter()
-            app_main.post_review_edit(app_main.ReviewEditRequest(madde_id=M30, gerekce="2,00 kaldı", kaynak="ilgili"), ws)
-            st = app_main.post_review_decision(app_main.ReviewDecisionRequest(accept=True), ws)
+            review_api.post_review_edit(schemas.ReviewEditRequest(madde_id=M30, gerekce="2,00 kaldı", kaynak="ilgili"), ws)
+            st = review_api.post_review_decision(schemas.ReviewDecisionRequest(accept=True), ws)
             check("API onay: pakete yazıldı", st["package_decisions"][M30]["decision"] == "ONAYLANDI"
                   and st["review_edit"] is None and "full_check_stale" in st)
             try:
-                app_main.post_review_decision(app_main.ReviewDecisionRequest(accept=True), ws)
+                review_api.post_review_decision(schemas.ReviewDecisionRequest(accept=True), ws)
                 check("API: açık düzeltme yokken karar reddedilir", False)
             except ValueError:
                 check("API: açık düzeltme yokken karar reddedilir", True)
-            st = app_main.post_review_batch(app_main.ReviewBatchRequest(items=[
-                app_main.ReviewBatchItem(madde_id=M32, gerekce="g"), app_main.ReviewBatchItem(madde_id=LOCKED)]), ws)
+            st = review_api.post_review_batch(schemas.ReviewBatchRequest(items=[
+                schemas.ReviewBatchItem(madde_id=M32, gerekce="g"), schemas.ReviewBatchItem(madde_id=LOCKED)]), ws)
             check("API toplu: sıra istemciye gider", [x["madde_id"] for x in st["review_queue"]] == [M32])
-            st = app_main.post_review_batch(app_main.ReviewBatchRequest(items=[]), ws)
+            st = review_api.post_review_batch(schemas.ReviewBatchRequest(items=[]), ws)
             check("API toplu: iptal", st["review_queue"] == [])
             try:
-                app_main.post_review_batch(app_main.ReviewBatchRequest(items=[app_main.ReviewBatchItem(madde_id=LOCKED)]), ws)
+                review_api.post_review_batch(schemas.ReviewBatchRequest(items=[schemas.ReviewBatchItem(madde_id=LOCKED)]), ws)
                 check("API toplu: düzenlenecek madde yoksa 400", False)
-            except app_main.HTTPException as exc:
+            except HTTPException as exc:
                 check("API toplu: düzenlenecek madde yoksa 400", exc.status_code == 400)
-            st = app_main.post_review_keep(app_main.ReviewKeepRequest(madde_id=M32, etiket="m.32"), ws)
+            st = review_api.post_review_keep(schemas.ReviewKeepRequest(madde_id=M32, etiket="m.32"), ws)
             check("API kalsın: kaydedildi", M32 in st["review_kept"])
-            st = app_main.post_review_keep(app_main.ReviewKeepRequest(madde_id=M32, undo=True), ws)
+            st = review_api.post_review_keep(schemas.ReviewKeepRequest(madde_id=M32, undo=True), ws)
             check("API kalsın geri al", M32 not in st["review_kept"])
 
             # Toplu düzenleme: arka planda önceden yazım
             M6 = "madde:odtu_lisans_m6"
             fd = FakeDrafter()
             ws.orchestrator.drafter_agent = fd
-            app_main.post_review_batch(app_main.ReviewBatchRequest(items=[
-                app_main.ReviewBatchItem(madde_id=M32, gerekce="g32"), app_main.ReviewBatchItem(madde_id=M6, gerekce="g6"),
-                app_main.ReviewBatchItem(madde_id=M30, gerekce="g30")]), ws)
-            st = app_main.post_review_prefetch(ws)
+            review_api.post_review_batch(schemas.ReviewBatchRequest(items=[
+                schemas.ReviewBatchItem(madde_id=M32, gerekce="g32"), schemas.ReviewBatchItem(madde_id=M6, gerekce="g6"),
+                schemas.ReviewBatchItem(madde_id=M30, gerekce="g30")]), ws)
+            st = review_api.post_review_prefetch(ws)
             check("API ön yazım: ilk maddeyi ön plan açar, arka plan ikinciyi yazar; oturum değişmez",
                   st["review_prefetched"] == [M6] and st["review_edit"] is None and st["all_cascade_completed"]
                   and fd.calls == 1 and st["review_prefetching"] == [], str(st["review_prefetched"]))
-            st = app_main.post_review_prefetch(ws)
-            st = app_main.post_review_prefetch(ws)
+            st = review_api.post_review_prefetch(ws)
+            st = review_api.post_review_prefetch(ws)
             check("API ön yazım: sıradaki de hazır, yapılacak iş kalmayınca LLM çağrılmaz",
                   sorted(st["review_prefetched"]) == sorted([M6, M30]) and fd.calls == 2)
-            st = app_main.post_review_edit(app_main.ReviewEditRequest(madde_id=M32, gerekce="g32", kaynak="ilgili"), ws)
+            st = review_api.post_review_edit(schemas.ReviewEditRequest(madde_id=M32, gerekce="g32", kaynak="ilgili"), ws)
             check("API ön yazım: hazır olmayan madde normal yoldan yazılır",
                   fd.calls == 3 and st["review_edit"]["draft_ready"] and "arka planda" not in st["last_turn"]["status_message"])
-            app_main.post_review_decision(app_main.ReviewDecisionRequest(accept=False), ws)
-            st = app_main.post_review_edit(app_main.ReviewEditRequest(madde_id=M6, gerekce="g6", kaynak="ilgili"), ws)
+            review_api.post_review_decision(schemas.ReviewDecisionRequest(accept=False), ws)
+            st = review_api.post_review_edit(schemas.ReviewEditRequest(madde_id=M6, gerekce="g6", kaynak="ilgili"), ws)
             check("API ön yazım: sıradaki madde açılınca hazır taslak LLM beklemeden gösterilir",
                   fd.calls == 3 and st["review_edit"]["draft_ready"] and "arka planda" in st["last_turn"]["status_message"]
                   and st["review_prefetched"] == [M30] and "[ek 1]" in ws.session.get_current_version(M6).draft_text,
                   st["last_turn"]["status_message"])
-            app_main.post_review_decision(app_main.ReviewDecisionRequest(accept=False), ws)
+            review_api.post_review_decision(schemas.ReviewDecisionRequest(accept=False), ws)
             ws.session.review_prefetch[M30]["base_text"] = "eski metin"  # madde bu arada değişmiş gibi
-            st = app_main.post_review_edit(app_main.ReviewEditRequest(madde_id=M30, gerekce="g30", kaynak="ilgili"), ws)
+            st = review_api.post_review_edit(schemas.ReviewEditRequest(madde_id=M30, gerekce="g30", kaynak="ilgili"), ws)
             check("API ön yazım: madde metni değişmişse hazır taslak atılır, yeniden yazılır",
                   fd.calls == 4 and st["review_edit"]["draft_ready"] and st["review_prefetched"] == [])
-            app_main.post_review_decision(app_main.ReviewDecisionRequest(accept=False), ws)
+            review_api.post_review_decision(schemas.ReviewDecisionRequest(accept=False), ws)
             for mid in (M32, M6, M30):
-                app_main.post_review_keep(app_main.ReviewKeepRequest(madde_id=mid, undo=True), ws)
-            app_main.post_review_batch(app_main.ReviewBatchRequest(items=[
-                app_main.ReviewBatchItem(madde_id=M32, gerekce="g32"), app_main.ReviewBatchItem(madde_id=M6, gerekce="g6")]), ws)
-            st = app_main.post_review_prefetch(ws)
+                review_api.post_review_keep(schemas.ReviewKeepRequest(madde_id=mid, undo=True), ws)
+            review_api.post_review_batch(schemas.ReviewBatchRequest(items=[
+                schemas.ReviewBatchItem(madde_id=M32, gerekce="g32"), schemas.ReviewBatchItem(madde_id=M6, gerekce="g6")]), ws)
+            st = review_api.post_review_prefetch(ws)
             check("API ön yazım: hazır taslak istemci durumunda", st["review_prefetched"] == [M6])
-            st = app_main.post_review_batch(app_main.ReviewBatchRequest(items=[]), ws)
+            st = review_api.post_review_batch(schemas.ReviewBatchRequest(items=[]), ws)
             check("API ön yazım: toplu düzenleme iptal edilince hazır taslaklar atılır", st["review_prefetched"] == [])
             ws.open_project(ws.current_project_id)
             check("API: notlar ve kararlar proje kaydından geri yüklenir",

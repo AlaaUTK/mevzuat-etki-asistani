@@ -53,14 +53,15 @@ def test_sohbetten_proje_hatasi() -> None:
     Gerçek çalışma alanı geçici bir kullanıcı klasöründe kurulur; uç nokta fonksiyonu doğrudan çağrılır.
     """
     import app.user_sessions as us
-    from app import main as app_main
+    from app.api import deps, schemas
+    from app.api.routers import chat as chat_api
     from fastapi import HTTPException  # noqa: F401
 
     with tempfile.TemporaryDirectory() as tmp:
         old_dir = us.USERS_DATA_DIR
         us.USERS_DATA_DIR = Path(tmp)
         try:
-            ws = app_main.registry.get({"id": 990001, "email": "test@example.com", "full_name": "Test", "role": "kullanici"})
+            ws = deps.registry.get({"id": 990001, "email": "test@example.com", "full_name": "Test", "role": "kullanici"})
             # Önceden açık bir proje: belge seçilmiş
             ws.new_project()
             ws.session.select_document("mevzuat:odtu_lisans_yonetmeligi")
@@ -78,9 +79,9 @@ def test_sohbetten_proje_hatasi() -> None:
             def boom(*_a, **_k):
                 raise RuntimeError("EvrenLLMClient: geçersiz yanıt")
             ws.orchestrator.process_turn = boom
-            req = app_main.ChatStartDraftRequest(conversation_id=conv["conversation_id"], message_index=1)
+            req = schemas.ChatStartDraftRequest(conversation_id=conv["conversation_id"], message_index=1)
             try:
-                app_main.post_chat_start_draft(req, ws)
+                chat_api.post_chat_start_draft(req, ws)
                 check("sohbetten proje: LLM hatası kullanıcıya iletilir", False)
             except RuntimeError:
                 check("sohbetten proje: LLM hatası kullanıcıya iletilir", True)
@@ -94,7 +95,7 @@ def test_sohbetten_proje_hatasi() -> None:
             ws.reset()
             ws.orchestrator.process_turn = boom
             try:
-                app_main.post_chat_start_draft(req, ws)
+                chat_api.post_chat_start_draft(req, ws)
             except RuntimeError:
                 pass
             check("sohbetten proje: önceki proje yoksa masa boş, yeni proje yok",
