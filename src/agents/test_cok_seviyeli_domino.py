@@ -24,6 +24,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from app.projects import build_overview
 from src.agents import session_state
+from src.agents.session import cascade as session_cascade
 from src.agents.cascade_triage_agent import CascadeTriageAgent, TriageDecision, TriageOutput
 from src.agents.session_state import CascadeQueueItem, DraftSessionManager
 from src.agents.test_degisiklik_akisi import build
@@ -142,9 +143,9 @@ def test_budama() -> None:
 def test_ziyaret_ve_derinlik() -> None:
     orch = start(LISANS_M10)
     s = orch.session
-    real_index = session_state._graph_dependents_index
+    real_index = session_cascade._graph_dependents_index
     try:
-        session_state._graph_dependents_index = lambda: {  # type: ignore[assignment]
+        session_cascade._graph_dependents_index = lambda: {  # type: ignore[assignment]
             CAP_M7: [
                 {"madde_id": LISANS_M10, "iliski_tipi": "DAYANAK_ALIR"},       # ana madde: döngü
                 {"madde_id": "madde:kanun_2547_m44", "iliski_tipi": "DAYANAK_ALIR"},  # değiştirilemez
@@ -164,7 +165,7 @@ def test_ziyaret_ve_derinlik() -> None:
         added = s.extend_cascade_with_dependents(CAP_M7)
         check("Aynı madde ikinci kez genişletilince yinelenen kayıt oluşmaz", added == [] and len(set(ids(orch))) == len(ids(orch)))
     finally:
-        session_state._graph_dependents_index = real_index  # type: ignore[assignment]
+        session_cascade._graph_dependents_index = real_index  # type: ignore[assignment]
 
 
 def test_on_eleme_sonuclari() -> None:

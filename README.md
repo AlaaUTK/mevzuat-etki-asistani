@@ -268,7 +268,12 @@ StatefulOrchestrator (src/agents/stateful_orchestrator.py)
    ├── InteractiveAdvisorAgent   Kırmızı Duvar'da üst norma uygun alternatif önerir
    ├── CascadeTriageAgent        bağlı maddelerde değişiklik gerekip gerekmediğini tek çağrıda ön değerlendirir
    ├── final_check.py            son kontrol: bozuk atıflar (kural), ilgili maddeler (vektör), son metin denetimi (LLM)
-   └── SessionState              sürümler, kararlar, bağlı madde kuyruğu, Word/PDF çıktıları
+   └── DraftSessionManager       oturum durumu (src/agents/session_state.py + session/)
+         ├── editing             belge/madde seçimi, sürüm yığını, geri alma
+         ├── cascade             eş madde ve bağlı madde (domino) kuyruğu
+         ├── review              etkileşimli son kontrol
+         ├── decisions           madde kararları, geçici madde
+         └── exports             Word/PDF çıktıları
 ChatAgent (src/agents/chat_agent.py)       Sohbet Asistanı
 HybridRetriever (src/retrieval)            vektör arama + atıf grafı + rerank
 citation_graph / impact_rules (src/retrieval)  atıf grafı dizinleri, bağlı madde ve etki hesabı
@@ -418,7 +423,9 @@ mevzuat-etki-asistani/
 │   │   └── pdf_diff_viewer.py   # Yan yana karşılaştırma görünümü verisi
 │   └── static/                  # index.html, css/app.css, js/app.js
 ├── src/
-│   ├── agents/                  # Orkestratör, ajanlar, son kontrol, sohbet ajanı, LLM istemcisi, oturum durumu, testler
+│   ├── agents/                  # Orkestratör, ajanlar, son kontrol, sohbet ajanı, LLM istemcisi, testler
+│   │   ├── session_state.py     # Oturum durumu (DraftSessionManager): kurucu, kayıt/yükleme
+│   │   └── session/             # Oturum durumunun parçaları: models, editing, cascade, review, decisions, exports
 │   ├── ingestion/               # PDF ayrıştırma, atıf çıkarma, embedding, külliyat derleme
 │   ├── retrieval/               # Hibrit arama, atıf grafı dizinleri, etki kuralları
 │   └── utils/                   # Kelime farkı, Word/PDF üretimi, not dönüşümü, uzun madde özeti
