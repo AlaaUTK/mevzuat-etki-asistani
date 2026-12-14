@@ -26,7 +26,7 @@ from src.agents.test_degisiklik_akisi import YASAK_IFADE, build  # noqa: E402  (
 
 from docx import Document  # noqa: E402
 
-from src.agents import stateful_orchestrator as so  # noqa: E402
+from src.agents.orchestrator import full_check as so  # noqa: E402  (son incelemeyi çağıran modül)
 from src.agents.final_check import ConsistencyFinding, FinalReviewOutput, ArticleVerdict, run_final_review  # noqa: E402
 from src.agents.session_state import SON_KONTROL, DraftSessionManager  # noqa: E402
 

@@ -261,7 +261,9 @@ FastAPI sunucusu (app/main.py)
    ├── projects.py        kimlikli projeler (P-0001 …), otomatik kayıt, silinen proje kaydı
    ├── admin.py           yönetici paneli özeti (salt okunur)
    ▼
-StatefulOrchestrator (src/agents/stateful_orchestrator.py)
+StatefulOrchestrator (src/agents/stateful_orchestrator.py + orchestrator/)
+   ├── akış adımları: context (bağlam, etki), targeting (hedef madde), turn (taslak turu),
+   │   cascade (domino), peers (eş madde), review (son kontrol düzeltmesi), full_check (tam kontrol)
    ├── IntentLocatorAgent        talimattan niyeti ve hedef maddeyi çözer
    ├── LegalDrafterAgent         resmi dilde artımlı taslak ve uyum taslağı yazar
    ├── ConflictAuditorAgent      talimatı ve üretilen metni üst normlarla karşılaştırır (Kırmızı Duvar)
@@ -424,6 +426,8 @@ mevzuat-etki-asistani/
 │   └── static/                  # index.html, css/app.css, js/app.js
 ├── src/
 │   ├── agents/                  # Orkestratör, ajanlar, son kontrol, sohbet ajanı, LLM istemcisi, testler
+│   │   ├── stateful_orchestrator.py  # Orkestratör (StatefulMevzuatOrchestrator): kurucu, ajanlar
+│   │   ├── orchestrator/        # Orkestratörün akış adımları: context, targeting, turn, cascade, peers, review, full_check
 │   │   ├── session_state.py     # Oturum durumu (DraftSessionManager): kurucu, kayıt/yükleme
 │   │   └── session/             # Oturum durumunun parçaları: models, editing, cascade, review, decisions, exports
 │   ├── ingestion/               # PDF ayrıştırma, atıf çıkarma, embedding, külliyat derleme
