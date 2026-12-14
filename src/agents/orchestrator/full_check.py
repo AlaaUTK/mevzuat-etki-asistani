@@ -354,7 +354,7 @@ class FullCheckMixin:
                     f"{one['uyum_durumu']}."
                 )
 
-        # 2b. Gerçek son kontrol (04.12): bozuk fıkra/bent atıfları (kural), atıfı olmayan ilgili maddeler
+        # 2b. Son kontrol: bozuk fıkra/bent atıfları (kural), atıfı olmayan ilgili maddeler
         # (anlamsal arama) ve değişen maddelerin SON metinlerinin LLM ile birlikte denetimi.
         # Güncel olmayan (son kontrol düzeltmesinden önceki) raporun LLM incelemesi yeniden kullanılmaz
         reuse_final_review = reuse_final_review and not self.session.full_check_stale

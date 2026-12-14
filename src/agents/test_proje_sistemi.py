@@ -209,7 +209,7 @@ def main() -> int:
         except ProjectNotFound:
             check("geçersiz kimlik reddediliyor", True)
 
-        # --- Başarısız yeni projenin iz bırakmadan kaldırılması (04.12) ---
+        # --- Başarısız yeni projenin iz bırakmadan kaldırılması ---
         e = store.create()
         store.discard(e["project_id"])
         st = store.status(e["project_id"])

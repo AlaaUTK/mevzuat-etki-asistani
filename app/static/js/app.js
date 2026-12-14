@@ -1484,7 +1484,7 @@ async function drawGraph() {
   });
 }
 
-/* ---- Gerçek son kontrol (04.12): bozuk atıflar, son metinlerin LLM denetimi, atıfı olmayan ilgili maddeler ---- */
+/* ---- Son kontrol: bozuk atıflar, son metinlerin LLM denetimi, atıfı olmayan ilgili maddeler ---- */
 const FINAL_UYUM = { UYUMLU: ['Üst norma uygun', 'green'], UYARI: ['Uyarı', 'amber'], IHLAL: ['Aykırılık şüphesi', 'red'] };
 function finalReviewIssues(fr) {
   if (!fr) return 0;
