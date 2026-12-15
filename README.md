@@ -415,7 +415,7 @@ mevzuat-etki-asistani/
 │   │   ├── deps.py              # Ortak bileşenler ve bağımlılıklar (current_user, current_ws, ws_locked)
 │   │   ├── schemas.py           # İstek modelleri ve alan sınırları
 │   │   ├── errors.py            # Hata işleyicileri (Türkçe kullanıcı mesajları)
-│   │   └── routers/             # auth, library, admin, editor, review, chat, projects uç noktaları
+│   │   └── routers/             # auth, library, admin, editor, cascade (domino, eş madde), review, chat, projects
 │   ├── auth.py                  # Hesaplar, oturumlar, giriş sınırları, oturum günlüğü (SQLite)
 │   ├── user_sessions.py         # Kullanıcı başına çalışma alanı, projeler, sohbetler, işlem geçmişi
 │   ├── projects.py              # Kimlikli projeler (P-0001 …) ve silinen proje kaydı

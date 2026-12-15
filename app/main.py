@@ -29,7 +29,7 @@ if str(PROJECT_ROOT) not in sys.path:
 # app.api.deps ilk yüklenen modüldür: `.env` dosyasını diğer app/src modüllerinden önce okur
 from app.api.deps import COOKIE_SECURE, STATIC_DIR, _env_flag  # noqa: E402
 from app.api.errors import register_exception_handlers  # noqa: E402
-from app.api.routers import admin, auth, chat, editor, library, projects, review  # noqa: E402
+from app.api.routers import admin, auth, cascade, chat, editor, library, projects, review  # noqa: E402
 
 # Otomatik API belgeleri (/docs, /redoc, /openapi.json) varsayılan olarak kapalıdır;
 # geliştirme sırasında `.env` içinde ENABLE_API_DOCS=true ile açılabilir.
@@ -80,7 +80,9 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 register_exception_handlers(app)
 
-for _router in (auth.router, library.router, admin.router, editor.router, review.router, chat.router, projects.router):
+for _router in (
+    auth.router, library.router, admin.router, editor.router, cascade.router, review.router, chat.router, projects.router,
+):
     app.include_router(_router)
 
 
