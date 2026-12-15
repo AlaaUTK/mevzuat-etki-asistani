@@ -9,8 +9,11 @@ verisini JSON formatında üretir.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
+
+logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CITATIONS_GRAPH_PATH = PROJECT_ROOT / "data" / "processed" / "citations_graph.json"
@@ -59,7 +62,8 @@ def _load_known_edges() -> List[Dict[str, Any]]:
     try:
         data = json.loads(CITATIONS_GRAPH_PATH.read_text(encoding="utf-8"))
         return data.get("edges", [])
-    except Exception:
+    except Exception as exc:
+        logger.warning("Atıf grafı okunamadı: %s", exc)
         return []
 
 

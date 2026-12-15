@@ -19,6 +19,7 @@ Bir kullanıcı mesajı şu adımlarla işlenir:
 from __future__ import annotations
 
 from datetime import datetime
+import logging
 import re
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional
@@ -31,6 +32,8 @@ from src.ingestion.document_context_loader import corpus_document_index
 from src.retrieval.hybrid_retriever import HybridRetriever
 from src.utils.grade_conversion import conversion_context
 from src.utils.text_excerpt import relevant_excerpt, tr_lower
+
+logger = logging.getLogger(__name__)
 
 LEVEL_LABEL = {
     1: "Kanun",
@@ -274,7 +277,8 @@ class MevzuatChatAgent:
                 try:
                     emit(kind, data)
                 except Exception:  # noqa: BLE001 — arayüz tarafındaki hata cevabı bozmasın
-                    pass
+                    # İstemci bağlantıyı kapatınca her pakette tekrarlanabilir; bu yüzden ayrıntı düzeyinde
+                    logger.debug("Akış olayı iletilemedi (%s)", kind, exc_info=True)
         text = (message or "").strip()
         last = self._last_assistant(history)
         pending = (last or {}).get("proposal") if last else None

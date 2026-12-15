@@ -12,9 +12,12 @@ Yan yana karşılaştırma ekranında:
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from functools import lru_cache
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 PROCESSED_DIR = Path(__file__).resolve().parents[2] / "data" / "processed"
 NON_DOCUMENT_FILES = {"citations_graph.json", "embeddings_index.json", "embeddings_4096_cache.json"}
@@ -45,7 +48,8 @@ def corpus_document_index() -> Dict[str, Dict[str, Any]]:
             continue
         try:
             raw = json.loads(f.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            logger.warning("İşlenmiş belge okunamadı, atlandı: %s (%s)", f.name, exc)
             continue
         if not isinstance(raw, dict) or "maddeler" not in raw:
             continue
@@ -99,7 +103,8 @@ class DocumentContextLoader:
                 continue
             try:
                 raw_data = json.loads(json_file.read_text(encoding="utf-8"))
-            except Exception:
+            except Exception as exc:
+                logger.warning("İşlenmiş belge okunamadı, atlandı: %s (%s)", json_file.name, exc)
                 continue
 
             if not isinstance(raw_data, dict) or "maddeler" not in raw_data:

@@ -6,11 +6,14 @@ Kullanıcı mesajının sınıflandırılması, aday madde araması ve "hangi ma
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any, Dict, List, Optional
 
 from src.agents.schemas import SessionTurnIntentType
 from src.ingestion.document_context_loader import is_locked_article
+
+logger = logging.getLogger(__name__)
 
 
 class TargetingMixin:
@@ -46,7 +49,8 @@ class TargetingMixin:
             return self._target_candidates_cache[1]
         try:
             hits = self.retriever.retrieve(query_text=key, top_n=self.TARGET_CANDIDATE_LIMIT)
-        except Exception:  # arama servisi erişilemezse ajan aday listesi olmadan çalışır
+        except Exception as exc:  # arama servisi erişilemezse ajan aday listesi olmadan çalışır
+            logger.warning("Hedef madde adayları aranamadı; aday listesi olmadan devam ediliyor: %s", exc)
             hits = []
         candidates: List[Dict[str, Any]] = []
         for h in hits:

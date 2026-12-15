@@ -16,6 +16,7 @@ kullanıcının araması diğerinin `last_metrics` alanını ve sıralama karar�
 from __future__ import annotations
 
 from collections import OrderedDict
+import logging
 import os
 import sys
 import threading
@@ -33,6 +34,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.retrieval import citation_graph  # noqa: E402
 from src.utils.text_excerpt import relevant_excerpt  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 # Rerank'e madde başına gönderilen azami karakter (≈1.500 token; model sınırı 4096 token)
 RERANK_DOC_CHAR_LIMIT = 3500
@@ -92,7 +95,7 @@ class HybridRetriever:
         try:
             self._emb_ids, self._emb_matrix, _ = load_embeddings(processed)
         except Exception as exc:  # tutarsız dosya: vektör araması devre dışı, graf çalışır
-            print(f"[HybridRetriever] Embedding dosyaları okunamadı: {exc}")
+            logger.warning("Embedding dosyaları okunamadı, vektör araması kapalı: %s", exc)
             self._emb_ids, self._emb_matrix = [], None
 
     def _local_node(self, madde_id: str, **extra: Any) -> Optional[Dict[str, Any]]:

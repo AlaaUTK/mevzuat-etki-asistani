@@ -46,6 +46,7 @@ class CascadeMixin:
                 user_instruction=prep["cascade_instruction"],
             )
         except Exception:
+            logging.getLogger(__name__).exception("Uyum taslağının üst norm denetimi yapılamadı: %s", cascade_target_id)
             return None
 
     @staticmethod

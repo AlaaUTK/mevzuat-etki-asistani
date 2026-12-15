@@ -12,6 +12,7 @@ Bu modül, kullanıcının girdiği serbest metni analiz ederek:
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
@@ -23,6 +24,8 @@ from src.agents.schemas import (
     TurnIntentClassificationResult,
 )
 from src.retrieval.hybrid_retriever import HybridRetriever
+
+logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
@@ -205,8 +208,8 @@ class IntentLocatorAgent:
                 for m in data.get("maddeler", []):
                     if m.get("madde_id"):
                         valid_ids.add(str(m["madde_id"]))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Madde kimlikleri okunamadı, dosya atlandı: %s (%s)", json_file.name, exc)
 
         citations_path = PROCESSED_DIR / "citations_graph.json"
         if citations_path.exists():
@@ -215,8 +218,8 @@ class IntentLocatorAgent:
                 for n in cdata.get("external_law_nodes", []):
                     if n.get("madde_id"):
                         valid_ids.add(str(n["madde_id"]))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Atıf grafındaki dış kanun maddeleri okunamadı: %s", exc)
 
         return valid_ids
 

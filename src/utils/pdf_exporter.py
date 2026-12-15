@@ -20,6 +20,7 @@ Metne hiçbir şey eklenmez veya metinden bir şey çıkarılmaz; yalnızca biç
 from __future__ import annotations
 
 import difflib
+import logging
 import re
 from datetime import datetime
 from html import escape
@@ -43,6 +44,8 @@ from reportlab.platypus import (
 )
 
 from src.utils.export_paths import save_with_fallback
+
+logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EXPORTS_DIR = PROJECT_ROOT / "data" / "processed" / "exports"
@@ -89,7 +92,8 @@ def _register_fonts() -> None:
             pdfmetrics.registerFont(TTFont(f"{FONT}-B", bold))
             pdfmetrics.registerFont(TTFont(f"{FONT}-I", ital))
             pdfmetrics.registerFont(TTFont(f"{FONT}-BI", bold_ital))
-        except Exception:
+        except Exception as exc:
+            logger.warning("Yazı tipi yüklenemedi, sıradaki deneniyor: %s (%s)", reg, exc)
             continue
         pdfmetrics.registerFontFamily(FONT, normal=FONT, bold=f"{FONT}-B", italic=f"{FONT}-I", boldItalic=f"{FONT}-BI")
         _fonts_ready = True
