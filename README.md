@@ -378,6 +378,7 @@ python -m tests.run_all --sadece domino     # yalnızca adında "domino" geçen 
 | `python -m src.agents.test_proje_sistemi` | Proje kimlikleri, ad verme, kutucuk özeti, silinen proje; sohbetten proje açılırken LLM hatasında boş proje kalmaması (34 kontrol) | Hayır |
 | `python -m src.agents.test_temel_altyapi` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
 | `python -m src.agents.test_geri_alma_ve_paket` | Çok adımlı geri alma, "geri al ve yerine şunu ekle", konu bazlı seçici geri alma, birleşik Word paketi | Hayır |
+| `python -m tests.tarayici.test_arayuz_sayfalari` | Arayüz dosyalarının yüklenmesi, giriş formu ve çıkış, kütüphane belge sayfası, yönetici paneli ve Model Ayarları (14 kontrol) | Hayır |
 | `python -m tests.tarayici.test_guvenlik_ve_harita` | Gerçek tarayıcıda CSP, bütün sayfalar ve ilişki haritasının çizilmesi (9 kontrol) | Hayır |
 | `python -m tests.tarayici.test_odak_ve_pencereler` | Onay penceresinde odak ve Tab/Esc, kütüphanede aç/geri dön odağı (5 kontrol) | Hayır |
 | `python -m tests.tarayici.test_karsilastirma_ekrani` | Ortak kaydırma çubuğu, elle düzenleme sonrası yönlendirme, proje açılışı, dar ekran (14 kontrol) | Evet |
@@ -423,7 +424,9 @@ mevzuat-etki-asistani/
 │   ├── components/
 │   │   ├── graph_view.py        # Atıf grafı verisi (odak ve tam ağ)
 │   │   └── pdf_diff_viewer.py   # Yan yana karşılaştırma görünümü verisi
-│   └── static/                  # index.html, css/app.css, js/app.js
+│   └── static/                  # index.html, css/app.css
+│       └── js/                  # Arayüz, sırayla yüklenen dosyalar: core, auth, router, viewer, projects,
+│                                #   chat, editor, graph, review, admin, library, actions, main
 ├── src/
 │   ├── agents/                  # Orkestratör, ajanlar, son kontrol, sohbet ajanı, LLM istemcisi, testler
 │   │   ├── stateful_orchestrator.py  # Orkestratör (StatefulMevzuatOrchestrator): kurucu, ajanlar

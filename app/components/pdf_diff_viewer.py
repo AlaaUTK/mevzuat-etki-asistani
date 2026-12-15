@@ -3,7 +3,7 @@ Karşılaştırma ekranı verisi (app/components/pdf_diff_viewer.py).
 
 Oturumdaki aktif karşılaştırma görünümünü (yürürlükteki metin, güncel taslak, kelime düzeyinde
 fark ve bağlı madde kuyruğu) arayüze gönderilecek JSON biçimine çevirir. Ekranın kendisi
-tarayıcıda `app/static/js/app.js` tarafından çizilir.
+tarayıcıda `app/static/js/editor.js` ve `viewer.js` tarafından çizilir.
 """
 
 from __future__ import annotations
