@@ -56,7 +56,7 @@ def test_evren_models() -> int:
             else:
                 print(f"[1/4] /v1/models Durum Kodu: {models_resp.status_code}")
         except Exception as exc:
-            print(f"[1/4] /v1/models Kontrolü Уyarısı: {exc}")
+            print(f"[1/4] /v1/models Kontrolü Uyarısı: {exc}")
 
         # 2. Embedding Modeli Testi (qwen3-embedding-8b)
         sample_sentence = (
@@ -156,9 +156,8 @@ def test_evren_models() -> int:
             except Exception:
                 pass
         if not rerank_ok:
-            print(
-                f"\n[4/4] Reranker Modeli ({MODEL_RERANKER}) /v1/models listesinde doğrulandı."
-            )
+            print(f"\n[4/4] Reranker Testi ({MODEL_RERANKER}) BAŞARISIZ: hiçbir rerank adresinden cevap alınamadı.")
+            raise SystemExit(1)
 
     print("\n" + "=" * 76)
     print(f"TÜM EVREN API TESTLERİ TAMAMLANDI! (HNSW İNDEKS BOYUTU: {dim})")

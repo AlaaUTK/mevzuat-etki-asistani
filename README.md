@@ -359,7 +359,7 @@ Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer ve
 ```bash
 python -m tests.run_all                     # çevrimdışı testlerin hepsi (LLM gerekmez, ~30 sn)
 python -m tests.run_all --tarayici          # + gerçek tarayıcıda arayüz testleri (LLM gerekmez)
-python -m tests.run_all --tarayici --canli  # + canlı LLM isteyen tarayıcı testleri (birkaç dakika)
+python -m tests.run_all --tarayici --canli  # + canlı LLM testleri: API sağlığı, sohbet, domino ve canlı tarayıcı testleri (birkaç dakika)
 python -m tests.run_all --sadece domino     # yalnızca adında "domino" geçen testler
 ```
 
@@ -387,10 +387,12 @@ python -m tests.run_all --sadece domino     # yalnızca adında "domino" geçen 
 | `python -m tests.tarayici.test_odak_ve_pencereler` | Onay penceresinde odak ve Tab/Esc, kütüphanede aç/geri dön odağı (5 kontrol) | Hayır |
 | `python -m tests.tarayici.test_karsilastirma_ekrani` | Ortak kaydırma çubuğu, elle düzenleme sonrası yönlendirme, proje açılışı, dar ekran (14 kontrol) | Evet |
 | `python -m tests.tarayici.test_domino_ekrani` | Onaydan sonra bağlı maddeler paneli, eş madde "Hayır", arka plan uyum taslağı (3 kontrol) | Evet |
-| `python -m src.agents.test_chat_agent` | Sohbet araması: beklenen maddenin ilk sonuçlarda gelmesi | Yalnızca embedding ve rerank |
+| `python -m src.agents.test_evren_models` | Evren API sağlığı: model listesi, embedding boyutu, LLM JSON cevabı, reranker. Kurulumdan sonra bağlantıyı denemek için de kullanılır (`--canli`) | Evet |
+| `python -m src.agents.test_chat_agent` | Çevrimdışı kontroller (alıntı seçimi, evet/hayır, not dönüşümü) ve sohbet araması: beklenen maddenin ilk 6 sonuçta gelmesi (13 soru; ıskalar raporlanır, testi düşürmez) (`--canli`) | Yalnızca embedding ve rerank |
 | `python -m src.agents.test_chat_agent --tam` | Sohbet senaryoları: takip sorusu, fikir danışma, kilitli üst norm, not dönüşümü | Evet |
+| `python -m src.agents.test_domino_cascade_and_ui` | Orkestratörle canlı akış: taslak, hızlı geri alma, ana madde onayı, bağlı maddeye geçiş ve uyum taslağı, yan yana fark verisi (`--canli`) | Evet |
 
-`src/agents/` ve `src/retrieval/` altındaki diğer `test_*.py` betikleri tek tek bileşenleri canlı LLM ile dener.
+`(--canli)` işaretli testler `run_all --canli` ile de çalışır.
 
 Eş madde aşamasından bağımsız testler (`test_degisiklik_akisi`, `test_cok_seviyeli_domino` vb.) `MEVZUAT_ES_MADDE=0` ile eş madde aşamasını kapatır; ana madde onayından hemen sonra bağlı maddelere geçilir.
 

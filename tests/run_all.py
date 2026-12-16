@@ -3,7 +3,8 @@ Bütün testleri tek komutla çalıştırır.
 
     python -m tests.run_all                     # çevrimdışı testler (LLM gerekmez, ~30 sn)
     python -m tests.run_all --tarayici          # + gerçek tarayıcıda arayüz testleri (LLM gerekmez)
-    python -m tests.run_all --tarayici --canli  # + canlı LLM isteyen tarayıcı testleri (birkaç dakika)
+    python -m tests.run_all --tarayici --canli  # + canlı LLM testleri: API sağlığı, sohbet, domino ve
+                                                #   canlı tarayıcı testleri (birkaç dakika)
     python -m tests.run_all --sadece domino     # adında "domino" geçen testler
 
 Her test ayrı bir süreçte çalışır (testler ortam değişkenlerini kendileri ayarlar, birbirini etkilemez).
@@ -42,6 +43,13 @@ OFFLINE_TESTS = [
     "src.agents.test_geri_alma_ve_paket",
     "tests.test_yedekleme",
     "tests.test_surum",
+]
+
+# Canlı LLM / Evren API isteyen, tarayıcı gerektirmeyen testler (yalnızca --canli ile)
+LIVE_TESTS = [
+    "src.agents.test_evren_models",
+    "src.agents.test_chat_agent",
+    "src.agents.test_domino_cascade_and_ui",
 ]
 
 TEST_TIMEOUT_SEC = 900
@@ -129,7 +137,7 @@ def print_result(r: Result) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Mevzuat Copilot testlerini çalıştırır.")
     parser.add_argument("--tarayici", action="store_true", help="tarayıcı testlerini de çalıştır")
-    parser.add_argument("--canli", action="store_true", help="canlı LLM isteyen tarayıcı testlerini de çalıştır")
+    parser.add_argument("--canli", action="store_true", help="canlı LLM isteyen testleri de çalıştır")
     parser.add_argument("--sadece", metavar="METİN", help="yalnızca adında bu metin geçen testler")
     args = parser.parse_args()
 
@@ -140,6 +148,13 @@ def main() -> int:
     if offline:
         print("Çevrimdışı testler")
         for module in offline:
+            results.append(run_module(module, env))
+            print_result(results[-1])
+
+    live = [m for m in LIVE_TESTS if args.canli and (not args.sadece or args.sadece in m)]
+    if live:
+        print("\nCanlı testler (Evren API / LLM)")
+        for module in live:
             results.append(run_module(module, env))
             print_result(results[-1])
 
