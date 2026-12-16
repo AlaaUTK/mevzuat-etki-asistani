@@ -41,6 +41,7 @@ OFFLINE_TESTS = [
     "src.agents.test_temel_altyapi",
     "src.agents.test_geri_alma_ve_paket",
     "tests.test_yedekleme",
+    "tests.test_surum",
 ]
 
 TEST_TIMEOUT_SEC = 900

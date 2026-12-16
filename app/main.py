@@ -1,5 +1,5 @@
 """
-Mevzuat Copilot v2.1 — Çok Kullanıcılı, Girişli FastAPI Sunucusu (app/main.py).
+Mevzuat Copilot — Çok Kullanıcılı, Girişli FastAPI Sunucusu (app/main.py).
 
 Bu sunucu:
   - `/` adresinde tek sayfalık kurumsal arayüzü (giriş ekranı + çalışma alanı) sunar,
@@ -30,6 +30,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from app.api.deps import COOKIE_SECURE, STATIC_DIR, _env_flag  # noqa: E402
 from app.api.errors import register_exception_handlers  # noqa: E402
 from app.api.routers import admin, auth, cascade, chat, editor, library, projects, review  # noqa: E402
+from app.version import APP_VERSION  # noqa: E402
 
 # Otomatik API belgeleri (/docs, /redoc, /openapi.json) varsayılan olarak kapalıdır;
 # geliştirme sırasında `.env` içinde ENABLE_API_DOCS=true ile açılabilir.
@@ -37,8 +38,8 @@ _API_DOCS = _env_flag("ENABLE_API_DOCS")
 MAX_BODY_BYTES = 2 * 1024 * 1024  # istek gövdesi üst sınırı
 
 app = FastAPI(
-    title="Mevzuat Copilot v2.1 — Çok Kullanıcılı Mevzuat Çalışma Alanı",
-    version="2.1.0",
+    title=f"Mevzuat Copilot v{APP_VERSION} — Çok Kullanıcılı Mevzuat Çalışma Alanı",
+    version=APP_VERSION,
     docs_url="/docs" if _API_DOCS else None,
     redoc_url="/redoc" if _API_DOCS else None,
     openapi_url="/openapi.json" if _API_DOCS else None,

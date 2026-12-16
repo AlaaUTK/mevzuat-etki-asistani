@@ -1,8 +1,8 @@
 @echo off
 chcp 65001 >nul
-title Mevzuat Copilot v2.0
+title Mevzuat Copilot v2.17.0
 echo ============================================================
-echo   MEVZUAT ETKI ANALIZI VE DUZENLEME ASISTANI (v2.0)
+echo   MEVZUAT ETKI ANALIZI VE DUZENLEME ASISTANI (v2.17.0)
 echo ============================================================
 echo.
 

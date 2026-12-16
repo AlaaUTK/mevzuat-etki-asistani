@@ -1,5 +1,5 @@
 /* =====================================================================
-   Mevzuat Copilot v2.1 — Kurumsal tek sayfa arayüz (app/static/js/)
+   Mevzuat Copilot — Kurumsal tek sayfa arayüz (app/static/js/)
    - Giriş / kayıt ekranı (sunucu tarafı oturum çerezi)
    - Hash tabanlı sayfa yönlendirme: #/projects, #/editor (proje ekranı), #/chat, #/library
    - Tek akışlı proje ekranı: mevzuat seç → madde seç → değişikliği yaz → onayla →

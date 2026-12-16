@@ -1,5 +1,7 @@
 # Mevzuat Etki Analizi ve Düzenleme Asistanı (Mevzuat Copilot)
 
+**Sürüm:** 2.17.0 (tek kaynak: `app/version.py`)
+
 ODTÜ'nün eğitim-öğretim mevzuatında değişiklik hazırlamak için yapay zekâ destekli bir çalışma alanı. Kullanıcı bir maddede yapmak istediği değişikliği günlük dille yazar. Sistem:
 
 - resmi mevzuat diliyle taslağı hazırlar,
@@ -379,6 +381,7 @@ python -m tests.run_all --sadece domino     # yalnızca adında "domino" geçen 
 | `python -m src.agents.test_temel_altyapi` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
 | `python -m src.agents.test_geri_alma_ve_paket` | Çok adımlı geri alma, "geri al ve yerine şunu ekle", konu bazlı seçici geri alma, birleşik Word paketi | Hayır |
 | `python -m tests.test_yedekleme` | Yedekleme betiği: içerik, açık veritabanının tutarlı kopyası, doğrulama, `--ciktisiz`, `--sakla` (15 kontrol; geçici klasörde, gerçek veriye dokunmaz) | Hayır |
+| `python -m tests.test_surum` | Sürüm numarasının `app/version.py`, FastAPI, `run.bat` ve arayüzde (`?v=` önbellek parametreleri dahil) aynı olması (7 kontrol) | Hayır |
 | `python -m tests.tarayici.test_arayuz_sayfalari` | Arayüz dosyalarının yüklenmesi, giriş formu ve çıkış, kütüphane belge sayfası, yönetici paneli ve Model Ayarları (14 kontrol) | Hayır |
 | `python -m tests.tarayici.test_guvenlik_ve_harita` | Gerçek tarayıcıda CSP, dışarıya istek olmaması, bütün sayfalar ve ilişki haritasının yerel kopyadan çizilmesi (12 kontrol) | Hayır |
 | `python -m tests.tarayici.test_odak_ve_pencereler` | Onay penceresinde odak ve Tab/Esc, kütüphanede aç/geri dön odağı (5 kontrol) | Hayır |
@@ -422,6 +425,7 @@ mevzuat-etki-asistani/
 │   ├── admin.py                 # Yönetici paneli özeti (salt okunur)
 │   ├── manage_users.py          # Komut satırından hesap yönetimi
 │   ├── yedek_al.py              # Kullanıcı verisi yedeği (data/app + data/users -> tarihli zip)
+│   ├── version.py               # Tek teslim sürümü (APP_VERSION)
 │   ├── components/
 │   │   ├── graph_view.py        # Atıf grafı verisi (odak ve tam ağ)
 │   │   └── pdf_diff_viewer.py   # Yan yana karşılaştırma görünümü verisi
