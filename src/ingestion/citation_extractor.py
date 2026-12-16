@@ -456,6 +456,8 @@ EXPERT_LINKS: List[Tuple[str, str, RelationType]] = [
     ("madde:odtu_cift_anadal_m7", "madde:odtu_lisans_m10", "SURE_VEYA_SAYI_BAGLAR"),
     ("madde:odtu_cift_anadal_m15", "madde:yok_gecis_m17", "SURE_VEYA_SAYI_BAGLAR"),
     ("madde:odtu_yandal_m7", "madde:yok_gecis_m19", "SURE_VEYA_SAYI_BAGLAR"),
+    # YÖK Geçiş m.21(5): senato yan dala ilave koşul getirebilir (m.19 penceresi içinde daraltma yetkisi)
+    ("madde:odtu_yandal_m7", "madde:yok_gecis_m21", "DAYANAK_ALIR"),
     ("madde:odtu_yandal_m7", "madde:odtu_lisans_m11", "SURE_VEYA_SAYI_BAGLAR"),
     ("madde:odtu_yatay_gecis_m11", "madde:yok_gecis_m9", "SURE_VEYA_SAYI_BAGLAR"),
     ("madde:odtu_yatay_gecis_m16", "madde:yok_gecis_m11", "SURE_VEYA_SAYI_BAGLAR"),

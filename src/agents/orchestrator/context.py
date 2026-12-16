@@ -90,6 +90,7 @@ class ContextMixin:
         if any(k in low_q for k in ("yan dal", "yandal", "odtu_yandal", "odtu_lisans_m11")):
             _add_article("madde:yok_gecis_m18", "graph_upper_norm", "DAYANAK_ALIR")
             _add_article("madde:yok_gecis_m19", "graph_upper_norm", "SURE_VEYA_SAYI_BAGLAR")
+            _add_article("madde:yok_gecis_m21", "graph_upper_norm", "DAYANAK_ALIR")
         if any(k in low_q for k in ("yatay geçiş", "yatay_gecis", "ders_sayimi", "odtu_lisans_m15")):
             _add_article("madde:yok_gecis_m5", "graph_upper_norm", "DAYANAK_ALIR")
             _add_article("madde:yok_gecis_em1", "graph_upper_norm", "DAYANAK_ALIR")

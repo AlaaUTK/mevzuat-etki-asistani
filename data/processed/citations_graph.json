@@ -1,22 +1,22 @@
 {
   "surum": 2,
-  "olusturma_zamani": "2026-11-24T10:42:35",
+  "olusturma_zamani": "2026-12-16T11:04:45",
   "yontem": "metin içi atıf çözümleme (regex) + uzman eşlemeleri",
   "belge_sayisi": 36,
   "toplam_taranan_madde": 900,
-  "toplam_cozumlenen_atif_kenari": 211,
+  "toplam_cozumlenen_atif_kenari": 212,
   "iliski_tipi_dagilimi": {
-    "DAYANAK_ALIR": 42,
+    "DAYANAK_ALIR": 43,
     "SURE_VEYA_SAYI_BAGLAR": 111,
     "USUL_BELIRLER": 38,
     "ISTISNA_GETIRIR": 20
   },
   "kaynak_dagilimi": {
-    "uzman_eslemesi": 34,
+    "uzman_eslemesi": 35,
     "metin_atfi": 177
   },
   "yon_dagilimi": {
-    "ust_norma": 90,
+    "ust_norma": 91,
     "belge_ici": 118,
     "ayni_seviye": 3
   },
@@ -766,7 +766,7 @@
         },
         {
           "mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
-          "atif_sayisi": 3,
+          "atif_sayisi": 4,
           "kaynak": "metin_atfi"
         }
       ]
@@ -2302,6 +2302,17 @@
       "kaynak_mevzuat_id": "mevzuat:odtu_yandal_yonergesi",
       "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
       "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "(1) Yan dal programına başvuru koşulları ve başvuru için gerekli belgeler ÖİDB tarafından ilan edilir.\n(2) Başvurular, akademik takvimde belirtilen son başvuru tarihine kadar ÖİDB’ye yapılır.\n(3) Bir öğrenci aynı anda birden fazla çift ana dal ve/veya yan dal programına tercih sıralaması yaparak baş",
+      "fikra_no": "1",
+      "kaynak": "uzman_eslemesi",
+      "yon": "ust_norma"
+    },
+    {
+      "kaynak_madde_id": "madde:odtu_yandal_m7",
+      "hedef_madde_id": "madde:yok_gecis_m21",
+      "kaynak_mevzuat_id": "mevzuat:odtu_yandal_yonergesi",
+      "hedef_mevzuat_id": "mevzuat:yok_gecis_yonetmeligi",
+      "iliski_tipi": "DAYANAK_ALIR",
       "atif_metni": "(1) Yan dal programına başvuru koşulları ve başvuru için gerekli belgeler ÖİDB tarafından ilan edilir.\n(2) Başvurular, akademik takvimde belirtilen son başvuru tarihine kadar ÖİDB’ye yapılır.\n(3) Bir öğrenci aynı anda birden fazla çift ana dal ve/veya yan dal programına tercih sıralaması yaparak baş",
       "fikra_no": "1",
       "kaynak": "uzman_eslemesi",
