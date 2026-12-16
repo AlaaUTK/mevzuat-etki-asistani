@@ -4,7 +4,7 @@
  "normalize": "l2",
  "pasaj_bicimi": "[kisa_ad] madde_no - madde_basligi\\ntam_metin[:6000]",
  "sorgu_bicimi": "Instruct: <talimat>\\nQuery: <sorgu>",
- "olusturma_zamani": "2026-11-24T10:42:38",
+ "olusturma_zamani": "2026-12-16T11:11:42",
  "madde_sayisi": 900,
  "items": [
   {
@@ -2733,7 +2733,7 @@
   },
   {
    "madde_id": "madde:yok_7143_m10",
-   "sha1": "4d4766b22b37f48797a8037e3552212f99cf3506"
+   "sha1": "0aecd14b9edc9f8d6408051aae3665cd450d619a"
   },
   {
    "madde_id": "madde:yok_7143_m11",
@@ -2753,7 +2753,7 @@
   },
   {
    "madde_id": "madde:yok_7143_m15",
-   "sha1": "957605dc140477b059e9813128ac91a075631bcd"
+   "sha1": "6e9ebbe5d5cd6292cec02ccf17d2df4c6f615dcd"
   },
   {
    "madde_id": "madde:yok_7143_m16",

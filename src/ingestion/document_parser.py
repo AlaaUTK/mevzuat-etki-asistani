@@ -279,6 +279,8 @@ OCR_FIXES = {
     "sayih": "sayılı",
     "egitime": "eğitime",
     "Gegici": "Geçici",
+    "fakiiltesinin": "fakültesinin",
+    "lisansiisti": "lisansüstü",
 }
 
 # Fıkra başlangıcı: (1) ..., (2) ...
