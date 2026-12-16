@@ -44,10 +44,11 @@ app = FastAPI(
     openapi_url="/openapi.json" if _API_DOCS else None,
 )
 
-# Tarayıcı güvenlik başlıkları. Graf kütüphanesi (vis-network) unpkg.com'dan yüklenir;
-# arayüz şablonları satır içi stil kullandığı için style-src'de 'unsafe-inline' gereklidir.
+# Tarayıcı güvenlik başlıkları. Graf kütüphanesi (vis-network) app/static/vendor/ altından
+# sunulur, dışarıdan betik yüklenmez. Arayüz şablonları satır içi stil kullandığı için
+# style-src'de 'unsafe-inline' gereklidir.
 _CSP = (
-    "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline'; "
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; "
     "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )

@@ -11,7 +11,7 @@
 'use strict';
 
 /* ---------------------------- Sabitler ---------------------------- */
-const VIS_URL = 'https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js';
+const VIS_URL = '/static/vendor/vis-network-9.1.9/vis-network.min.js';
 const LEVEL = { 1: 'Kanun', 2: 'YÖK / Cumhurbaşkanlığı düzenlemesi', 3: 'Üniversite Yönetmeliği', 4: 'Yönerge / Usul ve Esaslar' };
 const REL = {
   DAYANAK_ALIR: 'Dayanak alır', SURE_VEYA_SAYI_BAGLAR: 'Süre / sayı bağı',

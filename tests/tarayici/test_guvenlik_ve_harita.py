@@ -1,8 +1,9 @@
 """
 Tarayıcı testi: güvenlik başlıkları (CSP) ve ilişki haritası. LLM gerekmez.
 
-Bütün ana sayfalar gezilir, ilişki haritası açılır; vis-network'ün yüklenip haritayı çizdiği ve
-konsolda CSP ihlali ya da JS hatası olmadığı doğrulanır.
+Bütün ana sayfalar gezilir, ilişki haritası açılır; vis-network'ün yerel kopyadan yüklenip haritayı
+çizdiği, sayfanın dışarıya (başka bir sunucuya) istek atmadığı ve konsolda CSP ihlali ya da JS
+hatası olmadığı doğrulanır.
 """
 
 from __future__ import annotations
@@ -17,9 +18,12 @@ def main() -> None:
     konsol = []
     with tarayici(s) as (_, page):
         page.on("console", lambda m: konsol.append((m.type, m.text)))
+        istekler = []
+        page.on("request", lambda req: istekler.append(req.url))
         r = page.goto(BASE)
         csp = r.headers.get("content-security-policy", "")
         s.check("CSP başlığı gönderiliyor", "script-src" in csp, csp[:90])
+        s.check("CSP dış betik kaynağına izin vermiyor", "script-src 'self';" in csp and "http" not in csp, csp[:90])
         giris_yap(page)
 
         for hash_, sel in [("#/chat", "#chatInput, textarea"), ("#/projects", "[data-act]"), ("#/library", "[data-act=\"libOpen\"]")]:
@@ -49,6 +53,9 @@ def main() -> None:
             s.check("tuvalde çizim var", painted > 500, f"{painted} boyalı örnek piksel")
 
         cspmsg = [t for _, t in konsol if "Content Security Policy" in t or "Refused to" in t]
+        s.check("vis-network yerel kopyadan yüklendi", any("/static/vendor/vis-network" in u for u in istekler))
+        disari = sorted({u.split("/")[2] for u in istekler if u.startswith("http") and not u.startswith(BASE)})
+        s.check("dışarıya istek yok", not disari, ", ".join(disari[:3]))
         s.check("konsolda CSP ihlali yok", not cspmsg, " | ".join(cspmsg[:3]))
         s.check("sayfa hatası (JS) yok", not s.js_hatalari, " | ".join(s.js_hatalari[:3]))
         if pid:

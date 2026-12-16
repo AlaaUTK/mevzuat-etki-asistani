@@ -19,7 +19,7 @@ function loadScript(src) {
   return new Promise((resolve, reject) => {
     if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
     const s = document.createElement('script');
-    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Graf kütüphanesi yüklenemedi (internet bağlantısı gerekli).'));
+    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Graf kütüphanesi yüklenemedi.'));
     document.head.appendChild(s);
   });
 }

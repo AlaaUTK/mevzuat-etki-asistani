@@ -33,9 +33,7 @@ Sistem çok kullanıcılıdır. Her kullanıcı kendi hesabıyla girer. Projeler
 
 **Gereksinimler**
 - Python 3.14 (sistem bu sürümle test edilmiştir)
-- İnternet erişimi:
-  - Yapay zekâ modelleri Evren API üzerinden uzakta çalışır. Bilgisayara model indirmek ya da GPU gerekmez.
-  - Bağlantı grafı kütüphanesi (vis-network) unpkg.com'dan yüklenir.
+- İnternet erişimi: Yapay zekâ modelleri Evren API üzerinden uzakta çalışır. Bilgisayara model indirmek ya da GPU gerekmez. Arayüzün kendisi dışarıdan dosya yüklemez; bağlantı grafı kütüphanesi (vis-network 9.1.9) `app/static/vendor/` altında gelir.
 
 Veritabanı sunucusu ya da Docker gerekmez. Arama, atıf grafı ve kullanıcı verileri yerel dosyalarda tutulur.
 
@@ -379,7 +377,7 @@ python -m tests.run_all --sadece domino     # yalnızca adında "domino" geçen 
 | `python -m src.agents.test_temel_altyapi` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
 | `python -m src.agents.test_geri_alma_ve_paket` | Çok adımlı geri alma, "geri al ve yerine şunu ekle", konu bazlı seçici geri alma, birleşik Word paketi | Hayır |
 | `python -m tests.tarayici.test_arayuz_sayfalari` | Arayüz dosyalarının yüklenmesi, giriş formu ve çıkış, kütüphane belge sayfası, yönetici paneli ve Model Ayarları (14 kontrol) | Hayır |
-| `python -m tests.tarayici.test_guvenlik_ve_harita` | Gerçek tarayıcıda CSP, bütün sayfalar ve ilişki haritasının çizilmesi (9 kontrol) | Hayır |
+| `python -m tests.tarayici.test_guvenlik_ve_harita` | Gerçek tarayıcıda CSP, dışarıya istek olmaması, bütün sayfalar ve ilişki haritasının yerel kopyadan çizilmesi (12 kontrol) | Hayır |
 | `python -m tests.tarayici.test_odak_ve_pencereler` | Onay penceresinde odak ve Tab/Esc, kütüphanede aç/geri dön odağı (5 kontrol) | Hayır |
 | `python -m tests.tarayici.test_karsilastirma_ekrani` | Ortak kaydırma çubuğu, elle düzenleme sonrası yönlendirme, proje açılışı, dar ekran (14 kontrol) | Evet |
 | `python -m tests.tarayici.test_domino_ekrani` | Onaydan sonra bağlı maddeler paneli, eş madde "Hayır", arka plan uyum taslağı (3 kontrol) | Evet |
@@ -398,7 +396,6 @@ Eş madde aşamasından bağımsız testler (`test_degisiklik_akisi`, `test_cok_
   - Bir düzenleme turu (taslak ve denetim) genellikle 1–2 dakika sürer.
   - Bilgi soruları 15–30 sn, fikir danışma 1–2 dakika sürer.
 - **Son kontrol:** LLM denetimi otomatik bir ön incelemedir, hukuki incelemenin yerini tutmaz. Bozuk atıf kuralı "7. maddesinin 4-b bendi", "28 inci maddenin üçüncü fıkrası", "(4) numaralı fıkrası" gibi yaygın atıf biçimlerini tanır; alışılmadık yazımları kaçırabilir. Madde numarasının kendisinin değişmesi (madde ekleme/çıkarma) denetlenmez.
-- **İnternet:** Bağlantı grafı kütüphanesi unpkg.com'dan yüklenir; internet yoksa graf görünmez.
 - **Kayıt ekranı:** "Bu e-posta zaten kayıtlı" mesajı, e-postanın sistemde olup olmadığını gösterir. Kayıt sınırı bu taramayı yavaşlatır.
 - **Ağ:** Giriş sınırı IP'ye bağlıdır. Sistem bir ön sunucunun (proxy) arkasına alınırsa uvicorn'a `--proxy-headers` verilmelidir. Verilmezse bütün istekler tek IP'den geliyor görünür.
 - **Tek süreç:** Çalışma alanları bellekte tutulduğu için sunucu tek süreçle çalışır.
@@ -425,6 +422,7 @@ mevzuat-etki-asistani/
 │   │   ├── graph_view.py        # Atıf grafı verisi (odak ve tam ağ)
 │   │   └── pdf_diff_viewer.py   # Yan yana karşılaştırma görünümü verisi
 │   └── static/                  # index.html, css/app.css
+│       ├── vendor/              # vis-network 9.1.9 (ilişki haritası; MIT/Apache-2.0 lisans dosyalarıyla)
 │       └── js/                  # Arayüz, sırayla yüklenen dosyalar: core, auth, router, viewer, projects,
 │                                #   chat, editor, graph, review, admin, library, actions, main
 ├── src/
