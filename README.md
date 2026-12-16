@@ -344,7 +344,9 @@ Proje klasöründe, `venv` etkinken:
 | `data/users/<id>/exports/` | Word ve PDF çıktıları | Hayır |
 | `data/users/<id>/islem_gecmisi.jsonl` | İşlem geçmişi | Hayır |
 
-Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer veriler depoda durur. Yedeği sunucu kapalıyken alın.
+Yedek alınacaksa `data/app/` ve `data/users/` klasörleri yeterlidir. Diğer veriler depoda durur.
+
+**Yedekleme betiği:** `python -m app.yedek_al` bu iki klasörü `yedekler/mevzuat_yedek_YYYYAAGG_SSDDss.zip` dosyasına yazar ve yedeği doğrular (zip bütünlüğü, veritabanı `integrity_check`). Seçenekler: `--hedef KLASÖR`, `--ciktisiz` (Word/PDF çıktıları hariç), `--sakla N` (en yeni N yedek kalır). `app.db` SQLite'ın yedekleme işleviyle kopyalandığı için sunucu açıkken de tutarlıdır; proje dosyaları yazılırken kopyalanmasın diye yedeği mümkünse sunucu kapalıyken alın. Geri yüklemek için sunucuyu kapatıp zip'teki `data/` klasörünü proje klasörüne açın. `yedekler/` git'e girmez.
 
 ---
 
@@ -376,6 +378,7 @@ python -m tests.run_all --sadece domino     # yalnızca adında "domino" geçen 
 | `python -m src.agents.test_proje_sistemi` | Proje kimlikleri, ad verme, kutucuk özeti, silinen proje; sohbetten proje açılırken LLM hatasında boş proje kalmaması (34 kontrol) | Hayır |
 | `python -m src.agents.test_temel_altyapi` | Madde bağlamının yüklenmesi, sürüm geçmişi ve geri alma, yan yana fark görünümü | Hayır |
 | `python -m src.agents.test_geri_alma_ve_paket` | Çok adımlı geri alma, "geri al ve yerine şunu ekle", konu bazlı seçici geri alma, birleşik Word paketi | Hayır |
+| `python -m tests.test_yedekleme` | Yedekleme betiği: içerik, açık veritabanının tutarlı kopyası, doğrulama, `--ciktisiz`, `--sakla` (15 kontrol; geçici klasörde, gerçek veriye dokunmaz) | Hayır |
 | `python -m tests.tarayici.test_arayuz_sayfalari` | Arayüz dosyalarının yüklenmesi, giriş formu ve çıkış, kütüphane belge sayfası, yönetici paneli ve Model Ayarları (14 kontrol) | Hayır |
 | `python -m tests.tarayici.test_guvenlik_ve_harita` | Gerçek tarayıcıda CSP, dışarıya istek olmaması, bütün sayfalar ve ilişki haritasının yerel kopyadan çizilmesi (12 kontrol) | Hayır |
 | `python -m tests.tarayici.test_odak_ve_pencereler` | Onay penceresinde odak ve Tab/Esc, kütüphanede aç/geri dön odağı (5 kontrol) | Hayır |
@@ -418,6 +421,7 @@ mevzuat-etki-asistani/
 │   ├── projects.py              # Kimlikli projeler (P-0001 …) ve silinen proje kaydı
 │   ├── admin.py                 # Yönetici paneli özeti (salt okunur)
 │   ├── manage_users.py          # Komut satırından hesap yönetimi
+│   ├── yedek_al.py              # Kullanıcı verisi yedeği (data/app + data/users -> tarihli zip)
 │   ├── components/
 │   │   ├── graph_view.py        # Atıf grafı verisi (odak ve tam ağ)
 │   │   └── pdf_diff_viewer.py   # Yan yana karşılaştırma görünümü verisi
