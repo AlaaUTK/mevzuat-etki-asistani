@@ -388,10 +388,15 @@ class IntentLocatorAgent:
             (("2547 sayılı kanun", "yükseköğretim kanunu"), "kanun_2547"),
             (("lisans eğitim-öğretim yönetmeliğ", "lisans yönetmeliğ"), "odtu_lisans"),
         ]
-        for keywords, prefix in doc_patterns:
-            if any(k in low_text for k in keywords):
-                return prefix
-        return None
+        # Metinde ilk geçen belge adı seçilir: "Çift ana dal yönergesi 7. maddenin ... (başarı
+        # sıralaması şartlı programlar)" cümlesinde hedef çift ana dal yönergesidir. Aynı noktada
+        # başlayan eşleşmelerde listedeki sıra önceliklidir ("yök 7143" > "7143").
+        best: Optional[tuple[int, int, str]] = None
+        for order, (keywords, prefix) in enumerate(doc_patterns):
+            positions = [low_text.find(k) for k in keywords if k in low_text]
+            if positions and (best is None or (min(positions), order) < best[:2]):
+                best = (min(positions), order, prefix)
+        return best[2] if best else None
 
     @staticmethod
     def _extract_explicit_madde_no(low_text: str) -> Optional[tuple[str, str]]:

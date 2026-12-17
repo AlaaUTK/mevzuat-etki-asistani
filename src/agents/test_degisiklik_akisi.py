@@ -235,6 +235,12 @@ def test_hizli_kurallar() -> None:
     r = agent._fast_rule_classify_turn("başvuru süresini 30 güne çıkar", TARGET)
     check("açık düzenleme komutu hızlı yoldan gider",
           r is not None and r.turn_intent == SessionTurnIntentType.AKTIF_TASLAGI_REVIZE_ET)
+    doc = IntentLocatorAgent._detect_explicit_doc_prefix_from_text
+    check("metinde ilk geçen belge adı seçilir (sonradan geçen 'başarı sıralaması' hedefi değiştirmez)",
+          doc("çift ana dal yönergesi 7. maddenin 7. fıkrasını (dgs ile yerleşenlerin başarı sıralaması şartlı programlara başvurusu) kaldıralım") == "odtu_cift_anadal"
+          and doc("lisans yönetmeliği 20. maddeye, ders sayımı başvurularının elektronik ortamda yapılacağını ekleyelim") == "odtu_lisans")
+    check("aynı yerde başlayan adlarda uzun/özel olan önceliklidir",
+          doc("yök 7143 uygulama ilkeleri 3. madde") == "yok_7143" and doc("yök lisansüstü eğitim yönetmeliği 9. madde") == "yok_lisansustu")
 
 
 def test_uyum_taslagi_denetimi() -> None:
