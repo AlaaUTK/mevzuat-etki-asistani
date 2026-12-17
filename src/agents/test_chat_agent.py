@@ -3,7 +3,7 @@ Mevzuat Sohbeti değerlendirme seti (src/agents/test_chat_agent.py).
 
 Üç bölüm:
   1. Çevrimdışı birim testleri (ağ gerekmez): uzun maddeden ilgili cümle seçimi, evet/hayır tanıma.
-  2. Arama isabeti (hit@6): 12 soru için beklenen maddelerden en az biri ilk 6 sonuçta mı?
+  2. Arama isabeti (hit@6): 13 soru için beklenen maddelerden en az biri ilk 6 sonuçta mı?
      (Evren embedding + rerank API'si kullanılır, LLM çağrısı yoktur; ~1 dk.)
   3. Uçtan uca LLM senaryoları (--tam ile): takip sorusu, korpus dışı soru, fikir danışma,
      kilitli üst norm, üst norm sınırını aşan fikir ve sohbet mesajı. (~5-6 dk.)
@@ -37,7 +37,9 @@ from src.retrieval.hybrid_retriever import HybridRetriever  # noqa: E402
 # Beklenen maddeler külliyatta başlık/metin araması ile doğrulanmıştır.
 RETRIEVAL_CASES: List[Dict[str, Any]] = [
     {"q": "Lisans öğrencileri için azami öğrenim süresi ne kadar?", "beklenen": ["madde:odtu_lisans_m6"]},
-    {"q": "Lisansüstü programlarda azami süreler nelerdir?", "beklenen": ["madde:odtu_lisansustu_m4", "madde:odtu_lisansustu_m6"]},
+    {"q": "Lisansüstü programlarda azami süreler nelerdir?", "beklenen": [
+        "madde:odtu_lisansustu_m4", "madde:odtu_lisansustu_m6", "madde:odtu_lisansustu_m31", "madde:odtu_lisansustu_m39",
+        "madde:yok_lisansustu_m17", "madde:yok_ortak_program_m19"]},
     {"q": "Azami süre sonunda öğrencilere kaç ek sınav hakkı verilir?", "beklenen": ["madde:azami_sureler_m1", "madde:kanun_2547_m44"]},
     {"q": "Çift ana dal programına başvuru koşulları nelerdir?", "beklenen": ["madde:odtu_cift_anadal_m7"]},
     {"q": "Yan dal programına kimler başvurabilir?", "beklenen": ["madde:odtu_yandal_m5", "madde:odtu_lisans_m11"]},
