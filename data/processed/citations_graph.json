@@ -1,22 +1,22 @@
 {
   "surum": 2,
-  "olusturma_zamani": "2026-12-16T11:04:45",
+  "olusturma_zamani": "2026-12-17T10:02:36",
   "yontem": "metin içi atıf çözümleme (regex) + uzman eşlemeleri",
   "belge_sayisi": 36,
   "toplam_taranan_madde": 900,
-  "toplam_cozumlenen_atif_kenari": 212,
+  "toplam_cozumlenen_atif_kenari": 214,
   "iliski_tipi_dagilimi": {
     "DAYANAK_ALIR": 43,
-    "SURE_VEYA_SAYI_BAGLAR": 111,
+    "SURE_VEYA_SAYI_BAGLAR": 113,
     "USUL_BELIRLER": 38,
     "ISTISNA_GETIRIR": 20
   },
   "kaynak_dagilimi": {
     "uzman_eslemesi": 35,
-    "metin_atfi": 177
+    "metin_atfi": 179
   },
   "yon_dagilimi": {
-    "ust_norma": 91,
+    "ust_norma": 93,
     "belge_ici": 118,
     "ayni_seviye": 3
   },
@@ -363,7 +363,7 @@
       "ust_normlar": [
         {
           "mevzuat_id": "mevzuat:kanun_2547",
-          "atif_sayisi": 12,
+          "atif_sayisi": 13,
           "kaynak": "metin_atfi"
         }
       ]
@@ -374,7 +374,7 @@
       "ust_normlar": [
         {
           "mevzuat_id": "mevzuat:kanun_2547",
-          "atif_sayisi": 12,
+          "atif_sayisi": 13,
           "kaynak": "metin_atfi"
         }
       ]
@@ -2550,6 +2550,17 @@
       "yon": "ust_norma"
     },
     {
+      "kaynak_madde_id": "madde:yok_7143_m3",
+      "hedef_madde_id": "madde:kanun_2547_m44",
+      "kaynak_mevzuat_id": "mevzuat:yok_7143_uygulama_esaslari",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Yükseköğretim kurumlarından 18 Mayıs 2018 tarihinden önce ilişiği kesilen öğrencilerin ilişiklerinin kesildiği yükseköğretim kurumuna bu maddenin yürürlüğe girdiği tarihten itibaren dört ay içinde başvuruda bulunmaları hâlinde, bu Kanunun 44 üncü maddesinde yer alan esaslara göre, 2018-2019 eğitim-ö",
+      "fikra_no": "1",
+      "kaynak": "metin_atfi",
+      "yon": "ust_norma"
+    },
+    {
       "kaynak_madde_id": "madde:yok_7143_m30",
       "hedef_madde_id": "madde:kanun_2547_gm78",
       "kaynak_mevzuat_id": "mevzuat:yok_7143_uygulama_esaslari",
@@ -2644,6 +2655,17 @@
       "hedef_mevzuat_id": "mevzuat:kanun_2547",
       "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
       "atif_metni": "2547 sayılı Yükseköğretim Kanununun Geçici 83’üncü maddesi kapsamında bir yükseköğretim kurumunda öğrenci statüsü kazananların başvurmaları halinde Anadolu Üniversitesi, Ankara Üniversitesi, Atatürk Üniversitesi ve İstanbul Üniversitesi bünyesindeki açık öğretim önlisans veya lisans düzeyindeki eşde",
+      "fikra_no": "1",
+      "kaynak": "metin_atfi",
+      "yon": "ust_norma"
+    },
+    {
+      "kaynak_madde_id": "madde:yok_7417_m2",
+      "hedef_madde_id": "madde:kanun_2547_m44",
+      "kaynak_mevzuat_id": "mevzuat:yok_7417_uygulama_esaslari",
+      "hedef_mevzuat_id": "mevzuat:kanun_2547",
+      "iliski_tipi": "SURE_VEYA_SAYI_BAGLAR",
+      "atif_metni": "Yükseköğretim kurumlarından 05/07/2022 tarihinden önce ilişiği kesilen öğrencilerin ilişiklerinin kesildiği yükseköğretim kurumuna bu maddenin yürürlüğe girdiği tarihten itibaren dört ay (07/11/2022) içinde başvuruda bulunmaları hâlinde, bu Kanunun 44’üncü maddesinde yer alan esaslara göre, 2022-202",
       "fikra_no": "1",
       "kaynak": "metin_atfi",
       "yon": "ust_norma"
@@ -3567,16 +3589,6 @@
       "kaynak_madde_id": "madde:kanun_2547_gm53",
       "aranan": "madde:kanun_2547_gm47",
       "atif_metni": "Birinci fıkranın (a), (b) veya (c) bentlerinde sayılan durumların gerçekleşmesine rağmen, geçici 47 nci madde uyarınca öğrenim hakkı tanınanlardan ataması yapılmış olanlar ile kadrolarıyla ilişikleri "
-    },
-    {
-      "kaynak_madde_id": "madde:yok_7143_m3",
-      "aranan": "madde:yok_7143_m44",
-      "atif_metni": "Yükseköğretim kurumlarından 18 Mayıs 2018 tarihinden önce ilişiği kesilen öğrencilerin ilişiklerinin kesildiği yükseköğretim kurumuna bu maddenin yürürlüğe girdiği tarihten itibaren dört ay içinde baş"
-    },
-    {
-      "kaynak_madde_id": "madde:yok_7417_m2",
-      "aranan": "madde:yok_7417_m44",
-      "atif_metni": "Yükseköğretim kurumlarından 05/07/2022 tarihinden önce ilişiği kesilen öğrencilerin ilişiklerinin kesildiği yükseköğretim kurumuna bu maddenin yürürlüğe girdiği tarihten itibaren dört ay (07/11/2022) "
     }
   ],
   "atlanan_uzman_eslemeleri": []

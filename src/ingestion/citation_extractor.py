@@ -385,11 +385,14 @@ def extract_edges_from_text(
                         if tgt not in valid_ids and target_doc == self_id:
                             # Belge içinde bulunmayan madde (örn. ODTÜ esaslarında "geçici 78 inci
                             # maddede"): maddede daha önce anılan belgeye, yoksa 2547'ye bakılır.
+                            # Kanun olmayan bir belgede "bu Kanunun" ifadesi, belgenin aktardığı 2547
+                            # geçici maddesindeki gibi 2547'yi gösterir.
+                            bu_kanun = bool(re.search(r"\bbu Kanun", sentence))
                             for alt_doc in list(dict.fromkeys(list(last_named.values())[::-1] + ["mevzuat:kanun_2547"])):
                                 if alt_doc == self_id or alt_doc not in prefix_of:
                                     continue
                                 alt = build_article_id(prefix_of[alt_doc], kind, nm.group(2), nm.group(3))
-                                if alt in valid_ids and (alt_doc != "mevzuat:kanun_2547" or "2547" in madde.get("tam_metin", "") or kind):
+                                if alt in valid_ids and (alt_doc != "mevzuat:kanun_2547" or "2547" in madde.get("tam_metin", "") or kind or bu_kanun):
                                     tgt, tgt_doc = alt, alt_doc
                                     break
                         if tgt == src_id:
