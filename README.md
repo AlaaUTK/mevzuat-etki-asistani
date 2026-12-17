@@ -403,7 +403,8 @@ Eş madde aşamasından bağımsız testler (`test_degisiklik_akisi`, `test_cok_
 - **Hız:** Süre büyük ölçüde Evren sunucusunun anlık yüküne bağlıdır.
   - Bir düzenleme turu (taslak ve denetim) genellikle 1–2 dakika sürer.
   - Bilgi soruları 15–30 sn, fikir danışma 1–2 dakika sürer.
-- **Son kontrol:** LLM denetimi otomatik bir ön incelemedir, hukuki incelemenin yerini tutmaz. Bozuk atıf kuralı "7. maddesinin 4-b bendi", "28 inci maddenin üçüncü fıkrası", "(4) numaralı fıkrası" gibi yaygın atıf biçimlerini tanır; alışılmadık yazımları kaçırabilir. Madde numarasının kendisinin değişmesi (madde ekleme/çıkarma) denetlenmez.
+- **Son kontrol:** LLM denetimi otomatik bir ön incelemedir, hukuki incelemenin yerini tutmaz. Bozuk atıf kuralı "7. maddesinin 4-b bendi", "28 inci maddenin üçüncü fıkrası", "(4) numaralı fıkrası" gibi yaygın atıf biçimlerini tanır; alışılmadık yazımları kaçırabilir. Fıkra ya da bent eklenip çıkarılınca kayan numaralara yapılan atıflar bu kuralla bulunur.
+- **Madde ekleme ve çıkarma:** Her değişiklik var olan bir maddenin içinde yapılır. Mevzuata yeni bir madde eklemek ya da bir maddeyi bütünüyle yürürlükten kaldırmak desteklenmez; bu yüzden madde numaraları kaymaz.
 - **Kayıt ekranı:** "Bu e-posta zaten kayıtlı" mesajı, e-postanın sistemde olup olmadığını gösterir. Kayıt sınırı bu taramayı yavaşlatır.
 - **Ağ:** Giriş sınırı IP'ye bağlıdır. Sistem bir ön sunucunun (proxy) arkasına alınırsa uvicorn'a `--proxy-headers` verilmelidir. Verilmezse bütün istekler tek IP'den geliyor görünür.
 - **Tek süreç:** Çalışma alanları bellekte tutulduğu için sunucu tek süreçle çalışır.
