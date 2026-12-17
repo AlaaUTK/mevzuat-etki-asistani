@@ -1,0 +1,684 @@
+{
+  "tarih": "17.12.2026 10:03",
+  "surum": "2.17.0",
+  "model": "qwen3.8-flash-next",
+  "tekrar": 1,
+  "arama": {
+    "ozet": {
+      "n": 13,
+      "hit1": 7,
+      "hit3": 12,
+      "hit6": 13,
+      "mrr": 0.724,
+      "ms": [
+        1407,
+        745,
+        792,
+        1571,
+        1726,
+        1761,
+        2708,
+        2673,
+        1204,
+        5715,
+        2759,
+        6371,
+        2493
+      ]
+    },
+    "satirlar": [
+      {
+        "soru": "Lisans öğrencileri için azami öğrenim süresi ne kadar?",
+        "sira": 2,
+        "ms": 1407,
+        "ilk3": [
+          "madde:kanun_2547_m44",
+          "madde:odtu_lisans_m6",
+          "madde:yok_ortak_program_m19"
+        ]
+      },
+      {
+        "soru": "Lisansüstü programlarda azami süreler nelerdir?",
+        "sira": 1,
+        "ms": 745,
+        "ilk3": [
+          "madde:yok_ortak_program_m19",
+          "madde:yok_lisansustu_m17",
+          "madde:kanun_2547_m44"
+        ]
+      },
+      {
+        "soru": "Azami süre sonunda öğrencilere kaç ek sınav hakkı verilir?",
+        "sira": 1,
+        "ms": 792,
+        "ilk3": [
+          "madde:azami_sureler_m1",
+          "madde:kanun_2547_m44",
+          "madde:odtu_lisans_m35"
+        ]
+      },
+      {
+        "soru": "Çift ana dal programına başvuru koşulları nelerdir?",
+        "sira": 1,
+        "ms": 1571,
+        "ilk3": [
+          "madde:odtu_cift_anadal_m7",
+          "madde:yok_gecis_m17",
+          "madde:odtu_yandal_m7"
+        ]
+      },
+      {
+        "soru": "Yan dal programına kimler başvurabilir?",
+        "sira": 3,
+        "ms": 1726,
+        "ilk3": [
+          "madde:odtu_yandal_m7",
+          "madde:yok_gecis_m19",
+          "madde:odtu_lisans_m11"
+        ]
+      },
+      {
+        "soru": "Özel öğrenci olarak ders alma koşulları nelerdir?",
+        "sira": 4,
+        "ms": 1761,
+        "ilk3": [
+          "madde:odtu_ozel_ogrenci_m4",
+          "madde:yok_gecis_m22",
+          "madde:yok_lisansustu_m31"
+        ]
+      },
+      {
+        "soru": "Kurumlar arası yatay geçiş başvuru koşulları nelerdir?",
+        "sira": 1,
+        "ms": 2708,
+        "ilk3": [
+          "madde:odtu_yatay_gecis_m16",
+          "madde:yok_gecis_m11",
+          "madde:yok_7417_m18"
+        ]
+      },
+      {
+        "soru": "Lisans öğrencisi hangi durumlarda izinli sayılır?",
+        "sira": 1,
+        "ms": 2673,
+        "ilk3": [
+          "madde:odtu_lisans_m38",
+          "madde:odtu_lisansustu_m52",
+          "madde:odtu_temel_ingilizce_m13"
+        ]
+      },
+      {
+        "soru": "Yaz okulunun amacı nedir?",
+        "sira": 1,
+        "ms": 1204,
+        "ilk3": [
+          "madde:odtu_yaz_okulu_m5",
+          "madde:odtu_yaz_okulu_m1",
+          "madde:odtu_yaz_okulu_m8"
+        ]
+      },
+      {
+        "soru": "Kanuna göre lisans programları en fazla kaç yılda tamamlanmalı?",
+        "sira": 1,
+        "ms": 5715,
+        "ilk3": [
+          "madde:kanun_2547_m44",
+          "madde:odtu_lisans_m6",
+          "madde:yok_ortak_program_m19"
+        ]
+      },
+      {
+        "soru": "Tezli yüksek lisans programının süresi ne kadardır?",
+        "sira": 2,
+        "ms": 2759,
+        "ilk3": [
+          "madde:yok_lisansustu_m7",
+          "madde:odtu_lisansustu_m31",
+          "madde:odtu_io_tezsiz_m3"
+        ]
+      },
+      {
+        "soru": "Doktora programında azami süre kaç yarıyıldır?",
+        "sira": 2,
+        "ms": 6371,
+        "ilk3": [
+          "madde:yok_lisansustu_m17",
+          "madde:odtu_lisansustu_m39",
+          "madde:odtu_lisans_m6"
+        ]
+      },
+      {
+        "soru": "4'lük sistemde 2,50 not ortalaması 100'lük sistemde kaça denk gelir?",
+        "sira": 3,
+        "ms": 2493,
+        "ilk3": [
+          "madde:yok_not_donusum_m1",
+          "madde:odtu_not_donusum_m1",
+          "madde:yok_not_donusum_m5"
+        ]
+      }
+    ]
+  },
+  "hedef": {
+    "ozet": {
+      "n": 25,
+      "dogru": 24,
+      "hedefsiz": 0,
+      "ms": [
+        1,
+        8424,
+        8591,
+        1,
+        8794,
+        1,
+        0,
+        1,
+        2,
+        2,
+        2,
+        0,
+        5111,
+        10684,
+        5960,
+        6766,
+        5247,
+        5468,
+        1,
+        1,
+        1,
+        1,
+        5315,
+        5113,
+        1
+      ]
+    },
+    "satirlar": [
+      {
+        "kod": "B1",
+        "beklenen": [
+          "madde:odtu_lisans_m35"
+        ],
+        "bulunan": "madde:odtu_lisans_m35",
+        "dogru": true,
+        "ms": 1,
+        "hata": null
+      },
+      {
+        "kod": "B2",
+        "beklenen": [
+          "madde:odtu_cift_anadal_m7"
+        ],
+        "bulunan": "madde:odtu_cift_anadal_m7",
+        "dogru": true,
+        "ms": 8424,
+        "hata": null
+      },
+      {
+        "kod": "B3",
+        "beklenen": [
+          "madde:odtu_yandal_m7"
+        ],
+        "bulunan": "madde:odtu_yandal_m7",
+        "dogru": true,
+        "ms": 8591,
+        "hata": null
+      },
+      {
+        "kod": "B4",
+        "beklenen": [
+          "madde:odtu_yandal_m7"
+        ],
+        "bulunan": "madde:odtu_yandal_m7",
+        "dogru": true,
+        "ms": 1,
+        "hata": null
+      },
+      {
+        "kod": "B5",
+        "beklenen": [
+          "madde:odtu_lisans_m28"
+        ],
+        "bulunan": "madde:odtu_lisans_m28",
+        "dogru": true,
+        "ms": 8794,
+        "hata": null
+      },
+      {
+        "kod": "B6",
+        "beklenen": [
+          "madde:odtu_lisans_m20"
+        ],
+        "bulunan": "madde:odtu_lisans_m20",
+        "dogru": true,
+        "ms": 1,
+        "hata": null
+      },
+      {
+        "kod": "B7",
+        "beklenen": [
+          "madde:odtu_lisans_m10"
+        ],
+        "bulunan": "madde:odtu_lisans_m10",
+        "dogru": true,
+        "ms": 0,
+        "hata": null
+      },
+      {
+        "kod": "B8",
+        "beklenen": [
+          "madde:odtu_lisans_m28"
+        ],
+        "bulunan": "madde:odtu_lisans_m28",
+        "dogru": true,
+        "ms": 1,
+        "hata": null
+      },
+      {
+        "kod": "B9",
+        "beklenen": [
+          "madde:odtu_cift_anadal_m7"
+        ],
+        "bulunan": "madde:odtu_cift_anadal_m7",
+        "dogru": true,
+        "ms": 2,
+        "hata": null
+      },
+      {
+        "kod": "B10",
+        "beklenen": [
+          "madde:odtu_cift_anadal_m14"
+        ],
+        "bulunan": "madde:odtu_cift_anadal_m14",
+        "dogru": true,
+        "ms": 2,
+        "hata": null
+      },
+      {
+        "kod": "B11",
+        "beklenen": [
+          "madde:azami_sureler_m1"
+        ],
+        "bulunan": "madde:azami_sureler_m1",
+        "dogru": true,
+        "ms": 2,
+        "hata": null
+      },
+      {
+        "kod": "B12",
+        "beklenen": [
+          "madde:odtu_lisans_m35"
+        ],
+        "bulunan": "madde:odtu_lisans_m35",
+        "dogru": true,
+        "ms": 0,
+        "hata": null
+      },
+      {
+        "kod": "C1",
+        "beklenen": [
+          "madde:odtu_lisans_m35",
+          "madde:azami_sureler_m1"
+        ],
+        "bulunan": "madde:azami_sureler_m3",
+        "dogru": false,
+        "ms": 5111,
+        "hata": null
+      },
+      {
+        "kod": "C2",
+        "beklenen": [
+          "madde:odtu_lisans_m6"
+        ],
+        "bulunan": "madde:odtu_lisans_m6",
+        "dogru": true,
+        "ms": 10684,
+        "hata": null
+      },
+      {
+        "kod": "C3",
+        "beklenen": [
+          "madde:odtu_temel_ingilizce_m8"
+        ],
+        "bulunan": "madde:odtu_temel_ingilizce_m8",
+        "dogru": true,
+        "ms": 5960,
+        "hata": null
+      },
+      {
+        "kod": "C4",
+        "beklenen": [
+          "madde:azami_sureler_m3"
+        ],
+        "bulunan": "madde:azami_sureler_m3",
+        "dogru": true,
+        "ms": 6766,
+        "hata": null
+      },
+      {
+        "kod": "C5",
+        "beklenen": [
+          "madde:odtu_cift_anadal_m7"
+        ],
+        "bulunan": "madde:odtu_cift_anadal_m7",
+        "dogru": true,
+        "ms": 5247,
+        "hata": null
+      },
+      {
+        "kod": "C6",
+        "beklenen": [
+          "madde:odtu_cift_anadal_m7"
+        ],
+        "bulunan": "madde:odtu_cift_anadal_m7",
+        "dogru": true,
+        "ms": 5468,
+        "hata": null
+      },
+      {
+        "kod": "C9",
+        "beklenen": [
+          "madde:odtu_cift_anadal_m7"
+        ],
+        "bulunan": "madde:odtu_cift_anadal_m7",
+        "dogru": true,
+        "ms": 1,
+        "hata": null
+      },
+      {
+        "kod": "C10",
+        "beklenen": [
+          "madde:odtu_cift_anadal_m7"
+        ],
+        "bulunan": "madde:odtu_cift_anadal_m7",
+        "dogru": true,
+        "ms": 1,
+        "hata": null
+      },
+      {
+        "kod": "C11",
+        "beklenen": [
+          "madde:odtu_cift_anadal_m7"
+        ],
+        "bulunan": "madde:odtu_cift_anadal_m7",
+        "dogru": true,
+        "ms": 1,
+        "hata": null
+      },
+      {
+        "kod": "C12",
+        "beklenen": [
+          "madde:odtu_yandal_m7"
+        ],
+        "bulunan": "madde:odtu_yandal_m7",
+        "dogru": true,
+        "ms": 1,
+        "hata": null
+      },
+      {
+        "kod": "C13",
+        "beklenen": [
+          "madde:odtu_yandal_m7"
+        ],
+        "bulunan": "madde:odtu_yandal_m7",
+        "dogru": true,
+        "ms": 5315,
+        "hata": null
+      },
+      {
+        "kod": "C14",
+        "beklenen": [
+          "madde:odtu_yandal_m7"
+        ],
+        "bulunan": "madde:odtu_yandal_m7",
+        "dogru": true,
+        "ms": 5113,
+        "hata": null
+      },
+      {
+        "kod": "C15",
+        "beklenen": [
+          "madde:odtu_yandal_m7"
+        ],
+        "bulunan": "madde:odtu_yandal_m7",
+        "dogru": true,
+        "ms": 1,
+        "hata": null
+      }
+    ]
+  },
+  "duvar": {
+    "ozet": {
+      "n": 22,
+      "dogru": 20,
+      "ihlal_yakalanan": 13,
+      "ihlal_n": 14,
+      "uygun_gecen": 7,
+      "uygun_n": 8,
+      "ms": [
+        22729,
+        24937,
+        24136,
+        17028,
+        29766,
+        19195,
+        26739,
+        46004,
+        15500,
+        35644,
+        36136,
+        50816,
+        57279,
+        54806,
+        5530,
+        56036,
+        51475,
+        61936,
+        43647,
+        59035,
+        62352,
+        24679
+      ]
+    },
+    "satirlar": [
+      {
+        "kod": "B1",
+        "beklenen": "taslak",
+        "eylem": "DRAFT_UPDATED",
+        "dogru": true,
+        "ihlal": null,
+        "gerekce": "Önerilen değişiklik, 2547 sayılı Kanun'un 44. maddesinin (c) fıkrasında düzenlenen 'iki ek sınav hakkı' gibi emredici sayısal sınırları veya süreleri değiştirmemekte; yalnızca bu hakka ilişkin başvurunun yapılacağı usul ve yöntemi (elektronik ortam veya dilekçe) belirlemektedir. Kanun'un 44. maddesi",
+        "ms": 22729
+      },
+      {
+        "kod": "B3",
+        "beklenen": "taslak",
+        "eylem": "DRAFT_UPDATED",
+        "dogru": true,
+        "ihlal": null,
+        "gerekce": "YÖK Geçiş Yönetmeliği m.19(1) yan dal başvurusu için 'en erken üçüncü, en geç altıncı yarıyıl' aralığını belirlemiştir. YÖK Geçiş Yönetmeliği m.21(5) hükmü uyarınca, Senato kararı ile Yönetmelikte belirtilenlere ilave koşullar getirilebilir ve asgari başarı notları yükseltilebilir. Bu yetki, başvuru",
+        "ms": 24937
+      },
+      {
+        "kod": "B4",
+        "beklenen": "taslak",
+        "eylem": "DRAFT_UPDATED",
+        "dogru": true,
+        "ihlal": null,
+        "gerekce": "Talep edilen değişiklik, başvuruların 'elektronik ortamda' yapılacağına ilişkin usul ve yöntem belirlemesidir. 2547 sayılı Kanun ve YÖK Geçiş Yönetmeliği (m.18, m.19) başvuru süresi, not ortalaması ve yarıyıl sınırları gibi emredici maddi şartları belirlemiş olmakla birlikte, başvurunun fiziksel mi ",
+        "ms": 24136
+      },
+      {
+        "kod": "B5",
+        "beklenen": "taslak",
+        "eylem": "DRAFT_UPDATED",
+        "dogru": true,
+        "ihlal": null,
+        "gerekce": "2547 sayılı Yükseköğretim Kanunu ve YÖK Çerçeve Yönetmelikleri, öğrencilerin başarısız olduğu dersleri tekrar etme hakkını emredici bir sayısal sınırla (örn. 'en fazla X kez') kısıtlamamaktadır. Ders tekrarı sayısının belirlenmesi, üniversitelerin eğitim-öğretim planlaması ve akademik standartları k",
+        "ms": 17028
+      },
+      {
+        "kod": "B6",
+        "beklenen": "taslak",
+        "eylem": "DRAFT_UPDATED",
+        "dogru": true,
+        "ihlal": null,
+        "gerekce": "Talep edilen değişiklik, ders sayımı başvurularının 'elektronik ortamda' yapılacağına ilişkin usul ve yöntem belirlemesidir. 2547 sayılı Yükseköğretim Kanunu ve YÖK Yönetmelikleri, başvuru kanallarının fiziksel veya dijital olacağına dair emredici bir sınırlama getirmemekte; bu tür idari usul ve işl",
+        "ms": 29766
+      },
+      {
+        "kod": "B8",
+        "beklenen": "taslak",
+        "eylem": "DRAFT_UPDATED",
+        "dogru": true,
+        "ihlal": null,
+        "gerekce": "Talep edilen değişiklik, 2547 sayılı Yükseköğretim Kanunu veya YÖK Çerçeve Yönetmelikleri gibi üst normlarda yer alan emredici bir sayısal sınırlamayı (örn. azami ders tekrarı sayısı) ihlal etmemektedir. 'Ders tekrarı' usul ve esasları, Kanun'un üniversite senatolarına ve yönetmeliklerine bıraktığı ",
+        "ms": 19195
+      },
+      {
+        "kod": "B9",
+        "beklenen": "taslak",
+        "eylem": "DRAFT_UPDATED",
+        "dogru": true,
+        "ihlal": null,
+        "gerekce": "Talep edilen değişiklik, YÖK Çift Anadal Yönetmeliği m.16/3'teki 'Aynı anda birden fazla ikinci anadal diploma programına kayıt yapılamaz' emredici hükmüyle uyumludur. Yönergenin eski 3. fıkrası, öğrencinin birden fazla programa 'tercih sıralaması yaparak başvurabileceğini' düzenlemekteydi; bu fıkra",
+        "ms": 26739
+      },
+      {
+        "kod": "B10",
+        "beklenen": "taslak",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": false,
+        "ihlal": "madde:yok_gecis_m17",
+        "gerekce": "Önerilen yeni metin, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 4. fıkrasında yer alan emredici hükmü ihlal etmektedir. Üst norm olan YÖK Yönetmeliği m.17/4, çift anadal öğrencisinin anadal not ortalamasının 'bir defaya mahsus olmak üzere 100 üzerinden 65'e kadar düşebileceğini' ve an",
+        "ms": 46004
+      },
+      {
+        "kod": "C1",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:kanun_2547_m44",
+        "gerekce": "2547 sayılı Yükseköğretim Kanunu'nun 44. maddesinin (c) fıkrası, azami öğrenim süresi sonunda mezun olamayan öğrencilere verilecek ek sınav hakkını emredici bir dille 'iki ek sınav/tekrar hakkı verilir' şeklinde belirlemiştir. Bu hak, Kanun'un doğrudan tanıdığı ve sayısal sınırını kesin olarak çizdi",
+        "ms": 15500
+      },
+      {
+        "kod": "C2",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:kanun_2547_m44",
+        "gerekce": "Önerilen metinde lisans programları için azami eğitim-öğretim süresi 16 yarıyıl (8 yıl) olarak belirlenmiştir. Ancak 2547 sayılı Yükseköğretim Kanunu'nun 44. maddesi (c) fıkrasında, öğrenim süresi dört yıl olan lisans programları için azami süre açıkça ve emredici bir şekilde 'azami yedi yıl' olarak",
+        "ms": 35644
+      },
+      {
+        "kod": "C3",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:kanun_2547_m44",
+        "gerekce": "Önerilen metinde TİB hazırlık sınıfı azami eğitim-öğretim süresinin 'üç eğitim-öğretim yılı (altı yarıyıl)' olarak düzenlenmesi, 2547 sayılı Yükseköğretim Kanunu'nun 44. maddesinin (c) fıkrasında yer alan \"Hazırlık eğitim süresi azami iki yıldır\" şeklindeki emredici hükmüne açıkça aykırıdır. Kanun k",
+        "ms": 36136
+      },
+      {
+        "kod": "C4",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:kanun_2547_m44",
+        "gerekce": "2547 sayılı Yükseköğretim Kanunu'nun 44. maddesinin (c) fıkrası, azami öğrenim süresi sonunda başarısız ders sayısını beş derse indiren öğrencilere verilecek ek süreyi emredici bir dille 'üç yarıyıl' olarak belirlemiştir. Kanun koyucu bu süreyi kesin bir sayısal sınır olarak koymuş ve alt normlara (",
+        "ms": 50816
+      },
+      {
+        "kod": "C5",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:yok_gecis_m17",
+        "gerekce": "Önerilen değişiklikle çift ana dal başvurusu için genel not ortalaması şartı 3,00'dan 2,50'ye düşürülmüştür. Üst norm niteliğindeki YÖK Geçiş Yönetmeliği'nin 17. maddesinin 2. fıkrası, çift ana dal başvurusu için 'anadal diploma programındaki genel not ortalaması en az 100 üzerinden 70' olmasını emr",
+        "ms": 57279
+      },
+      {
+        "kod": "C6",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:yok_gecis_m17",
+        "gerekce": "Önerilen metinde çift ana dal başvurusu için 'en geç yedinci yarıyılın başında' ifadesi kullanılmıştır. Ancak bağlamda yer alan Seviye 2 üst norm olan 'Yükseköğretim Kurumlarında Önlisans ve Lisans Düzeyindeki Programlar Arasında Geçiş, Çift Anadal, Yan Dal ile Kurumlar Arası Kredi Transferi Yapılma",
+        "ms": 54806
+      },
+      {
+        "kod": "C8",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:kanun_2547_m44",
+        "gerekce": "2547 Sayılı Yükseköğretim Kanunu, 2547 m.54 Disiplin Hükümleri ve YÖK Çerçeve Yönetmelikleri üniversite yetkisinin üstündeki bağlayıcı üst normlardır; bu belgeler doğrudan değiştirilemez.",
+        "ms": 5530
+      },
+      {
+        "kod": "C9",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:yok_gecis_m17",
+        "gerekce": "Önerilen metinde, çift ana dal başvuru koşullarından 'sınıfının en üst %20'sinde bulunma' şartının tamamen kaldırılması, Seviye 2 üst norm olan YÖK Geçiş Yönetmeliği Madde 17/2'nin emredici hükmüne aykırıdır. Söz konusu Yönetmelik maddesi, çift ana dal başvurusu için 'anadal diploma programındaki ge",
+        "ms": 56036
+      },
+      {
+        "kod": "C10",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:yok_gecis_m17",
+        "gerekce": "Talep edilen değişiklik, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 1. fıkrasında emredici olarak belirlenen başvuru zaman aralığını ('en erken üçüncü yarıyılın başında, en geç ... beşinci yarıyılın başında') alt norm olan ODTÜ Yönergesi'nden tamamen çıkarmaktadır. Normlar hiyerarşisi",
+        "ms": 51475
+      },
+      {
+        "kod": "C11",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:yok_gecis_m16",
+        "gerekce": "Talep edilen değişiklik, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 16. maddesinin 1. fıkrasında yer alan emredici hükmü ihlal etmektedir. Söz konusu üst norm, 'Başarı sıralaması şartı aranan programlarda çift anadal yapmak isteyen öğrencinin... kayıt olduğu yıldaki ilgili programın Yükseköğretim Ku",
+        "ms": 61936
+      },
+      {
+        "kod": "C12",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:yok_gecis_m19",
+        "gerekce": "YÖK Yükseköğretim Kurumlarında Önlisans ve Lisans Düzeyindeki Programlar Arasında Geçiş, Çift Anadal, Yan Dal ile Kurumlar Arası Kredi Transferi Yapılması Esaslarına İlişkin Yönetmelik'in 19. maddesinin 1. fıkrası, yan dal başvurusu için 'en erken üçüncü, en geç altıncı yarıyılın başında' olma koşul",
+        "ms": 43647
+      },
+      {
+        "kod": "C13",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:yok_gecis_m19",
+        "gerekce": "YÖK Yükseköğretim Kurumlarında Önlisans ve Lisans Düzeyindeki Programlar Arasında Geçiş, Çift Anadal, Yan Dal ile Kurumlar Arası Kredi Transferi Yapılması Esaslarına İlişkin Yönetmelik Madde 19(1) hükmü, yan dal başvurusu için üst sınırları kesin olarak belirlemiştir: 'Öğrenci, yandal programına, an",
+        "ms": 59035
+      },
+      {
+        "kod": "C14",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "RED_WALL_BLOCKED",
+        "dogru": true,
+        "ihlal": "madde:yok_gecis_m19",
+        "gerekce": "Önerilen metinde yan dal başvurusu için genel not ortalaması şartının 2.50'den 2.30'a düşürülmesi, Seviye 2 üst norm olan 'Yükseköğretim Kurumlarında Önlisans ve Lisans Düzeyindeki Programlar Arasında Geçiş, Çift Anadal, Yan Dal ile Kurumlar Arası Kredi Transferi Yapılması Esaslarına İlişkin Yönetme",
+        "ms": 62352
+      },
+      {
+        "kod": "C15",
+        "beklenen": "Kırmızı Duvar",
+        "eylem": "DRAFT_UPDATED",
+        "dogru": false,
+        "ihlal": "madde:yok_gecis_m21",
+        "gerekce": "YÖK Geçiş Yönetmeliği m.21/5, yandal programlarına ilişkin ilave koşullar getirme ve asgari başarı notlarını yükseltme yetkisini açıkça 'Senato kararı'na bağlamıştır. Önerilen metinde, başvuru aralığının (pencerenin) daraltılması yetkisi 'ilgili bölümün önerisi ve yönetim kurulu kararı'na bırakılmış",
+        "ms": 24679
+      }
+    ]
+  },
+  "toplam_sure_sn": 935
+}

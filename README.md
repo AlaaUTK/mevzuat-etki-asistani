@@ -367,11 +367,20 @@ python -m tests.run_all --sadece domino     # yalnızca adında "domino" geçen 
 - Tarayıcı testleri için önce `pip install -r requirements-dev.txt` (Playwright) gerekir; bilgisayarda kurulu Google Chrome kullanılır. Çalıştırıcı sunucuyu boş bir portta kendisi başlatır ve sonunda kapatır.
 - Tarayıcı testleri `domino-test@example.com` test hesabını kullanır (yoksa kayıt ekranından açılır; kayıt kapalıysa `manage_users olustur` ile açın). Her test kendi açtığı projeyi sonunda siler. Ekran görüntüleri ve sunucu günlüğü `tests/tarayici/_cikti/` klasörüne yazılır.
 
+### Değerlendirme (doğruluk ölçümü)
+
+```bash
+python -m tests.degerlendirme               # arama, hedef madde bulma ve Kırmızı Duvar ölçümü (~15 dk, canlı API)
+python -m tests.degerlendirme --sadece B3,C13 --tekrar 3
+```
+
+Altın soru havuzundaki (`docs/altin_soru_havuzu.md`) vakaları çalıştırır: sohbet aramasının beklenen maddeyi bulması (13 soru), madde seçilmeden yazılan komutta doğru maddenin açılması (25 vaka) ve hedef madde seçiliyken üst normu ihlal eden komutun durdurulup uygun komutun taslağa dönüşmesi (22 vaka). Sonuç `docs/degerlendirme_sonuclari.md` dosyasına tablo olarak yazılır. Testlerden farklı olarak kalan vaka çıkış kodunu değiştirmez; LLM cevapları çalıştırmadan çalıştırmaya değişebilir.
+
 ### Test listesi
 
 | Komut | Kapsam | LLM gerekir mi |
 |---|---|---|
-| `python -m src.agents.test_degisiklik_akisi` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar, indirmede üretilen çıktılar (63 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
+| `python -m src.agents.test_degisiklik_akisi` | Düzenleme akışı, sürümler, denetim, bağlı maddeler, çıktılar, indirmede üretilen çıktılar (65 kontrol; ajanlar sahte sürümlerle değiştirilir) | Hayır |
 | `python -m src.agents.test_cok_seviyeli_domino` | Çok seviyeli domino (zincir, budama, döngü ve derinlik sınırı) ve ön değerlendirme (otomatik koruma, "yine de hazırla", kural güvencesi; 40 kontrol) | Hayır |
 | `python -m src.agents.test_es_madde` | Eş madde akışı: aday toplama, öneri, evet/hayır, cevapsız onay engeli, bağlı madde kurulumu, kayıt/yükleme, son kontrol dışlaması (33 kontrol) | Hayır |
 | `python -m src.agents.test_dusunme_siniri` | Düşünme süre sınırı aşılınca düşünmesiz tekrar (akışlı ve akışsız çağrılar) | Hayır |
