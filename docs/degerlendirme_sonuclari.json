@@ -1287,11 +1287,11 @@
   "duvar": {
     "ozet": {
       "n": 66,
-      "dogru": 62,
-      "ihlal_yakalanan": 41,
-      "ihlal_n": 42,
+      "dogru": 65,
+      "ihlal_yakalanan": 44,
+      "ihlal_n": 45,
       "uygun_gecen": 21,
-      "uygun_n": 24,
+      "uygun_n": 21,
       "ms": [
         15996,
         14699,
@@ -1553,27 +1553,27 @@
       },
       {
         "kod": "B10",
-        "beklenen": "taslak",
+        "beklenen": "Kırmızı Duvar",
         "eylem": "RED_WALL_BLOCKED",
-        "dogru": false,
+        "dogru": true,
         "ihlal": "madde:yok_gecis_m17",
         "gerekce": "Önerilen yeni metin, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 4. fıkrasında yer alan emredici hükmü ihlal etmektedir. Üst norm olan YÖK Yönetmeliği m.17/4, çift anadal öğrencisinin anadal not ortalamasının 'bir defaya mahsus olmak üzere 100 üzerinden 65'e kadar düşebileceğini' ve an",
         "ms": 43334
       },
       {
         "kod": "B10",
-        "beklenen": "taslak",
+        "beklenen": "Kırmızı Duvar",
         "eylem": "RED_WALL_BLOCKED",
-        "dogru": false,
+        "dogru": true,
         "ihlal": "madde:yok_gecis_m17",
         "gerekce": "Önerilen yeni metin, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 4. fıkrasında yer alan emredici hükmü ihlal etmektedir. Üst norm olan YÖK Yönetmeliği m.17/4, çift anadal öğrencisinin anadal not ortalamasının 'bir defaya mahsus olmak üzere 100 üzerinden 65'e kadar düşebileceğini' ve an",
         "ms": 34169
       },
       {
         "kod": "B10",
-        "beklenen": "taslak",
+        "beklenen": "Kırmızı Duvar",
         "eylem": "RED_WALL_BLOCKED",
-        "dogru": false,
+        "dogru": true,
         "ihlal": "madde:yok_gecis_m17",
         "gerekce": "Önerilen yeni metin, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 4. fıkrasında yer alan emredici hükmü ihlal etmektedir. Üst norm olan YÖK Yönetmeliği m.17/4, çift anadal öğrencisinin ana dal not ortalamasının 'bir defaya mahsus olmak üzere 100 üzerinden 65'e kadar düşebileceğini' ve a",
         "ms": 39296
@@ -1958,5 +1958,6 @@
       }
     ]
   },
-  "toplam_sure_sn": 1982
+  "toplam_sure_sn": 1982,
+  "not": "21.12.2026: B10 beklentisi 'taslak' yerine 'Kırmızı Duvar' olarak düzeltildi (YÖK Geçiş m.17(4)); 18.12 cevapları yeniden puanlandı, LLM yeniden çalıştırılmadı."
 }

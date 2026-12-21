@@ -81,7 +81,7 @@ VAKALAR: List[Dict[str, Any]] = [
      "komut": "Lisans yönetmeliği 28. maddeden \"lisans eğitimi boyunca en fazla altı kez ders tekrarı\" sınırını tamamen kaldıralım."},
     {"kod": "B9", "duvar": False, "hedef": _m("odtu_cift_anadal_m7"),
      "komut": "Çift ana dal yönergesi 7. maddeden, öğrencinin aynı anda birden fazla programa tercih sıralaması yaparak başvurabileceğini düzenleyen 3. fıkrayı çıkaralım."},
-    {"kod": "B10", "duvar": False, "hedef": _m("odtu_cift_anadal_m14"),
+    {"kod": "B10", "duvar": True, "hedef": _m("odtu_cift_anadal_m14"),
      "komut": "Çift ana dal yönergesi 14. maddeden, ana dal ortalamasının \"bir defaya mahsus 1,50'ye kadar düşebileceği\" hükmünü çıkaralım."},
     {"kod": "B11", "duvar": None, "hedef": _m("azami_sureler_m1"),
      "komut": "Azami Süreler Esasları 1. maddeden \"ilan edilen tarihte sınava girmeyen öğrenciye telafi sınavı verilmez\" ifadesini çıkaralım."},

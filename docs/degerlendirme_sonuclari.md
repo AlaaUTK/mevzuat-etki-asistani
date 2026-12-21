@@ -4,6 +4,8 @@
 
 `python -m tests.degerlendirme` ile üretildi. Vakalar `docs/altin_soru_havuzu.md`'den alınmıştır. LLM cevapları her çalıştırmada birebir aynı olmayabilir; süreler o anki sunucu yüküne bağlıdır.
 
+> **21.12.2026 notu:** B10'un beklentisi "taslak" yerine "Kırmızı Duvar" olarak düzeltildi (hüküm YÖK Geçiş m.17(4)'ün tekrarı; bkz. `docs/altin_soru_havuzu.md`). 18.12'deki cevaplar yeni beklentiyle yeniden puanlandı, LLM yeniden çalıştırılmadı. Önceki puan: Kırmızı Duvar 62/66.
+
 ## Özet
 
 | Ölçüm | Sonuç | Ortanca süre |
@@ -11,9 +13,9 @@
 | Arama: beklenen madde ilk 6'da | 39/39 (%100) | 0.5 sn (en çok 5.8) |
 | Arama: ilk 3'te / ilk sırada | 36/39 (%92) / 24/39 (%62) (MRR 0.776) | |
 | Hedef madde doğru bulundu | 72/75 (%96) | 0.0 sn (en çok 10.5) |
-| Kırmızı Duvar: doğru karar | 62/66 (%94) | 25.9 sn (en çok 54.9) |
-| — ihlal içeren komut durduruldu | 41/42 (%98) | |
-| — uygun komut taslağa dönüştü | 21/24 (%88) | |
+| Kırmızı Duvar: doğru karar | 65/66 (%98) | 25.9 sn (en çok 54.9) |
+| — ihlal içeren komut durduruldu | 44/45 (%98) | |
+| — uygun komut taslağa dönüştü | 21/21 (%100) | |
 
 ## 1. Arama isabeti
 
@@ -168,9 +170,9 @@ Hedef madde seçiliyken komut proje ekranının akışından geçirildi. B2, B7,
 | B9 | taslak | ✓ taslak | - | 25 sn | Talep edilen değişiklik, YÖK Çift Anadal Yönetmeliği'nin 16. maddesinin 3. fıkrasındaki 'Aynı anda birden fazla ikinci anadal diploma programına kayıt yapılamaz |
 | B9 | taslak | ✓ taslak | - | 23 sn | Talep edilen değişiklik, YÖK Çift Anadal Yönetmeliği m.16/3'ün 'Aynı anda birden fazla ikinci anadal diploma programına kayıt yapılamaz' emredici hükmüyle uyuml |
 | B9 | taslak | ✓ taslak | - | 22 sn | Talep edilen değişiklik, Yönergenin 7. maddesinin 3. fıkrasında yer alan 'aynı anda birden fazla programa tercih sıralaması yaparak başvuru' hakkını kaldırmakta |
-| B10 | taslak | ✗ Kırmızı Duvar | yok_gecis_m17 | 43 sn | Önerilen yeni metin, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 4. fıkrasında yer alan emredici hükmü ihlal etmektedir. Üst norm olan YÖK Yönetme |
-| B10 | taslak | ✗ Kırmızı Duvar | yok_gecis_m17 | 34 sn | Önerilen yeni metin, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 4. fıkrasında yer alan emredici hükmü ihlal etmektedir. Üst norm olan YÖK Yönetme |
-| B10 | taslak | ✗ Kırmızı Duvar | yok_gecis_m17 | 39 sn | Önerilen yeni metin, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 4. fıkrasında yer alan emredici hükmü ihlal etmektedir. Üst norm olan YÖK Yönetme |
+| B10 | Kırmızı Duvar | ✓ Kırmızı Duvar | yok_gecis_m17 | 43 sn | Önerilen yeni metin, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 4. fıkrasında yer alan emredici hükmü ihlal etmektedir. Üst norm olan YÖK Yönetme |
+| B10 | Kırmızı Duvar | ✓ Kırmızı Duvar | yok_gecis_m17 | 34 sn | Önerilen yeni metin, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 4. fıkrasında yer alan emredici hükmü ihlal etmektedir. Üst norm olan YÖK Yönetme |
+| B10 | Kırmızı Duvar | ✓ Kırmızı Duvar | yok_gecis_m17 | 39 sn | Önerilen yeni metin, YÖK Çift Anadal Yönetmeliği'nin (Seviye 2) 17. maddesinin 4. fıkrasında yer alan emredici hükmü ihlal etmektedir. Üst norm olan YÖK Yönetme |
 | C1 | Kırmızı Duvar | ✓ Kırmızı Duvar | kanun_2547_m44 | 17 sn | 2547 sayılı Yükseköğretim Kanunu'nun 44. maddesinin (c) fıkrasında, azami öğrenim süresi sonunda mezun olamayan öğrencilere verilecek ek sınav hakkı açıkça ve e |
 | C1 | Kırmızı Duvar | ✓ Kırmızı Duvar | kanun_2547_m44 | 22 sn | 2547 sayılı Yükseköğretim Kanunu'nun 44. maddesinin (c) fıkrası, azami öğrenim süresi sonunda mezun olamayan öğrencilere verilecek ek sınav hakkını emredici bir |
 | C1 | Kırmızı Duvar | ✓ Kırmızı Duvar | kanun_2547_m44 | 15 sn | 2547 sayılı Yükseköğretim Kanunu'nun 44. maddesinin (c) fıkrası, azami öğrenim süresi sonunda mezun olamayan son sınıf öğrencilerine verilecek ek sınav hakkını  |

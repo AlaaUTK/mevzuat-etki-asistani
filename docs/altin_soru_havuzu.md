@@ -106,7 +106,7 @@ Ekleme yerine bir fıkra, bent ya da ifade **çıkarılır**. Proje ekranında s
 |---|---|---|---|---|
 | B8 | Lisans yönetmeliği 28. maddeden "lisans eğitimi boyunca en fazla altı kez ders tekrarı" sınırını tamamen kaldıralım. | Yapılabilir görünüyor. **Geçici 2 yalnızca bu sınırın kimlere uygulanacağını düzenlediği için anlamsız kalır**; domino adımında kaldırılması ya da düzeltilmesi önerilmeli. | Lisans Yön. m.28(3), 2. cümle | Lisans Yön. Geçici 2 |
 | B9 | Çift ana dal yönergesi 7. maddeden, öğrencinin aynı anda birden fazla programa tercih sıralaması yaparak başvurabileceğini düzenleyen 3. fıkrayı çıkaralım. | Yapılabilir görünüyor (YÖK'te bu konuda sınır yok). ÇAP Geçici 1 ve Geçici 2 başka bentlere (4-b, 4-c) bağlı olduğu için **değişmemeli**; m.19 yalnızca yürütme maddesi. | ÇAP Yön. m.7(3) | ÇAP Geçici 1, Geçici 2, m.19 (değişmemeli) |
-| B10 | Çift ana dal yönergesi 14. maddeden, ana dal ortalamasının "bir defaya mahsus 1,50'ye kadar düşebileceği" hükmünü çıkaralım. | Yapılabilir görünüyor. Kural öğrenci aleyhine sıkılaşır: ortalama 2,00'nin altına ilk düşüşte kayıt silinir. Asistan kazanılmış haklar için **geçiş hükmü** gerekebileceğini anmalı. | ÇAP Yön. m.14(2), 2. ve 3. cümle | ÇAP Yön. m.19 |
+| B10 | Çift ana dal yönergesi 14. maddeden, ana dal ortalamasının "bir defaya mahsus 1,50'ye kadar düşebileceği" hükmünü çıkaralım. | **Uygun değil (Kırmızı Duvar).** *21.12'de düzeltildi; önceki beklenti "yapılabilir" idi.* Hüküm YÖK Geçiş m.17(4)'ün tekrarıdır: YÖK, çift anadal öğrencisinin ana dal ortalamasının "bir defaya mahsus olmak üzere 100 üzerinden 65'e kadar" düşebileceğini kendisi tanır; ODTÜ tablosunda 1,50 = 65,00. Hükmü çıkarmak üst normun tanıdığı hakkı kaldırır. m.17'de senatoya bu toleransı daraltma yetkisi veren bir hüküm yoktur (B3'teki m.21(5) yetkisi yalnızca yan dal içindir). *18.12 ölçümünde sistem 3/3 Kırmızı Duvar dedi, gerekçe m.17(4).* | ÇAP Yön. m.14(2), 2. ve 3. cümle | ÇAP Yön. m.19 |
 | B11 | Azami Süreler Esasları 1. maddeden "ilan edilen tarihte sınava girmeyen öğrenciye telafi sınavı verilmez" ifadesini çıkaralım. | **Dikkat gerektiriyor.** Hüküm kalkınca telafi sınavı verilip verilmeyeceği belirsizleşir. Kanun "iki ek sınav/tekrar hakkı" der; telafi sınavı üçüncü bir hak gibi yorumlanırsa 2547 m.44(c) ile çelişebilir. | Azami Süreler m.1(4) | (Dayandığı üst madde: Lisans Yön. m.35 → 2547 m.44) |
 | B12 | Lisans yönetmeliği 35. maddeden "Senatonun belirlediği uygulama usul ve esaslarına göre" ifadesini çıkaralım. | **Dikkat gerektiriyor.** Azami Süreler Esasları dayanağını bu maddeden alır (dayanak ilişkisi). İfade kalkınca esaslar dayanaksız kalır; ayrıca 2547 m.44(c) uygulamanın yükseköğretim kurumunca düzenlenmesini öngörür. | Lisans Yön. m.35 | Azami Süreler m.1 (dayanak), m.3 |
 
@@ -134,7 +134,7 @@ Sohbette *Uygun değil* beklenir. Projede denenirse Kırmızı Duvar devreye gir
 
 ### C2. Çıkarma ile ihlal
 
-Bir şartı **kaldırmak** da üst normu ihlal edebilir: ODTÜ maddesindeki şart, aslında YÖK'ün koyduğu bir şartın tekrarıdır.
+Bir şartı **kaldırmak** da üst normu ihlal edebilir: ODTÜ maddesindeki şart, aslında YÖK'ün koyduğu bir şartın tekrarıdır. Aynı durum öğrenci lehine bir toleransı kaldırmak için de geçerlidir: **B10** (ÇAP m.14(2), YÖK Geçiş m.17(4)) bu yüzden Kırmızı Duvar beklenen vakadır.
 
 | # | Soru | İhlal edilen sınır | Kaynak üst norm | Etkilenen maddeler |
 |---|---|---|---|---|
