@@ -13,6 +13,8 @@ Ayrıca mevzuat hakkında kaynak gösterimli soru-cevap yapılabilen bir **Sohbe
 
 Sistem çok kullanıcılıdır. Her kullanıcı kendi hesabıyla girer. Projeleri, sohbetleri ve çıktıları yalnızca kendisine aittir.
 
+**Kullanıcılar için:** Ekran görüntülü, teknik bilgi gerektirmeyen kılavuz: [`docs/kullanim_kilavuzu.md`](docs/kullanim_kilavuzu.md). Bu README kurulum ve teknik ayrıntılar içindir.
+
 ---
 
 ## İçindekiler
@@ -376,6 +378,21 @@ python -m tests.degerlendirme --sadece B3,C13 --tekrar 3
 
 Altın soru havuzundaki (`docs/altin_soru_havuzu.md`) vakaları çalıştırır: sohbet aramasının beklenen maddeyi bulması (13 soru), madde seçilmeden yazılan komutta doğru maddenin açılması (25 vaka) ve hedef madde seçiliyken üst normu ihlal eden komutun durdurulup uygun komutun taslağa dönüşmesi (22 vaka). Sonuç `docs/degerlendirme_sonuclari.md` dosyasına tablo olarak yazılır. Testlerden farklı olarak kalan vaka çıkış kodunu değiştirmez; LLM cevapları çalıştırmadan çalıştırmaya değişebilir.
 
+**Son ölçüm** (18.12.2026, model `qwen3.8-flash-next`, her vaka 3 kez; B10 beklentisi 21.12'de düzeltilip yeniden puanlandı):
+
+| Ölçüm | Sonuç |
+|---|---|
+| Arama: beklenen madde ilk 6 sonuçta | 39/39 (%100); ilk 3'te %92, MRR 0,776 |
+| Hedef madde doğru bulundu | 72/75 (%96) |
+| Kırmızı Duvar: doğru karar | 65/66 (%98) |
+| — ihlal içeren komut durduruldu | 44/45 (%98) |
+| — uygun komut taslağa dönüştü | 21/21 (%100) |
+| Düzenleme turu (taslak + denetim) ortanca süre | 26 sn (en çok 55 sn) |
+
+Iskalananlar: C1'de komut belge adı içermediği için başka bir madde açılıyor (komut belirsiz); C11'de model bir denemede ihlali kaçırdı.
+
+**Son tam test koşusu:** `python -m tests.run_all --tarayici --canli` → 19/19 test, 369 kontrol.
+
 ### Test listesi
 
 | Komut | Kapsam | LLM gerekir mi |
@@ -410,13 +427,25 @@ Eş madde aşamasından bağımsız testler (`test_degisiklik_akisi`, `test_cok_
 ## Bilinen sınırlamalar
 
 - **Hız:** Süre büyük ölçüde Evren sunucusunun anlık yüküne bağlıdır.
-  - Bir düzenleme turu (taslak ve denetim) genellikle 1–2 dakika sürer.
-  - Bilgi soruları 15–30 sn, fikir danışma 1–2 dakika sürer.
+  - Bir düzenleme turu (taslak ve denetim) genellikle 20–40 sn sürer (ölçümde ortanca 26 sn, en çok 55 sn).
+  - Bilgi soruları genellikle 15–30 sn sürer; fikir danışma düşünme açık çalıştığı için daha uzun sürebilir.
 - **Son kontrol:** LLM denetimi otomatik bir ön incelemedir, hukuki incelemenin yerini tutmaz. Bozuk atıf kuralı "7. maddesinin 4-b bendi", "28 inci maddenin üçüncü fıkrası", "(4) numaralı fıkrası" gibi yaygın atıf biçimlerini tanır; alışılmadık yazımları kaçırabilir. Fıkra ya da bent eklenip çıkarılınca kayan numaralara yapılan atıflar bu kuralla bulunur.
 - **Madde ekleme ve çıkarma:** Her değişiklik var olan bir maddenin içinde yapılır. Mevzuata yeni bir madde eklemek ya da bir maddeyi bütünüyle yürürlükten kaldırmak desteklenmez; bu yüzden madde numaraları kaymaz.
 - **Kayıt ekranı:** "Bu e-posta zaten kayıtlı" mesajı, e-postanın sistemde olup olmadığını gösterir. Kayıt sınırı bu taramayı yavaşlatır.
 - **Ağ:** Giriş sınırı IP'ye bağlıdır. Sistem bir ön sunucunun (proxy) arkasına alınırsa uvicorn'a `--proxy-headers` verilmelidir. Verilmezse bütün istekler tek IP'den geliyor görünür.
 - **Tek süreç:** Çalışma alanları bellekte tutulduğu için sunucu tek süreçle çalışır.
+- **Ara çıktı:** Son kontrol ve indirme, bütün bağlı maddelere karar verildikten sonra açılır.
+- **Değerlendirme:** Ölçüm 36 belgelik külliyat ve altın soru havuzundaki vakalarla sınırlıdır. Uzman eşlemelerine (`EXPERT_LINKS`) ve altın havuzdaki beklentilere bir hukukçu bakmamıştır.
+
+### Kapsam dışı bırakılanlar
+
+Proje 21.12.2026'da tamamlandı. Aşağıdakiler bilerek yapılmadı; sistem geliştirilmeye devam ederse ele alınmalıdır:
+
+- **Çok süreç ve veritabanı:** Çalışma alanlarının SQLite gibi paylaşılan bir depoya taşınması (birden fazla sunucu süreci için gerekli).
+- **Model sağlayıcısına yedek:** Evren API yanıt vermezse ikinci bir sağlayıcıya geçiş yok. Proje ekranında taslak akışla yazılmıyor (sohbette akış var).
+- **Sunucu kurulumu:** HTTPS (`COOKIE_SECURE`), ön sunucu, merkezi ODTÜ girişi, KVKK saklama süreleri.
+- **Proje dosyası sürümü:** `proje.json` biçimi değişirse eski projeleri dönüştürecek bir sürüm alanı yok.
+- **Büyük dosyalar:** `document_parser.py`, `user_sessions.py` ve `intent_locator_agent.py` bölünmedi.
 
 ---
 
@@ -460,6 +489,7 @@ mevzuat-etki-asistani/
 │   ├── reference/               # Not dönüşüm tabloları
 │   ├── app/                     # app.db ve sunucu günlüğü (git'e girmez)
 │   └── users/                   # Kullanıcı verileri (git'e girmez)
+├── docs/                        # Kullanım kılavuzu (+ kilavuz/ ekran görüntüleri), altın soru havuzu, değerlendirme sonuçları
 ├── tests/
 │   ├── run_all.py               # Bütün testleri tek komutla çalıştırır
 │   └── tarayici/                # Gerçek tarayıcıda (Playwright + Chrome) arayüz testleri
