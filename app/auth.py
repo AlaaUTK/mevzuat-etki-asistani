@@ -207,6 +207,10 @@ class AuthStore:
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
+            # WAL kipinde okumalar (her istekteki oturum kontrolü) yazmaları (giriş, olay kaydı)
+            # beklemez. Ayar veritabanı dosyasına yazılır, kalıcıdır. Yedekleme (app.yedek_al)
+            # SQLite backup API'si kullandığı için -wal dosyasındaki son kayıtlar da yedeğe girer.
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS users (
