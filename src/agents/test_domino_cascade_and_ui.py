@@ -27,7 +27,7 @@ def main() -> None:
 
     with StatefulMevzuatOrchestrator() as orchestrator:
         # 1. Ana Maddeyi (`madde:odtu_lisans_m35`) aç, bağlamı yükle ve v1, v2 taslaklarını hazırla
-        ctx = orchestrator._ensure_article_and_context_loaded(
+        orchestrator._ensure_article_and_context_loaded(
             target_madde_id="madde:odtu_lisans_m35",
             search_query="ek sınav başvuru tarihleri dönem başında ilan edilir",
             top_n=5,

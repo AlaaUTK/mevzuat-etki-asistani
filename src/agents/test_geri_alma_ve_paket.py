@@ -37,10 +37,10 @@ def main() -> None:
     session.apply_edit("Adım 3: Mazeret sınavı", "Metin v3 (dönem başı + elektronik + mazeret)", "Gerekçe 3")
     session.apply_edit("Adım 4: Komisyon onayı", "Metin v4 (dönem başı + elektronik + mazeret + komisyon)", "Gerekçe 4")
 
-    print(f"\n[TEST 1 - ÇOKLU ADIM GERİ ALMA (v4 -> v2)]")
+    print("\n[TEST 1 - ÇOKLU ADIM GERİ ALMA (v4 -> v2)]")
     print(f"  -> Başlangıç Versiyonu : {session.get_current_version().version_label}")
     undo_2 = session.undo(steps=2)
-    print(f"  -> Komut: '2 düzenleme öncesine git' (steps=2)")
+    print("  -> Komut: '2 düzenleme öncesine git' (steps=2)")
     print(f"  -> Sistem Mesajı       : {undo_2['message']}")
     print(f"  -> Yeni Aktif Versiyon : {session.get_current_version().version_label}")
     assert session.get_current_version().version_label == "v2"
