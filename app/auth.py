@@ -36,6 +36,7 @@ MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 128  # çok uzun şifre ile yavaş özet fonksiyonu yorulmasın
 MAX_EMAIL_LENGTH = 254
 MAX_NAME_LENGTH = 100
+AUTH_EVENTS_KEEP_DAYS = 180  # oturum olay kayıtlarının varsayılan saklama süresi
 
 # scrypt parametreleri (OWASP önerisi: N=2^14, r=8, p=1 ≈ 16 MB bellek / deneme)
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**14, 8, 1
@@ -149,6 +150,23 @@ class AuthStore:
         self._failed_attempts: Dict[str, List[float]] = {}
         self._init_schema()
         self.cleanup_expired_sessions()
+        self.cleanup_old_events()
+
+    def cleanup_old_events(self, keep_days: Optional[int] = None) -> int:
+        """
+        Saklama süresini aşan oturum olaylarını siler (sunucu açılışında). Süre `.env` içindeki
+        AUTH_EVENTS_KEEP_DAYS ile ayarlanır (varsayılan 180 gün; 0 = hiç silme).
+        """
+        if keep_days is None:
+            try:
+                keep_days = int(os.getenv("AUTH_EVENTS_KEEP_DAYS", str(AUTH_EVENTS_KEEP_DAYS)))
+            except ValueError:
+                keep_days = AUTH_EVENTS_KEEP_DAYS
+        if keep_days <= 0:
+            return 0
+        cutoff = (datetime.now() - timedelta(days=keep_days)).isoformat(timespec="seconds")
+        with self._lock, self._connect() as conn:
+            return conn.execute("DELETE FROM auth_events WHERE ts < ?", (cutoff,)).rowcount
 
     def cleanup_expired_sessions(self) -> int:
         """Süresi dolmuş oturum kayıtlarını siler (açılışta ve her girişte çağrılır)."""

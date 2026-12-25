@@ -88,6 +88,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8501
 | `MODEL_RERANKER` | `qwen3-reranker-8b` | Arama sonuçlarını yeniden sıralama |
 | `ALLOW_REGISTRATION` | `true` | Giriş ekranından kendi kendine kayıt. `false` iken hesaplar yalnızca `manage_users` ile açılır |
 | `SESSION_TTL_HOURS` | `12` | Girişten sonra oturumun açık kalacağı süre (saat) |
+| `AUTH_EVENTS_KEEP_DAYS` | `180` | Oturum olay kayıtlarının saklanacağı gün sayısı; daha eskileri sunucu açılışında silinir (`0` = hiç silme) |
 | `COOKIE_SECURE` | `false` | Sunucu HTTPS arkasındaysa `true` yapın: çerez yalnızca şifreli bağlantıda gider, HSTS başlığı eklenir |
 | `ENABLE_API_DOCS` | `false` | `/docs`, `/redoc` ve `/openapi.json` sayfalarını açar; yalnızca geliştirmede kullanın |
 
