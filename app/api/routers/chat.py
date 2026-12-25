@@ -69,12 +69,13 @@ def _begin_chat(req: ChatAskRequest, ws: UserWorkspace) -> tuple:
     conv = ws.get_conversation(req.conversation_id) if req.conversation_id else None
     if conv is None:
         conv = ws.new_conversation(msg)
-    if len(ws.chats_in_progress) >= MAX_CHATS_PER_USER:
+    started = ws.begin_chat(conv["conversation_id"], max_active=MAX_CHATS_PER_USER)
+    if started == "limit":
         raise HTTPException(
             status_code=429,
             detail=f"Aynı anda en fazla {MAX_CHATS_PER_USER} soruya cevap üretilebilir. Lütfen cevapların bitmesini bekleyin.",
         )
-    if not ws.begin_chat(conv["conversation_id"]):
+    if started != "ok":
         raise HTTPException(
             status_code=409,
             detail="Bu sohbette önceki sorunuzun cevabı henüz tamamlanmadı. Cevap gelince tekrar yazın.",

@@ -491,13 +491,19 @@ class UserWorkspace:
     # ------------------------------------------------------------------
     # Sohbet mesajlarının güvenli eklenmesi
     # ------------------------------------------------------------------
-    def begin_chat(self, conversation_id: str) -> bool:
-        """Sohbet için cevap üretimi başlatır; aynı sohbette süren bir cevap varsa False döner."""
+    def begin_chat(self, conversation_id: str, max_active: Optional[int] = None) -> str:
+        """
+        Sohbet için cevap üretimi başlatır. Dönüş: "ok"; eşzamanlı cevap sınırı (max_active) doluysa
+        "limit"; aynı sohbette süren bir cevap varsa "busy". Sınır kontrolü ve işaretleme aynı kilit
+        altındadır; aynı anda gelen iki istek sınırı aşamaz.
+        """
         with self.chat_lock:
+            if max_active is not None and len(self.chats_in_progress) >= max_active:
+                return "limit"
             if conversation_id in self.chats_in_progress:
-                return False
+                return "busy"
             self.chats_in_progress.add(conversation_id)
-            return True
+            return "ok"
 
     def end_chat(self, conversation_id: str) -> None:
         with self.chat_lock:

@@ -150,6 +150,25 @@ def test_calisma_alani_atma() -> None:
             reg.get(other)
             check("atma: uzun süre kullanılmayan çalışma alanı taramada atılır", reg.get(user) is not ws2)
             reg.release(other["id"])
+
+            # Sohbet sınırı: aynı anda gelen çok sayıda istekten yalnızca sınır kadarı kabul edilir
+            import threading as _th
+            ws3 = reg.get(user)
+            barrier, results = _th.Barrier(20), []
+            def ask(i: int) -> None:
+                barrier.wait()
+                results.append(ws3.begin_chat(f"sohbet_{i}", max_active=2))
+            threads = [_th.Thread(target=ask, args=(i,)) for i in range(20)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            check("sohbet sınırı: eşzamanlı 20 istekten tam 2'si kabul edilir",
+                  results.count("ok") == 2 and results.count("limit") == 18)
+            check("sohbet sınırı: aynı sohbete ikinci cevap 'busy' döner",
+                  ws3.begin_chat(next(iter(ws3.chats_in_progress))) == "busy")
+            for cid in list(ws3.chats_in_progress):
+                ws3.end_chat(cid)
         finally:
             reg.release(user["id"])
             us.USERS_DATA_DIR = old_dir
