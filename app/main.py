@@ -19,6 +19,7 @@ from pathlib import Path
 import sys
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -75,7 +76,30 @@ async def _security_middleware(request: Request, call_next):
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     if request.url.path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "no-store")
+    elif request.url.path.startswith("/static/") and response.status_code == 200:
+        # index.html statik dosyaları sürüm etiketiyle (?v=2.17.0) ister; sürüm değişince adres de
+        # değişir. Bu yüzden etiketli istekler bir yıl önbellekte kalabilir. Etiketsiz istekler her
+        # seferinde sunucuya sorulur (ETag ile değişmediyse 304 döner).
+        versioned = "v=" in request.url.query
+        response.headers.setdefault(
+            "Cache-Control", "public, max-age=31536000, immutable" if versioned else "no-cache"
+        )
+    elif request.url.path == "/":
+        # Sürüm etiketlerini taşıyan sayfa önbellekten gelmemeli; yoksa yeni sürüm görünmez
+        response.headers.setdefault("Cache-Control", "no-cache")
     return response
+
+
+# Yanıtlar sıkıştırılır (graf verisi, vis-network, durum JSON'u 5–10 kat küçülür). Sohbet akışı
+# (text/event-stream) Starlette'in varsayılan listesiyle hariç tutulur, yoksa akış tamponlanırdı.
+# Word / PDF zaten sıkıştırılmış biçimler olduğundan yeniden sıkıştırılmaz.
+_GZIP_EXCLUDE = (
+    "text/event-stream", "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/zip", "application/gzip", "image/png", "image/jpeg", "image/gif", "image/webp",
+    "font/woff", "font/woff2",
+)
+app.add_middleware(GZipMiddleware, minimum_size=1024, exclude_content_types=_GZIP_EXCLUDE)
 # CORS ara katmanı bilinçli olarak yoktur: arayüz aynı adresten sunulur. Başka kökenlere izin
 # vermek (ör. allow_origins=["*"]) herhangi bir sitenin kullanıcının oturumuyla API'yi çağırmasına yol açar.
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
