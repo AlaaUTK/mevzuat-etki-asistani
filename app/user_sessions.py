@@ -21,8 +21,10 @@ import logging
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
+from app.auth import SESSION_TTL_HOURS
 from app.components.graph_view import (
     build_full_corpus_graph_data,
     build_legislation_graph_data,
@@ -43,6 +45,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 USERS_DATA_DIR = PROJECT_ROOT / "data" / "users"
 # Ekranda gösterilen ve bellekte tutulan en fazla işlem kaydı (dosyada tamamı durur)
 MAX_LOGS_IN_MEMORY = 500
+# Bu kadar süre hiç istek gelmeyen çalışma alanı bellekten atılır. Oturum süresiyle aynıdır: o
+# noktada oturum zaten bitmiştir ve yeni giriş masayı her durumda sıfırlar, kullanıcı fark görmez.
+WORKSPACE_IDLE_SEC = SESSION_TTL_HOURS * 3600
+WORKSPACE_SWEEP_EVERY_SEC = 600  # boştaki çalışma alanı taraması en fazla bu sıklıkla yapılır
 
 _TR_ASCII = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
 
@@ -78,6 +84,8 @@ class UserWorkspace:
         self.chats_in_progress: set[str] = set()
         # Yeni giriş çalışma alanı meşgulken geldiyse, masa ilk boşaldığında sıfırlanır
         self.fresh_pending = False
+        # Son istek zamanı: uzun süre kullanılmayan çalışma alanı bellekten atılır (WorkspaceRegistry)
+        self.last_seen = time.monotonic()
         for d in (self.exports_dir, self.chats_dir):
             d.mkdir(parents=True, exist_ok=True)
 
@@ -495,6 +503,25 @@ class UserWorkspace:
         with self.chat_lock:
             self.chats_in_progress.discard(conversation_id)
 
+    def has_background_work(self) -> bool:
+        """Masa kilidi dışında süren bir LLM işi (sohbet cevabı, ön eleme, taslak…) var mı?"""
+        with self.chat_lock:
+            if self.chats_in_progress:
+                return True
+        return bool(
+            self.triage_running or self.peer_search_running or self.review_drafting
+            or self.review_prefetching or self.adapting_cascade_ids
+        )
+
+    def close_clients(self) -> None:
+        """LLM istemcilerinin HTTP bağlantılarını kapatır (çalışma alanı bellekten atılırken)."""
+        for client in (getattr(self.orchestrator, "llm_client", None), getattr(self.chat_agent, "llm", None)):
+            try:
+                if client is not None:
+                    client.close()
+            except Exception:  # noqa: BLE001 - kapatma hatası atmayı engellemesin
+                logger.debug("LLM istemcisi kapatılamadı", exc_info=True)
+
     def append_chat_messages(self, base_conv: Dict[str, Any], new_messages: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Mesajları sohbetin DİSKTEKİ son haline ekleyip kaydeder (okuma-ekleme-yazma tek kilit altında).
@@ -799,10 +826,57 @@ class WorkspaceRegistry:
         self.full_graph_data = build_full_corpus_graph_data(self.doc_loader)
         self.doc_index = corpus_document_index()
         self.edge_count = len(citation_graph.all_edges())
+        self._last_sweep = time.monotonic()
+
+    def _evict_locked(self, uid: int) -> Optional[UserWorkspace]:
+        """
+        Çalışma alanı tamamen boştaysa (masa kilidi serbest, arka planda LLM işi yok) açık projesini
+        kaydedip kayıttan çıkarır. Meşgulse dokunmaz, None döner. self._lock altında çağrılır; böylece
+        atma sırasında aynı kullanıcı için yeni bir çalışma alanı oluşturulamaz.
+        """
+        ws = self._workspaces.get(uid)
+        if ws is None or not ws.lock.acquire(blocking=False):
+            return None
+        try:
+            if ws.has_background_work():
+                return None
+            ws.autosave()
+            del self._workspaces[uid]
+        finally:
+            ws.lock.release()
+        return ws
+
+    def release(self, user_id: int) -> bool:
+        """Çıkışta çağrılır: kullanıcının çalışma alanı boştaysa bellekten atılır."""
+        with self._lock:
+            ws = self._evict_locked(int(user_id))
+        if ws is not None:
+            ws.close_clients()
+            logger.info("Kullanıcı %s: çalışma alanı bellekten atıldı (çıkış)", user_id)
+        return ws is not None
+
+    def _sweep_idle_locked(self, now: float) -> List[UserWorkspace]:
+        """Uzun süredir istek gelmeyen çalışma alanlarını atar (self._lock altında)."""
+        if now - self._last_sweep < WORKSPACE_SWEEP_EVERY_SEC:
+            return []
+        self._last_sweep = now
+        evicted = []
+        for uid, ws in list(self._workspaces.items()):
+            if now - ws.last_seen >= WORKSPACE_IDLE_SEC:
+                try:
+                    gone = self._evict_locked(uid)
+                except Exception:  # noqa: BLE001 - bir kullanıcının hatası taramayı durdurmasın
+                    logger.exception("Kullanıcı %s: boştaki çalışma alanı atılamadı", uid)
+                    continue
+                if gone is not None:
+                    evicted.append(gone)
+        return evicted
 
     def get(self, user: Dict[str, Any]) -> UserWorkspace:
         uid = int(user["id"])
+        now = time.monotonic()
         with self._lock:
+            evicted = self._sweep_idle_locked(now)
             ws = self._workspaces.get(uid)
             if ws is None:
                 ws = UserWorkspace(
@@ -815,7 +889,11 @@ class WorkspaceRegistry:
                 self._workspaces[uid] = ws
             else:
                 ws.user = user
-            return ws
+            ws.last_seen = now
+        for old in evicted:
+            old.close_clients()
+            logger.info("Kullanıcı %s: çalışma alanı uzun süre kullanılmadığı için bellekten atıldı", old.user.get("id"))
+        return ws
 
     def corpus_info(self) -> Dict[str, Any]:
         docs = self.doc_loader.list_all_documents()

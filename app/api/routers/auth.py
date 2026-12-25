@@ -150,6 +150,9 @@ def auth_logout(request: Request, response: Response) -> Dict[str, Any]:
     if user:
         auth_store.log_event("CIKIS", email=user["email"], user_id=user["id"], **_client_info(request))
         logger.info("Çıkış: %s", user["email"])
+        # Açık proje kaydedilir ve çalışma alanı bellekten atılır (arka planda iş sürüyorsa
+        # bırakılır; boştaki çalışma alanı taraması onu daha sonra atar)
+        registry.release(user["id"])
     response.delete_cookie(SESSION_COOKIE_NAME, path="/")
     return {"ok": True}
 

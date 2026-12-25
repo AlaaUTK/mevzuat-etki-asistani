@@ -104,6 +104,57 @@ def test_sohbetten_proje_hatasi() -> None:
             us.USERS_DATA_DIR = old_dir
 
 
+def test_calisma_alani_atma() -> None:
+    """
+    Çıkışta ve uzun süre kullanılmayınca çalışma alanı bellekten atılır; ama masa meşgulken ya da
+    arka planda LLM işi sürerken atılmaz. Atılmadan önce açık proje kaydedilir.
+    """
+    import app.user_sessions as us
+    from app.api import deps
+
+    reg = deps.registry
+    user = {"id": 990002, "email": "atma@example.com", "full_name": "Atma Test", "role": "kullanici"}
+    with tempfile.TemporaryDirectory() as tmp:
+        old_dir = us.USERS_DATA_DIR
+        us.USERS_DATA_DIR = Path(tmp)
+        try:
+            ws = reg.get(user)
+            ws.new_project()
+            ws.session.select_document("mevzuat:odtu_lisans_yonetmeligi")
+            pid = None
+
+            # Masa kilitliyken atılmaz
+            ws.lock.acquire()
+            check("atma: masa meşgulken çalışma alanı atılmaz", reg.release(user["id"]) is False and reg.get(user) is ws)
+            ws.lock.release()
+            # Arka planda sohbet cevabı / ön eleme sürerken atılmaz
+            ws.begin_chat("sohbet_x")
+            check("atma: sohbet cevabı sürerken atılmaz", reg.release(user["id"]) is False)
+            ws.end_chat("sohbet_x")
+            ws.triage_running = True
+            check("atma: ön eleme sürerken atılmaz", reg.release(user["id"]) is False)
+            ws.triage_running = False
+
+            # Boştayken atılır; açık proje kaydedilmiş olur
+            check("atma: boştaki çalışma alanı çıkışta atılır", reg.release(user["id"]) is True)
+            pid = ws.current_project_id
+            check("atma: atılmadan önce açık proje kaydedilir",
+                  bool(pid) and any(p["project_id"] == pid for p in ws.projects.list()))
+            ws2 = reg.get(user)
+            check("atma: sonraki istekte yeni çalışma alanı kurulur", ws2 is not ws)
+
+            # Uzun süre istek gelmeyen çalışma alanı, başka bir kullanıcının isteğinde taranıp atılır
+            other = {"id": 990003, "email": "diger@example.com", "full_name": "Diğer", "role": "kullanici"}
+            ws2.last_seen -= us.WORKSPACE_IDLE_SEC + 1
+            reg._last_sweep -= us.WORKSPACE_SWEEP_EVERY_SEC + 1
+            reg.get(other)
+            check("atma: uzun süre kullanılmayan çalışma alanı taramada atılır", reg.get(user) is not ws2)
+            reg.release(other["id"])
+        finally:
+            reg.release(user["id"])
+            us.USERS_DATA_DIR = old_dir
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         store = ProjectStore(Path(tmp))
@@ -217,6 +268,7 @@ def main() -> int:
         check("discard: kimlik tekrar verilmiyor", store.create()["project_id"] != e["project_id"])
 
     test_sohbetten_proje_hatasi()
+    test_calisma_alani_atma()
 
     failed = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} kontrol geçti.")
