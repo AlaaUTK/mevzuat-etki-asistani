@@ -333,7 +333,7 @@ class AuthStore:
     ) -> Dict[str, Any]:
         clean_email = (email or "").strip().lower()
         clean_name = (full_name or "").strip()
-        if len(clean_email) > MAX_EMAIL_LENGTH or not _EMAIL_RE.match(clean_email):
+        if len(clean_email) > MAX_EMAIL_LENGTH or not _EMAIL_RE.fullmatch(clean_email):
             raise AuthError("Geçerli bir e-posta adresi girin.", reason="e-posta geçersiz")
         if len(clean_name) < 2:
             raise AuthError("Ad soyad en az 2 karakter olmalıdır.", reason="ad kısa")

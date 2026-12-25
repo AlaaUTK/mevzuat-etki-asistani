@@ -113,7 +113,7 @@ class ProjectStore:
         return data
 
     def _dir(self, project_id: str) -> Path:
-        if not PROJECT_ID_RE.match(str(project_id or "")):
+        if not PROJECT_ID_RE.fullmatch(str(project_id or "")):
             raise ProjectNotFound(str(project_id))
         return self.root / project_id
 
