@@ -24,6 +24,7 @@ from app.api.deps import (
     logger,
     registry,
 )
+from app.version import APP_VERSION
 from app.api.schemas import (
     LoginRequest,
     RegisterRequest,
@@ -48,7 +49,8 @@ _STARTED_AT = time.time()
 
 @router.get("/health")
 def health() -> JSONResponse:
-    """İzleme sistemleri için sağlık kontrolü (girişsiz). Kullanıcı verisi veya ayar bilgisi döndürmez.
+    """İzleme sistemleri için sağlık kontrolü (girişsiz). Kullanıcı verisi veya ayar bilgisi döndürmez;
+    çalışan sürüm bilgisi (ör. 2.17.0) döner.
 
     Veritabanı okunamıyor ya da mevzuat külliyatı yüklenmemişse 503 döner. LLM servisi çağrılmaz;
     böylece kontrol hızlı ve ücretsizdir.
@@ -67,6 +69,7 @@ def health() -> JSONResponse:
         status_code=200 if healthy else 503,
         content={
             "durum": "ok" if healthy else "sorunlu",
+            "surum": APP_VERSION,
             "kontroller": checks,
             "calisma_suresi_sn": int(time.time() - _STARTED_AT),
         },
