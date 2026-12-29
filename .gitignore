@@ -23,6 +23,7 @@ wheels/
 *.egg
 
 # Yerel çevre değişkeni geçersiz kılmaları
+.env
 .env.local
 
 
